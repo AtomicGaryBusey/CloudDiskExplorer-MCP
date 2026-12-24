@@ -410,3 +410,36 @@ def test_a_later_servers_ids_always_count_on(monkeypatch):
     assert srv._reading_key(f"{starts[0]}-12") == f"{starts[0]}-12" and starts[0] < 2 ** 53
     now = 0.0  # a clock that lost its date: still a number that an ID can carry, and seldom the same
     assert len({srv._first_generation() for _ in range(50)}) > 40 and srv._first_generation() >= 1000
+
+
+def test_a_lost_job_of_an_image_whose_name_went_to_another_is_not_taken_off_by_a_run_there(monkeypatch):
+    # Read from the code by RTX, 2026-12-23: a run on the second image had hidden the lost job of the first.
+    ran = {"kind": "timeline", "disk": "one", "volume": "0", "status": "done", "options": "{}"}
+    against = {**ran, "kind": "diff", "disk": "two", "options": '{"other_disk": "one"}'}
+    also = {**ran, "kind": "check-times", "disk": "two", "options": '{"also": ["one:0"]}'}
+    jobs = {"9-1": dict(ran), "9-2": dict(against), "9-3": dict(also), "9-4": {**ran, "disk": "two"},
+            "10-1": dict(ran), "10-2": dict(against), "10-3": dict(also), "10-4": {**ran, "disk": "two"}}
+    monkeypatch.setattr(srv, "_jobs_started", jobs)
+    assert srv._lost_jobs(10) == {}  # each was run again
+    now = {"generation": 9}
+    monkeypatch.setattr(srv, "_generation_now", lambda: now["generation"])
+    srv._know_disk("one", {"size": 1})
+    now["generation"] = 10
+    srv._know_disk("one", {"size": 2})  # the first answer after the crash: another image, on which 10-1 ran
+    out = srv._lost_jobs(10)
+    assert [(j["job_id"], j["disk"], j["disk_closed"]) for j in out["lost_jobs"]] == [
+        ("9-1", "one", True), ("9-2", "two", True), ("9-3", "two", True)]
+    assert out["disk_closed_note"] == srv.DISK_CLOSED_NOTE and "disk_closed" not in jobs["10-1"]
+    monkeypatch.setattr(srv, "_jobs_started", {"9-4": jobs["9-4"]})
+    out = srv._lost_jobs(10)
+    assert "disk_closed_note" not in out and "disk_closed" not in out["lost_jobs"][0]
+    srv._retire_runs("two")  # a close: every job of its name, this gui's too
+    assert srv._lost_jobs(10)["lost_jobs"][0]["disk_closed"] is True
+
+
+async def test_a_job_id_is_tagged_with_the_gui_its_number_names(monkeypatch):
+    async def later():
+        return 8
+
+    monkeypatch.setattr(srv.client, "generation", later)
+    assert await srv._tagged(srv.JobNumber("3", 7)) == "7-3" and await srv._tagged("3") == "8-3"

@@ -6324,3 +6324,10 @@ export roots) brought up to date.
   now the tenths of a second since 2026-01-01 (nine digits, `308412345-3`), with nothing to store: it is past the earlier server's
   unless the clock was set back between them by just that much, or that server started cdexp more than ten times a second. The
   random start is kept for a clock before 2026. An ID is still GENERATION-NUMBER, both whole numbers.
+- **A lost job stays listed where its disk's name went to another image (2026-12-23; the merge of RTX's lost_jobs with `_retire_runs`):**
+  `_run_again_since` went by the disk's name, so a run on the second image would have taken the first one's lost job off. `_retire_runs` now
+  marks the jobs of the closed or replaced disk (`disk_closed`, also where the disk was the other side of a diff or in check-times' also),
+  but not those of a newer cdexp gui, and disk_closed_note says to open the first image again. A run after a crash asks for the disk
+  first, so its identity is known by then (seen on a real cdexp with an analysis). RTX's open point too: the nine places that tagged a job's number with
+  the generation asked for again use `_tagged`, the generation in the number itself, so a mark cannot land on a job of the next
+  cdexp gui. Two tests, 10 mutants, all killed.

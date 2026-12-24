@@ -1690,6 +1690,13 @@ async def _job_in(job_id: str) -> str:
     return JobNumber(number, int(generation))
 
 
+async def _tagged(number: str) -> str:
+    """The job ID of a number that _job_in gave, by the cdexp gui it names: asked again after a crash, the next one's job
+    of that number would get this one's marks."""
+    generation = getattr(number, "generation", None)
+    return f"{await client.generation() if generation is None else generation}-{number}"
+
+
 def _job_lost(job_id: str) -> ToolError:
     text = f"job {job_id} belonged to an earlier cdexp gui server, which has exited: its results are gone; start it again"
     kind = _jobs_started.get(str(job_id).strip(), {}).get("kind")
@@ -6336,6 +6343,11 @@ def _retire_runs(disk: str, listed: Any = (), generation: Any = None, keep: Any 
         if ran_on == disk or told != options:
             _runs[job_id] = (renamed(ran_on), volume, kind, told)
             _closed_jobs.add(job_id)
+    for job_id, job in _jobs_started.items():  # what lost_jobs says of them: no run on the name's next disk is theirs
+        if keep is None or _generation_of(job_id) != keep:
+            asked = json.loads(job.get("options") or "{}")
+            if job["disk"] == disk or any(renamed(asked.get(k)) != asked.get(k) for k in ("other_disk", "also")):
+                job["disk_closed"] = True
     _closed_jobs.update(f"{generation}-{job.get('id')}" for job in (listed if isinstance(listed, list) else [])
                         if isinstance(job, dict) and job.get("disk") == disk)
     for key in [k for k in _offers if disk in _offer_disks(json.loads(k[1]))]:
@@ -6369,6 +6381,10 @@ LOST_JOBS_NOTE = ("lost_jobs: jobs of an earlier cdexp gui, which exited (a cras
                   "files and index stay")
 
 
+DISK_CLOSED_NOTE = ("disk_closed: a disk this job was run on, or compared with, has been closed since, or its name stands for "
+                    "another image now: open the first image again before running the job again. It stays on this list")
+
+
 def _remember_started(job: Any) -> None:
     if not (isinstance(job, dict) and job.get("id") is not None):
         return
@@ -6385,6 +6401,8 @@ def _generation_of(job_id: str) -> int:
 def _run_again_since(job_id: str, job: dict[str, Any]) -> bool:
     """Whether a later cdexp gui was given the same work, and it did not fail: the same analysis with the same options,
     or an index build of the same volume."""
+    if job.get("disk_closed"):
+        return False
     later = {i: j for i, j in _jobs_started.items() if _generation_of(i) > _generation_of(job_id)
              and j["status"] not in ("error", "cancelled")}
     if job["kind"] != "index" and "options" not in job:  # an export or a carve: what it was asked is not kept here
@@ -6395,14 +6413,16 @@ def _run_again_since(job_id: str, job: dict[str, Any]) -> bool:
 def _lost_jobs(generation: Any) -> dict[str, Any]:
     """The jobs that ended with an earlier cdexp gui than `generation`, for the head of a list of jobs; {} for none."""
     lost = [{"job_id": i, "kind": j["kind"], "disk": j["disk"], "volume": j["volume"], "last_status": j["status"],
-             "rows_read": bool(_results_read.get(i))} for i, j in _jobs_started.items()
+             "rows_read": bool(_results_read.get(i)), **({"disk_closed": True} if j.get("disk_closed") else {})}
+            for i, j in _jobs_started.items()
             if _generation_of(i) < int(generation) and (j["status"] not in ("error", "cancelled") or j.get("kept_rows"))
             and not (j["status"] == "done" and j["kind"] in ("index", "export")) and not _run_again_since(i, j)]
     if not lost:
         return {}
     left = len(lost) - LOST_JOBS_LISTED
     return {"lost_jobs": lost[:LOST_JOBS_LISTED], **({"lost_jobs_left_out": left} if left > 0 else {}),
-            "lost_jobs_note": LOST_JOBS_NOTE}
+            "lost_jobs_note": LOST_JOBS_NOTE,
+            **({"disk_closed_note": DISK_CLOSED_NOTE} if any("disk_closed" in j for j in lost[:LOST_JOBS_LISTED]) else {})}
 
 
 # A run as _runs_known lists it: (tagged job ID, disk, volume, kind, options or None, status or None).
@@ -23379,7 +23399,7 @@ async def _page_paces(job_id: str, page: dict[str, Any]) -> None:
     if page.get("analysis") not in PACED_KINDS:
         return
     try:
-        tagged = f"{await client.generation()}-{await _job_in(job_id)}"
+        tagged = await _tagged(await _job_in(job_id))
         if tagged in _paces_seen:
             return
         job = await _job(job_id)
@@ -26996,7 +27016,7 @@ async def _runs_page(job_id: str, offset: int, left: list[str]) -> dict[str, Any
         raise ToolError(await _why_no_result(job_id, exc)) from None
     if page.get("analysis") != "nonzero-map":
         raise ToolError("runs_offset pages a nonzero-map job's not_recovered only")
-    tagged = f"{await client.generation()}-{number}"
+    tagged = await _tagged(number)
     place = _runs.get(tagged) or await _job_place(job_id)
     out = await _not_recovered_page({"id": tagged, "disk": place[0], "volume": place[1]}, page.get("summary"), offset)
     return {**({"ignored": left} if left else {}), "analysis": "nonzero-map", **out,
@@ -27246,7 +27266,7 @@ async def cdexp_job_results(
         # so first and started at the first match; since round r1110b it counts the matches and says what it skipped.
         # Review of the r1109 change (4): with this where's count known, an offset past it is paging past the end (an
         # agent's offset += limit), and keeps cdexp's past_end_note rather than giving the first page again as new.
-        tagged_job = f"{await client.generation()}-{number}"
+        tagged_job = await _tagged(number)
         paged = _where_page_key(tagged_job, where, rows_from)
         went_on = _read_as_next.get(paged[:2], {}).get(offset) if not rows_from else None
         if went_on is not None and paged not in _where_matched:
@@ -27314,7 +27334,7 @@ async def cdexp_job_results(
                 raise ToolError(await _why_no_result(job_id, exc)) from None
         rows = found.kept
         if where:  # round r1109, item 6: how many rows this where matched, so an offset below it is the agent's choice
-            matched_key = _where_page_key(f"{await client.generation()}-{number}", where, rows_from)
+            matched_key = _where_page_key(await _tagged(number), where, rows_from)
             _where_matched[matched_key] = max(found.count, _where_matched.get(matched_key, 0))
             while len(_where_matched) > WHERE_PAGES_MAX:
                 del _where_matched[next(iter(_where_matched))]
@@ -27377,7 +27397,7 @@ async def cdexp_job_results(
             # rows' substance) was listed unread by cdexp_flagged. A distinct page that gave values is a read; a
             # count_only (a number, no row's text) is not, nor a distinct that listed none.
             if out["distinct"].get("listed"):
-                _mark_read(f"{await client.generation()}-{number}")
+                _mark_read(await _tagged(number))
             if extra.get("timed_out"):
                 out["capped_note"] = _timed_out_note("next_rows_from" in extra)
             elif extra.get("capped"):
@@ -27503,7 +27523,7 @@ async def cdexp_job_results(
     if page.get("analysis") == "diff" and not offset and isinstance(page.get("summary"), dict) \
             and isinstance(page["summary"].get("by_folder"), list):  # cdexp 5fbcffc: room for the folders shown
         folders = _by_folder_cut(_scrub_all(page["summary"]), 0)[0].get("by_folder")
-        if not _field_given(f"{await client.generation()}-{number}", "by_folder", folders):
+        if not _field_given(await _tagged(number), "by_folder", folders):
             fit_budget -= _sent_bytes(folders)  # none where _fields_once leaves them out as given before
     table = rows_as == "table" and _table_fit(rows, fit_budget) > 0  # round r1203, item 2
     rows = rows[:_table_fit(rows, fit_budget)] if table else _fit(rows, fit_budget, rows=True)
@@ -27669,7 +27689,7 @@ async def cdexp_job_results(
         # The summary's notes are the same on every page (a mail job's were ~5 KB): sent whole on the first page only.
         extra["notes_count"] = len(summary["notes"])
         extra["notes_note"] = SUMMARY_NOTES_NOTE
-        if _notes_given.get(f"{await client.generation()}-{number}"):  # review of 9ea2e5c (P6)
+        if _notes_given.get(await _tagged(number)):  # review of 9ea2e5c (P6)
             extra["notes_note"] += SUMMARY_NOTES_ONCE
         page = {**page, "summary": {k: v for k, v in summary.items() if k != "notes"}}
     elif page.get("analysis") == "evtx" and isinstance(summary, dict) and isinstance(summary.get("notes"), list):
@@ -27687,7 +27707,7 @@ async def cdexp_job_results(
             extra["store_notes_note"] = STORE_NOTES_NOTE
             page = {**page, "summary": {**summary, "notes": general}}
     if not offset and isinstance(page.get("summary"), dict):  # round r1104, item 7 (mail); round r1110, item 7: all
-        tagged_once = f"{await client.generation()}-{number}"
+        tagged_once = await _tagged(number)
         if isinstance(page["summary"].get("notes"), list):
             folded, repeats = _fold_notes(page["summary"]["notes"])  # round r1204, item 9
             if repeats:
@@ -27722,7 +27742,7 @@ async def cdexp_job_results(
     # Round 33, item 1: a journal's first page says first how many of its rows name burn working files.
     burn = (await _burn_files(job_id, page.get("analysis"), [] if scan else whole, total)
             if offset == 0 and page.get("analysis") == "journal" else {})
-    tagged = f"{await client.generation()}-{number}"
+    tagged = await _tagged(number)
     if rows:  # round 36, item 1a: a page of rows (not columns_only, count_only or distinct); review of 16db817 (1): one
         _mark_read(tagged)  # with no rows (a where that matched none, an offset past the end) read none of them
     elif where and extra.get("matched") == 0 and extra.get("rows_read") and extra.get("capped") is False \
@@ -29946,7 +29966,7 @@ async def cdexp_job_result_text(
     except CdexpApiError as exc:
         raise ToolError(await _why_no_result(job_id, exc)) from None
     # Tagged by the ID's own cdexp gui: asked again after a crash, the next one's job of that number was marked read.
-    _mark_read(f"{getattr(number, 'generation', None) or await client.generation()}-{number}")  # round 36, item 1a
+    _mark_read(await _tagged(number))  # round 36, item 1a
     # Round 23: a blind examination's check-image report, as text, printed the E01's labels that disk_info hides. Each
     # line is blinded as _blind_info blinds the summary; offsets stay cdexp's, and the line offset starts inside is
     # read from its start (the bytes before it are read and discarded anyway).
