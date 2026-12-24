@@ -1290,15 +1290,15 @@ INDEX_INCOMPLETE_NOTE = (
 # read by a rebuild; one damaged on the volume is not, and the advice alone does not say when to stop.
 REBUILD_AGAIN = (". If the rebuild leaves the same folders unread, the volume itself may be damaged there: do not build it "
                  "again, and report that they were not read")
-# cdexp 3287c588 (source-failures): a build whose job has no source_failures had every read answered, so the folders it
-# could not read are damaged on the volume, and another build reads no more of them.
+# cdexp keeps unanswered_dirs with an index (3287c588): how many of its unreadable folders the source did not answer for. 0:
+# they are damaged on the volume, and another build reads no more of them. Asked of cdexp for the index job (2026-12-24).
 INDEX_DAMAGED_NOTE = ("while this index was built, cdexp could not read unreadable_dirs directories (unreadable_paths names some, as read "
-                      "from the evidence), though the disk's source answered every read: they are damaged on the volume itself. What is "
+                      "from the evidence), and none of them for want of an answer from the disk's source: they are damaged on the volume itself. What is "
                       "under them is missing from the index, not known to be absent: ls lists them as empty (or, one read in part, with what "
                       "could be read of it), and find misses their files. Do not build the index again for them: it would change nothing. Report that they "
                       "could not be read")
 INDEX_DAMAGED_WARNING = ("this volume's index, as this server last saw it built (index_job), is incomplete: cdexp could not read "
-                         "unreadable_dirs directories, which are damaged on the volume itself (the disk's source answered every read), and "
+                         "unreadable_dirs directories, which are damaged on the volume itself (none was for want of an answer from the disk's source), and "
                          "what is under them is missing. An empty folder or a missing file may be one of them. Building the index again "
                          "changes nothing: report that they could not be read")
 INDEX_SEEN_NOTE = ("cdexp's build log named directories it could not read, and this server saw them in the job's "
@@ -1582,9 +1582,10 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
         paths = [_visible(_scrub(p))[:UNREADABLE_PATH_CHARS] for p in job.get("unreadable_paths") or []
                  if isinstance(p, str)][:UNREADABLE_SHOWN]
         problems = max(int(count) if isinstance(count, (int, float)) else 0, len(paths), 1)
-        # Only of a job that has ended: cdexp gives source_failures at its end.
-        damaged = (job.get("status") == "done" and job.get("source_failures") is None
-                   and SOURCE_FAILURES_FEATURE in (_features_seen or ()))
+        # unanswered_dirs: how many of them the source did not answer for. Absent is not known, never 0; and no
+        # source_failures is no sign of it (a volume listed before the build, its reads failed then).
+        damaged = (job.get("status") == "done" and _count_of(job, "unanswered_dirs") == 0
+                   and job.get("source_failures") is None)
     else:
         message = job.get("message")
         if isinstance(message, str):

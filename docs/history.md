@@ -6757,3 +6757,7 @@ export roots) brought up to date.
   image with a damaged directory block (skipped without the feature); 7 mutants, all caught. The first suite of source-failures was stopped: test_1224_rebuild_once.py names each note that
   says rebuild, and its two new ones were not in it. The suite on cdexp 3287c588 then found that the new note had lost
   "one read in part" (test_1224_fat_part.py, a real FAT folder): put back.
+- **Only a count of 0 calls an index's unread folders damaged (2026-12-24; cdexp's session, the same day).** The rule above took a build with no source_failures for one whose folders are
+  damaged. That is not sound: a volume listed before the build can hold gaps from reads that failed then, and the build's own reads were all answered. Now only the job's `unanswered_dirs` of
+  0 (and no source_failures) says so; absent is not known, and keeps the words that say to build again once. cdexp keeps that count with the index, but at 3287c588 its API gives it neither
+  on the index job nor in the disk's or the volume's metadata (looked at on a real damaged ext4 image), so today no index is called damaged. Asked of cdexp for the index job. Tests: tests/test_1224_index_damaged.py.
