@@ -81,6 +81,57 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261223b: 69edfc6 (named 2026-12-23, tag object 3fe1e73b)
+
+cdexp: `stable-20261223c` (a5077c8c, tag object 1591b684).
+
+Since mcp-stable-20261223 (each with its reasons and tests in docs/history.md):
+- **Both faults found on Windows ARM64 in the pair below are fixed:** after cdexp crashes, lost jobs are named (lost_jobs) instead of
+  an empty list; after this server restarts, an old job ID names no job of the next one. stop() also ends a cdexp behind a wrapper script.
+- **What could not be read is said, never counted as nothing:** folders unread (accounts, system, network, usb, timezone, triage), a
+  finished job of 0 rows whose source failed, check-disk's unreadable places, files their archive ends inside (reads, searches, hashes
+  and exports), links whose target could not be read, damaged and incomplete images.
+- **A hash that is not the file's is told as such:** ext-deleted's overwritten and only-zeros rows, in cdexp_match_hashes too.
+- Page and filter faults: counts are of the rows shown; where's tests on times, accents, quotes and hash-like texts; regexes cut short
+  are counted; registry values and case notes longer than a page come in parts.
+- Exports on Windows: long paths, a component that cannot be examined refused, a synced folder seen by any of its names.
+- New from cdexp: kind systemd-journal; evtx's ranges; check-image's sample, seed and resume; clock_corrected on six more kinds and on
+  cdexp_usb, cdexp_accounts, cdexp_network and cdexp_system; diff's hash_estimate; browser-history's no_ad_hosts; APFS and ZFS volumes at
+  an offset.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+**Answers from the pair below that may have been wrong** (cdexp's faults, corrected in stable-20261223c; run the analysis again where one matters):
+- usb, and usb_volume in lnk and jumplists: sticks sharing a serial not told apart; the examined disk's own volume paired with a USB device.
+- jumplists of Windows 11 (DestList 6): last access, position, pin and count missing or of other data.
+- lnk: a target only in the environment block came out empty; explorer: lists said to be empty, or values missing from them.
+- lnk, jumplists, shellbags, explorer: short folder names; names inside ZIPs unknown; non-ASCII ANSI names garbled. Tor Browser's rows said Firefox.
+- clock changes: "about N s fast" for a session with no logged correction, wrong in all four cases cdexp checked on one Windows 10 image.
+- ext-deleted: a "recoverable" row's contents and hash could be another file's, or zeros, with nothing said; modified times.
+- check-disk: a place that could not be read was not told apart from an empty one.
+Indexes are built again once with this cdexp (index schema 22).
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 69edfc6, cdexp pinned at a5077c8c, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,077 passed, 0 failed, 75 skipped (exit 0) | 6 min 36 s (the longest part) |
+| Windows 11 x64 (ASUS's Azure VM, Windows 11 Enterprise 25H2 build 26200.10251, a standard user, CPython 3.13.14; both trees clean before and after; a new basetemp) | 1 | 10,046 passed, 0 failed, 106 skipped (all Windows by design), exit 0 | 17 min 8 s |
+| Windows 11 ARM64 | 2 | to come (RTX ran the whole suite at a later commit with this cdexp: 10,089 passed, 1 failed, 64 skipped; the failure is the test corrected in this build) | |
+| Linux ARM64 | 2 | to come: that session was scaled back on 2026-12-23 | |
+
+Rows compared before pairing (cdexp 29c45212, tested here at 887b85f, against a5077c8c, on one Windows 10 case of round r1225-1): 18 command
+lines, the row counts equal in all; 15 with identical rows (journal 326,026 and timeline 537,630 among them). The differences are named in cdexp's
+CHANGELOG: launched's note on a first run later than the last (30 of 408 rows), a folder inside a zip named in shellbags (1 of 54), and new
+fields in usb and explorer. The round's other five cases were compared with a5077c8c's predecessor 7b51b379, as was this one's evtx.
+
+An earlier candidate, 5e3238b, had one failure on both Windows machines: a test expected POSIX's words for a missing file, where the server's
+answer was right. This build is that commit with the test corrected.
+
+Deployed: macOS (this Mac, on this session's judgment under the owner's 2026-12-19 instruction): both tags good against this repository's
+release/allowed_signers (objects 3fe1e73b and 1591b684); cdexp-stable at a5077c8c (`pip install --no-deps -e .`, `pip check` clean; neither
+lock changed since the pair below); mcp-stable at 69edfc6 (`uv sync --frozen`), both checkouts clean; `cdexp doctor` exit 0 (23 ok, 2 missing,
+0 warnings); `claude mcp get` Connected; server_info cdexp a5077c8c (dirty false) and mcp_server {tag mcp-stable-20261223b, commit 69edfc6,
+dirty false}, carving off; cdexp_list_disks answered. No export check: no export root is set here. Only this session's own server was stopped
+(by pid). Six servers of other sessions keep the older server code until each reconnects. Rollback: mcp-stable-20261223 with stable-20261223b.
+
 ### mcp-stable-20261223: c002e50 (named 2026-12-23, tag object 9614c91f)
 
 cdexp: `stable-20261223b` (e5db1399, tag object a2431845). It closes all three known gaps of the pair below: the examiner's zone passed over on
