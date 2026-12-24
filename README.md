@@ -155,6 +155,11 @@ right, then `cdexp_ls`, `cdexp_find`, `cdexp_read_file`, `cdexp_registry`, or an
 Every page of entries or rows is capped at about 40 KB of text as it is sent, as well as by count.
 `next_offset` continues where the page stopped.
 
+Lists inside one answer are cut too, with their count, and each is read on with an option of its own: `section` and `offset`
+(`cdexp_accounts`, `cdexp_system`), `group_offset` (`cdexp_match_hashes`), `runs_offset` (the runs of a `recovery-map` job that no carved
+file covers, in `cdexp_job_results`), `text_offset` (a long case note), and `subkey_offset`, `value_offset` and `value_data_offset`
+(`cdexp_registry`).
+
 ## Export and provenance
 
 `cdexp_export` runs cdexp's own export job, the one behind the GUI's Export button:

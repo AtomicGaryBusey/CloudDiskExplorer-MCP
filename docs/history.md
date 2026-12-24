@@ -6631,7 +6631,7 @@ export roots) brought up to date.
   begins with replayed_note: computed, not what lies at those places. A view, or cdexp's reason that there is none (not_replayed), shows what the journal
   holds before the volume is indexed: the warning is given then too. All this server reads of an "@" in a label is LABEL@vssN in full, so no such label is
   taken for a shadow copy. cdexp refuses ext-deleted, ext-journal and searches of free space on a view, naming the volume to run on. Tests:
-  tests/test_1224_replayed.py, with cdexp's own image; 15 mutants, all caught, one after a test was added to. Not done: at:OFFSET@replayed was not tried.
+  tests/test_1224_replayed.py, with cdexp's own image; 15 mutants, all caught, one after a test was added to. at:OFFSET@replayed: below.
 - **Every call that names a view says that it is one (2026-12-24).** cdexp_errors, which wraps every tool, puts a shorter replayed_note first in the
   result of a call whose volume, or other_volume, ends in @replayed: files and bytes read, hashes, exports and jobs. A listing's own longer note stays. 3
   mutants, all caught; a fourth showed a check that did nothing, which was taken out. Not done: cdexp_job_results names no volume, so its pages rest on
@@ -6657,3 +6657,8 @@ export roots) brought up to date.
   leads cdexp_job_status with a note of its own: an error that says that something is not there may be for want of those reads. cdexp_flagged's not_finished
   carries the count on such a job, and says what it means. A cancelled job's kept rows get the same note; the older one said that the job "still says done".
   Tests: tests/test_1224_reads_ended.py; 10 mutants, all caught. Not done: an export or index job's own failed reads have no such count in cdexp.
+- **The replayed view of a file system opened by its place (at:OFFSET@replayed) is offered too (2026-12-24).** Such a volume is in no volume list, so
+  replayed_volume was never given for it, though the view's index, listing and triage worked. cdexp's note on the volume's metadata names the view; it is taken
+  from there, for that volume's own label and by cdexp's whole sentence alone. Tests: tests/test_1224_replayed.py; 6 mutants, all caught. Not done:
+  cdexp_volume_info of such a view gives cdexp's internal error (4c15fc47 and 43e68b59; reported to its session). README: the options that read on a cut list
+  (section, group_offset, runs_offset, text_offset and the registry's) are named under Tools.

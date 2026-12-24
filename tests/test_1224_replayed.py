@@ -3,8 +3,11 @@ volume, and what is read of it is said to be computed."""
 
 from __future__ import annotations
 
+import lzma
+import subprocess
+
 import pytest
-from conftest import CDEXP_SRC
+from conftest import CDEXP, CDEXP_SRC
 from test_1224_journal import saved  # noqa: F401 - the fixture
 
 import clouddiskexplorer_mcp.server as srv
@@ -97,3 +100,29 @@ def test_either_side_of_a_comparison_can_be_a_view():
     said = srv._replayed_said
     assert said({"volume": "0", "options": {"other_volume": "0@replayed"}}) == said({"volume": "1@replayed"}) == srv.REPLAYED_READ
     assert said({"volume": "0@vss1", "options": None}) is said({}) is said({"volume": 5, "options": {"other_volume": "0"}}) is None
+
+
+async def test_the_view_of_a_file_system_opened_by_its_place_is_offered(call, cdexp_env, tmp_path):
+    if not (CDEXP_SRC / "cdexp" / "replayed.py").is_file():
+        pytest.skip("this cdexp has no replayed-view")
+    image = tmp_path / "place.img"
+    image.write_bytes(bytes(1 << 20) + lzma.decompress(
+        (CDEXP_SRC / "tests" / "fixtures" / "kernel-ext4-cut.img.xz").read_bytes()) + bytes(1 << 20))
+    subprocess.run([str(CDEXP), "add", "rv-place", str(image)], env=cdexp_env, check=True, capture_output=True)
+    at, view = f"at:{1 << 20}", f"at:{1 << 20}@replayed"
+    for tool, more in (("cdexp_volume_info", {}), ("cdexp_index_volume", {"wait_seconds": 60}), ("cdexp_ls", {}),
+                       ("cdexp_triage", {})):
+        out = await call(tool, disk="rv-place", volume=at, **more)
+        assert out["journal_warning"] and out["replayed_volume"] == view, tool
+    for tool, more in (("cdexp_index_volume", {"wait_seconds": 60}), ("cdexp_ls", {}), ("cdexp_triage", {})):
+        out = await call(tool, disk="rv-place", volume=view, **more)
+        assert out["replayed_note"] and "replayed_volume" not in out, tool
+
+
+def test_only_cdexps_note_on_this_volumes_own_view_names_one():
+    told = " is the volume with its journal replayed in memory (-v x)"
+    for notes in (["see 1at:5@replayed" + told], ["at:6@replayed" + told, " at:6@replayed" + told], ["at:5@replayed"], [None], None):
+        srv._journal_metadata("d", "at:5", {"fs_type": "ext", "notes": notes})
+        assert not srv._replayed_views
+    srv._journal_metadata("d", "at:5", {"fs_type": "ext", "notes": ["x. at:5@replayed" + told]})
+    assert srv._replayed_views == {("d", "at:5"): "at:5@replayed"}

@@ -1432,6 +1432,10 @@ def _journal_metadata(disk: str, volume: str, metadata: Any) -> bool:
     """What a volume's metadata says of its journal, remembered for _index_warning."""
     if not isinstance(metadata, dict) or metadata.get("fs_type") not in (None, *JOURNAL_FS):
         return False
+    # A file system opened by its place (at:OFFSET) is in no volume list, so its view is known from cdexp's note alone.
+    view = volume + REPLAYED_SUFFIX
+    if any(isinstance(n, str) and f" {view} is the volume with its journal replayed in memory" in n for n in metadata.get("notes") or []):
+        _replayed_views[disk, volume] = view
     if _journal_said(metadata.get("notes")):
         _journal_behind.add((disk, volume))
         return True
