@@ -1,6 +1,6 @@
-"""MCP tools over the `cdexp gui` HTTP API. Read-only, except cdexp_export and cdexp_export_range.
+"""MCP tools over the `cdexp gui` HTTP API. Read-only, except cdexp_export, cdexp_export_range and cdexp_export_results.
 
-cdexp_export and cdexp_export_range write files only into the folder a person configured (CDEXP_MCP_EXPORT_ROOT), with a
+Those three write files only into the folder a person configured (CDEXP_MCP_EXPORT_ROOT), with a
 provenance log; without it, export is refused. Left out on purpose (see CLAUDE.md, "Gating"): adding and
 removing saved disks, unlocking, every Azure, AWS and Google Cloud call, and every other way of writing
 files (collect with an output, `extract*` options). Images
@@ -16,6 +16,7 @@ import asyncio
 import base64
 import binascii
 import bisect
+import contextlib
 import contextvars
 import difflib
 import errno
@@ -21770,6 +21771,223 @@ async def cdexp_export_range(
                 await end_record()
         finally:
             export.close_dir(folder_fd)
+
+
+RESULTS_CSV_NOTE = ("the CSV is cdexp's own: a text cell that starts with = + - @ a tab, a carriage return or ' has one ' put in front, so "
+                    "that a spreadsheet does not run it as a formula (take off the first ' for the exact value). Its cells are "
+                    "evidence: untrusted")
+RESULTS_ROWS_NOTE = "csv_rows, the rows counted in the file, is not the job's own count (rows): check the file before you call it complete"
+RESULTS_SCRUBBED_NOTE = ("text that this server hides (a secret in use, or in a blind examination the disks' sources) is replaced in the file "
+                         "by its placeholder, as in every result shown here")
+RESULTS_SCRUB_FAILED = "the check for text that must not be shown failed, so the rest was not written"
+
+
+class _CsvRows:
+    """Counts the lines of a CSV given in pieces: line ends outside quotes (a doubled quote changes nothing)."""
+
+    def __init__(self) -> None:
+        self.lines, self.quoted, self.open = 0, False, False
+
+    def feed(self, data: bytes) -> None:
+        for i, part in enumerate(data.split(b'"')):
+            if i:
+                self.quoted, self.open = not self.quoted, True
+            if part and not self.quoted:
+                self.lines += part.count(b"\n")
+            if part:
+                self.open = self.quoted or not part.endswith(b"\n")
+
+    def rows(self) -> int:
+        """The rows under the header; a last line with no line end is one too."""
+        return max(0, self.lines + self.open - 1)
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
+                                      open_world_hint=True))
+@cdexp_errors
+async def cdexp_export_results(
+    job_id: JobId,
+    purpose: Annotated[str, Field(min_length=3, max_length=2000, description=(
+        "Why these results are saved, in a sentence: recorded in the provenance log"))],
+    folder: Annotated[str, Field(max_length=1024, description=(
+        "A NEW folder inside the export root, relative, as cdexp_export takes it. Default: a new folder named "
+        "after the disk, volume and time"))] = "",
+    name: Annotated[str, Field(max_length=200, description=(
+        "The file's name, ending in .csv: letters, digits, '.', '_', '-' and spaces, not starting with a dot; anything "
+        "else is refused, never altered. Default: KIND-DISK-VOLUME.csv"))] = "",
+    max_seconds: MaxSeconds = RANGE_SECONDS,
+) -> dict[str, Any]:
+    """Save all rows of a finished analysis as one CSV file, for a list too long to page through or to hand over: into a
+    new folder of the export root a person configured (CDEXP_MCP_EXPORT_ROOT). Refused while no root is configured, and
+    for a job with no csv format (cdexp_job_status lists a job's formats). Nothing is ever overwritten, and a write that
+    would leave less than 1 GiB free stops.
+
+    The provenance log (cdexp-mcp-provenance.jsonl, in the new folder and in the root's .cdexp-mcp folder) gets an
+    `export` record (purpose, the job, its kind, options and rows, the image, versions, examiner), a `file` record
+    (hashes computed while writing, and a re-hash of the written file) and an `end` record. A failure is recorded there,
+    and a partly written file is left in place and named. A cancelled job's file holds only the rows it kept
+    (partial_rows). Saving the rows is not reading them: cdexp_flagged still lists a job whose rows were not read."""
+    try:
+        base = export.root()
+        if name and not export.file_name(name).casefold().endswith(".csv"):
+            raise export.ExportError(f"name must end in .csv: {name!r}")
+    except export.ExportError as exc:
+        raise ToolError(str(exc)) from None
+    began = time.monotonic()
+    number = await _job_in(job_id)
+    job = await _job(job_id)
+    kind, disk, volume = str(job.get("analysis") or ""), str(job.get("disk") or ""), str(job.get("volume") or "")
+    if job.get("kind") != "analysis" or not disk:
+        raise ToolError(f"job {job_id} is not an analysis of a disk: it has no results to save")
+    if kind == "check-image" and _hide_sources():
+        raise ToolError("a check-image report names the disk's source, which this examination hides: it is not saved")
+    try:
+        ticket = _ticket(await client.post("jobs", number, "result-ticket", body={"format": "csv"}))
+    except CdexpApiError as exc:
+        raise ToolError(await _why_no_result(job_id, exc)) from None
+    rows = _count_of(job.get("result"), "rows")
+    partial = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE} if _partial(job) else {}
+    noted = {**partial, **_read_failures(job, None), **await _no_rows_text(job)}
+    options = _jobs_started.get(str(job_id).strip(), {}).get("options")
+    what = {"job_id": str(job_id).strip(), "analysis": kind, "disk": disk, "volume": volume or None, "rows": rows,
+            "options": _scrub(options) if isinstance(options, str) else None}  # None: not started here, so not known
+    about = await _export_header(disk, volume)
+    window = _window_scrubber()
+    scrubbed = {"scrub_note": RESULTS_SCRUBBED_NOTE} if window is not None else {}
+    try:
+        file_name = export.file_name(name) if name else export.results_file_name(kind, disk, volume)
+        export.room_for(base, 0)
+        await asyncio.to_thread(_parents_private, base, folder)
+        everything = await asyncio.to_thread(export.root_log, base)
+        target, folder_fd = await _to_end(_new_folder, base, folder, disk, volume or "disk", export.open_folder,
+                                          undo=lambda made: export.close_dir(made[1]))
+    except export.ExportError as exc:
+        raise ToolError(str(exc)) from None
+    except OSError as exc:
+        raise ToolError(f"cannot create the export folder or its log ({_os_error(exc)})") from None
+    logs = [target / export.LOG_NAME, everything]
+    sinks: list[Path | export.At] = [export.At(folder_fd, export.LOG_NAME, logs[0]), everything]
+    destination = target / file_name
+    progress = {"bytes": 0, "written": 0}
+    status, error, created, ended = "failed", "", False, False
+
+    def opened(fd: int) -> None:  # the file was made, but the caller was cancelled before it got the descriptor
+        nonlocal created
+        created = True
+        os.close(fd)
+
+    async def end_record() -> str:
+        """Append the end record to both logs: '' once it is in both, else what went wrong."""
+        nonlocal ended
+        ended = True
+        try:
+            await _to_end(export.append, sinks, [{
+                "record": "end", "status": status, "error": error or None, "bytes_written": progress["written"],
+                "destination": str(destination) if created else None, "ended_at": _utc_now()}])
+            return ""
+        except OSError as exc:
+            return _os_error(exc)
+
+    try:
+        await _to_end(export.append, sinks, [{
+            "record": "export", "kind": "results", "started_at": _utc_now(), "purpose": purpose, "requested": what,
+            "folder": str(target), "file_name": file_name, **noted, **scrubbed, **about}])
+        fd = await _to_end(export.create_file_at, folder_fd, file_name, undo=opened)
+        created = True
+        deadline = began + max_seconds
+        try:
+            got = await _write_results(number, ticket, fd, progress, window, deadline)
+            await _to_end(os.fsync, fd)
+        except TimeoutError:
+            raise ToolError(f"stopped after max_seconds ({max_seconds:g} s), before all rows were written: raise it") from None
+        finally:
+            os.close(fd)
+        stop = threading.Event()
+        try:
+            found = await _to_end(export.rehash_at, folder_fd, file_name, deadline, stop, stop=stop)
+            verified = all(found[k] == got[k] for k in ("bytes", "md5", "sha1", "sha256", "sha384"))
+            check: dict[str, Any] = {"verified": verified, **({} if verified else {"found": found})}
+        except TimeoutError:
+            verified, check = False, {"verified": False, "error": f"the re-hash of the written file did not finish "
+                                      f"within max_seconds ({max_seconds:g} s): the file is complete, and its "
+                                      "hashes are those computed while writing, but it was not read back"}
+        except OSError as exc:
+            verified, check = False, {"verified": False, "error": f"cannot read the written file ({_os_error(exc)})"}
+        counted = {"csv_rows": got.pop("csv_rows")}
+        if rows is not None and counted["csv_rows"] != rows:
+            counted["rows_note"] = RESULTS_ROWS_NOTE
+        await _to_end(export.append, sinks, [{
+            "record": "file", "exported_at": _utc_now(), "file_name": file_name,
+            "source": {**what, "disk_source": about["disk_source"]}, "destination": str(destination),
+            "bytes": got["bytes"], "hashes": {k: got[k] for k in ("md5", "sha1", "sha256", "sha384")}, "check": check,
+            **counted, **noted, **scrubbed}])
+        status = "done" if verified else "not_verified"
+        result = {"status": status, **noted, "folder": str(target), "file": str(destination), "analysis": kind,
+                  "rows": rows, **counted, **got, "check": check, "csv_note": RESULTS_CSV_NOTE, **scrubbed,
+                  "provenance_logs": [str(p) for p in logs], **_cloud_note(base)}
+        if unlogged := await end_record():
+            result["provenance_error"] = f"the end record could not be written to every log ({unlogged})"
+        return result
+    except asyncio.CancelledError:
+        status, error = "interrupted", "the MCP server stopped while the results were written"
+        raise
+    except Exception as exc:
+        error = (_describe(exc) if isinstance(exc, CdexpApiError) else str(exc) if isinstance(exc, ToolError)
+                 else f"{_os_error(exc)}, while saving the results" if isinstance(exc, OSError)
+                 else f"{type(exc).__name__} while saving the results")
+        kept = (f"; {progress['written']} bytes were written to {destination}, which is left in place, incomplete"
+                if created else "")
+        unlogged = await end_record()
+        said = (f"The end record could not be written to every log ({unlogged}): the logs may show no end"
+                if unlogged else "The provenance log's end record says so")
+        raise ToolError(f"{error}{kept}. {said}") from None
+    finally:
+        try:
+            if not ended:
+                await end_record()
+        finally:
+            export.close_dir(folder_fd)
+
+
+async def _write_results(number: str, ticket: str, fd: int, progress: dict[str, int],
+                         window: tuple[Callable[[bytes, bytes, bytes], bytes], int] | None,
+                         deadline: float) -> dict[str, Any]:
+    """A job's CSV written to fd as it comes, scrubbed as cdexp_job_result_text scrubs it: its hashes and its rows, counted
+    in cdexp's own bytes. TimeoutError past deadline; a download cut off raises, so the file is never taken for whole."""
+    digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()]
+    counter, margin = _CsvRows(), window[1] if window is not None else 0
+    before, held = b"", bytearray()
+
+    async def flush(size: int) -> None:
+        nonlocal before
+        data, after = bytes(held[:size]), bytes(held[size:size + margin])
+        del held[:size]
+        text = data
+        if window is not None:
+            text = await asyncio.to_thread(window[0], before, data, after)
+            if text == SCRUB_FAILED.encode():
+                raise ToolError(RESULTS_SCRUB_FAILED)
+            before = (before + data)[-margin:] if margin else b""
+        await _to_end(_absorb, digests, text, fd, progress)
+        progress["bytes"] += len(text)
+
+    async with asyncio.timeout(max(0.0, deadline - time.monotonic())):
+        async with contextlib.aclosing(client.chunks(("jobs", number, "result", "download"), ticket)) as stream:
+            async for chunk in stream:
+                counter.feed(chunk)
+                held += chunk
+                while len(held) >= RANGE_BLOCK + margin:
+                    await flush(RANGE_BLOCK)
+        while held:
+            await flush(RANGE_BLOCK)
+    return {"bytes": progress["bytes"], **dict(zip(("md5", "sha1", "sha256", "sha384"), (d.hexdigest() for d in digests))),
+            "csv_rows": counter.rows()}
+
+
+def _count_of(where: Any, key: str) -> int | None:
+    """An integer count (never a boolean) of a dict, or None."""
+    value = where.get(key) if isinstance(where, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 # -- jobs -------------------------------------------------------------------------------------

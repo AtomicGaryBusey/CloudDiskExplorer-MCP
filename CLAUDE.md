@@ -311,8 +311,9 @@ before relying on it. When it was created, it matched an independent `ast` count
   an examiner verifies and reports (a scored answer in one case), and hiding them would be a placeholder over evidence.
   Revisit if an eval agent ever gets web access. The harnesses also run claude with `--setting-sources ""` (no CLAUDE.md or settings file loads;
   checked: the MCP server still works), and the real-world one refuses an OUTDIR inside this repository.
-- **Still not offered:** cp, collect with an output, `--extract*`, and saving analysis results to files. If
-  one is added, it goes through the same root.
+- **Saving a job's results (owner decision, 2026-12-24, by pop-up): "Yes, export folder only".** `cdexp_export_results` saves a
+  finished analysis's whole CSV under the export root, never overwriting, logged as the other exports are.
+- **Still not offered:** cp, collect with an output, and `--extract*`. If one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
   slow. Analyses write their rows to `CDEXP_CONFIG/gui/results/*.jsonl`, which cdexp removes when it
   exits cleanly.

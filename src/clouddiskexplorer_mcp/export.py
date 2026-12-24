@@ -178,6 +178,13 @@ def range_file_name(disk: str, volume: str, offset: int, length: int, runs: bool
     return file_name(f"{safe(disk)}-{safe(volume)}-{'runs-' if runs else ''}{offset}-{length}.bin")
 
 
+def results_file_name(kind: str, disk: str, volume: str) -> str:
+    """KIND-DISK-VOLUME.csv, in characters safe on any filesystem ("disk" for the whole disk)."""
+    def safe(part: str) -> str:
+        return _UNSAFE.sub("-", part).strip("-.")[:78] or "disk"
+    return file_name(f"{safe(kind)[:30]}-{safe(disk)}-{safe(volume)}.csv")
+
+
 def _parts(name: str) -> list[str]:
     parts = name.replace("\\", "/").split("/")
     if name.startswith("/") or any(p in ("", ".", "..") for p in parts):

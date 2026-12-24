@@ -9,7 +9,7 @@ It reads evidence and never changes it. A few tools write or change state, each 
 
 | Tool | What it writes or changes | Gate |
 |---|---|---|
-| `cdexp_export`, `cdexp_export_range`, `cdexp_carve` | files and provenance logs in a new folder (`cdexp_carve`: PhotoRec's carved files, cdexp's manifest and, while it runs, a copy of the disk or volume) | only inside `CDEXP_MCP_EXPORT_ROOT`, a folder a person sets that is private to this account; unset, export is refused |
+| `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_carve` | files and provenance logs in a new folder (`cdexp_carve`: PhotoRec's carved files, cdexp's manifest and, while it runs, a copy of the disk or volume) | only inside `CDEXP_MCP_EXPORT_ROOT`, a folder a person sets that is private to this account; unset, export is refused |
 | `cdexp_case_note`, `cdexp_bookmark` | a line in the open case's examination record, marked as an agent's | only where a person sets `CDEXP_MCP_CASE_WRITE=1`; off by default |
 | `cdexp_open_secret_disk`, `cdexp_unlock` | a disk opened, or a volume unlocked, with a secret from 1Password | `CDEXP_MCP_SECRET_PREFIX`, and a person's approval of each use in a macOS dialog |
 | `cdexp_clear_jobs` | forgets finished jobs in cdexp's GUI | refused while any job runs or has unread rows, unless asked with `even_unread` |
@@ -92,7 +92,7 @@ saved disk, for `cdexp_open_inner`.
 |---|---|
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
-| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range` and `cdexp_carve` may write into. Unset (the default): export is off |
+| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range`, `cdexp_export_results` and `cdexp_carve` may write into. Unset (the default): export is off |
 | `CDEXP_MCP_CARVE` | `1` turns on `cdexp_carve` (PhotoRec under the export root). Unset or anything else (the default): carving is refused |
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://VAULT/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
@@ -140,6 +140,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_carve` | Carve files by their contents with PhotoRec (cdexp 521cb983+ with `carve-output-identity`), from a whole disk or one volume, into a new folder under the export root: refused where the disk's or volume's size would not fit with 1 GiB free, the request recorded in both provenance logs before cdexp is asked (one after the other: where the second append fails, the request stays in the first alone and is not sent), the job or outcome after it as a best-effort record, the job's end not yet logged; cdexp checks the folder before and after PhotoRec, which writes its own files by path. Off unless `CDEXP_MCP_EXPORT_ROOT` is set and `CDEXP_MCP_CARVE` is `1` |
 | `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file), or `runs` as `cdexp_hash_range` takes them (a recovered file in several pieces), as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
+| `cdexp_export_results` | Save all rows of a finished analysis as one CSV file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_decode_text` | Decode encoded text found in evidence (base64, base64url, URL, hex, quoted-printable), locally, given as text or taken from a job's own row by a short piece of it; the output is marked untrusted |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
 | `cdexp_run_analysis` | Start an analysis: `check-volume`, `check-times`, `journal`, `logfile`, `dedup`, `mlog`, `index-slack`, `timeline`, `diff`, `check-archive`, `collect` (dry run), `pageranges`, `check-disk`, `check-image` |
@@ -223,6 +224,14 @@ in a new folder made by the same rules, and logs it the same way:
   together). A failure leaves the partly written file in place, and the error and the `end` record name it.
 
 Exported files are evidence. Treat them as possibly malicious, and never run them.
+
+`cdexp_export_results` writes a finished analysis's complete results as one CSV file, in a new folder made by the same
+rules, and logs it the same way (the `export` and `file` records name the job, its analysis, options and row count):
+- the CSV is cdexp's own. A text cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return or `'` has one `'`
+  put in front, so that a spreadsheet does not run it as a formula; take off the first `'` for the exact value;
+- the rows in the file are counted and compared with the job's own count, and the written file is hashed again;
+- text the server hides (a secret in use; in a blind examination, the disks' sources) is replaced in the file too;
+- a cancelled job's file holds only the rows it kept, and the result and the log say so.
 
 ## Secrets
 

@@ -30,6 +30,7 @@ EXPECTED_TOOLS = {
     "cdexp_file_types", "cdexp_flagged", "cdexp_match_hashes", "cdexp_owner", "cdexp_system", "cdexp_usb", "cdexp_decode_text",
     "cdexp_case_notes", "cdexp_case_note", "cdexp_bookmark",  # owner decision, 2026-12-03: the case record
     "cdexp_carve",  # owner decision, 2026-12-15: carving under the export root
+    "cdexp_export_results",  # owner decision, 2026-12-24: a whole result as CSV, under the export root
 }
 
 

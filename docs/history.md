@@ -6716,3 +6716,11 @@ export roots) brought up to date.
   the text never having been there. Seen in the bytes as they are searched, so for live files and on any cdexp; cdexp's own X-Cdexp-Only-Zeros is for a deleted
   file's whole download, and says only "first N" of a longer one. cdexp_read_file needs nothing: its `nonzero` is 0 there. Fixed on the way: a file taken off a
   full page stayed in utf16_files_without_matches, and was counted again on the next page. Tests: tests/test_1224_search_zeros.py; 7 mutants, all caught.
+- **A job's whole results as a CSV file (owner decision, 2026-12-24, by pop-up: "Yes, export folder only").** cdexp_export_results saves a finished analysis's csv through
+  cdexp_export_range's own steps: the root a person sets, a new private folder, an exclusive create, the space check at each block, both provenance logs (`export`, `file`,
+  `end`), hashes while writing and a re-hash. The text is scrubbed in blocks with the text on both sides of each cut, as cdexp_job_result_text does; a failed check ends the
+  write, and a blind examination's check-image report is refused. The CSV's rows are counted here, outside quotes, and csv_rows is said beside the job's own count. A cut
+  download or max_seconds fails the call and leaves the part-written file named in the log. The log has the job's options where this server started it. cdexp puts ' before a
+  cell a spreadsheet would run as a formula (csv_note). Saving is not reading: the job stays in cdexp_flagged's unread list. The injection score counts the tool as a write.
+  Tests: tests/test_1224_export_results.py, and the folder check in tests/test_zgx_1223_folders.py; 20 mutants, all caught after two got a case (the third is the folder check's).
+  Not done: json and bodyfile; a pointer to the tool from a long result's page.
