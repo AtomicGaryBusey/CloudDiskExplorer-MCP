@@ -774,3 +774,29 @@ async def test_a_paths_escaped_form_counts_too(call, monkeypatch, text, hidden):
     line = out["lines"][0]
     assert line["seq"] == 1 and text.startswith(line["text"]) and len(line["text"]) >= 14
     assert "oversized" not in line and srv._size(out) <= srv.PAGE_BUDGET
+
+
+# -- item 7: a Recycle Bin of more files than cdexp's find gives ------------------------------------------------------------
+
+async def test_more_recycled_files_than_a_find_gives(call, add, tmp_path):
+    await add("bigbin", _archive(tmp_path / "b.tar", {
+        f"$Recycle.Bin/S-1-5-21-1-2-3-1001/$I{i:06d}.txt": (b"\2" + b"\0" * 30, 1.6e9) for i in range(5010)}))
+    assert (await call("cdexp_triage", disk="bigbin", volume="0"))["recycle_bin"]["index_files"] == "at least 5000"
+
+
+async def test_a_bin_listed_whole_is_a_number(call, add, tmp_path):
+    await add("smallbin", _archive(tmp_path / "s.tar", {"$Recycle.Bin/S-1/$I000001.txt": (b"\2" + b"\0" * 30, 1.6e9)}))
+    assert (await call("cdexp_triage", disk="smallbin", volume="0"))["recycle_bin"]["index_files"] == 1
+
+
+async def test_either_find_cut_off_makes_the_count_a_floor(call, add, tmp_path, monkeypatch):
+    await add("cutbin", _archive(tmp_path / "s.tar", {"$Recycle.Bin/S-1/$I000001.txt": (b"\2" + b"\0" * 30, 1.6e9),
+                                                      "RECYCLER/S-1/INFO2": (b"\5" + b"\0" * 30, 1.6e9)}))
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        rows, headers = await real(*segments, params=params)
+        return rows, {"X-Cdexp-Truncated": "1"} if (params or {}).get("pattern") == "INFO2" else headers
+
+    monkeypatch.setattr(srv.client, "get", get)
+    assert (await call("cdexp_triage", disk="cutbin", volume="0"))["recycle_bin"]["index_files"] == "at least 2"

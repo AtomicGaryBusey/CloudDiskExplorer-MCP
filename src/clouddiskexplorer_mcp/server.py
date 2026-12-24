@@ -15176,8 +15176,10 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
     unread = _find_unread(headers) or unread_folders is not None
     # Recycled files are live files to the file system: the Recycle Bin's index files are where they show.
     recycled: list[str] = []
+    recycled_more = False  # hunt 3, item 7: cdexp's find stopped at its limit, so there can be more
     for pattern in ("INFO2", "$I*"):
-        found_rows, _ = await client.get(*segments, params={"pattern": pattern})
+        found_rows, at = await client.get(*segments, params={"pattern": pattern})
+        recycled_more = recycled_more or at.get("X-Cdexp-Truncated") == "1"
         recycled += [r.get("path") for r in found_rows if r.get("kind") == "file" and not r.get("stream")
                      and "recycle" in str(r.get("path", "")).lower()]
     checked = [name for name, _ in TRIAGE_FILTERS if fs_type == "ntfs" or name in TRIAGE_ANY_FS]
@@ -15272,7 +15274,8 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
                                                   + (XP_WHYS if fs_type == "ntfs" else ())
                                                   + (("hashset",) if await _hashset_offer() is not None else ()))}
     if recycled:
-        result["recycle_bin"] = {"index_files": len(recycled), "paths": recycled[:TRIAGE_SAMPLES],
+        result["recycle_bin"] = {"index_files": f"at least {len(recycled)}" if recycled_more else len(recycled),
+                                 "paths": recycled[:TRIAGE_SAMPLES],
                                  "note": ("files moved to the Recycle Bin: INFO2 (Windows XP and earlier) lists them "
                                           "all; each $I file (Vista and later) holds one original path, size and "
                                           "deletion time beside its $R copy. cdexp_run_analysis kind recycle-bin (cdexp 6eef35f+) "
