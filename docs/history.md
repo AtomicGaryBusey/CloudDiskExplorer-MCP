@@ -6672,3 +6672,8 @@ export roots) brought up to date.
   not, and /$Orphan reads as "deleted". cdexp_ls, cdexp_find and cdexp_stat give lost_folder_rows and lost_folder_note. Seen on the ntfs-slack image with the
   record of /big overwritten. Tests: tests/test_1224_lost_folder.py; 8 mutants, all caught. Not done: how many records are damaged or lost is said only in
   cdexp's build log, not in the API (asked of its session: among the volume's problems, which this server shows as they come).
+- **A FAT or exFAT folder read in part is no longer said to be "listed as empty" (2026-12-24; cdexp cf7d9d60, fat-damaged-folders).** cdexp lists what is left
+  of a folder damaged in one place and still flags it unread, its why starting "in part: "; this server's not_read_note beside the listed entries said that the
+  folder was listed as empty. It now says that a part is missing (NOT_READ_PART_NOTE), also where this server did not see the build. The index job's
+  incomplete_note says that a rebuild does not help where the volume itself is damaged. Seen on the floppy image with two root entries overwritten. Tests:
+  tests/test_1224_fat_part.py; 7 mutants, all caught.

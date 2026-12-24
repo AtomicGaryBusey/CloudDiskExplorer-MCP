@@ -1278,10 +1278,10 @@ UNREADABLE_SHOWN, UNREADABLE_PATH_CHARS = 20, 1024
 INDEX_INCOMPLETE_NOTE = (
     "while this index was built, cdexp could not read unreadable_dirs directories (unreadable_paths names some, as "
     "read from the evidence): what is under them is missing from the index, not absent from the volume, so ls lists "
-    "them as empty, find misses their files, and a diff leaves them out (cdexp 9f48f6e+) or, with an older cdexp, "
+    "them as empty (or, one read in part, with what could be read of it), find misses their files, and a diff leaves them out (cdexp 9f48f6e+) or, with an older cdexp, "
     "reads their files as removed. cdexp still ends such a build done. A read that timed out over a network is the "
     "usual cause: build the index again with cdexp_index_volume rebuild: true, follow it until done, and check that "
-    "incomplete is gone")
+    "incomplete is gone. Where the volume itself is damaged there, a rebuild changes nothing")
 INDEX_SEEN_NOTE = ("cdexp's build log named directories it could not read, and this server saw them in the job's "
                    "messages while it followed the job: they are missing from the index. A message shown between two "
                    "of this server's reads of the job is not seen, so there can be more")
@@ -1331,6 +1331,13 @@ NOTE_CUT_UNREAD = ("cdexp cut its note here, and its unread flag was not read: w
                    "index's gap. Rebuild the index with cdexp_index_volume rebuild: true before taking it as whole")
 NOT_READ_NOTE = ("this directory is one cdexp could not read while it built the index: it is listed as empty "
                  "because it was not read, not because it is empty")
+# cdexp cf7d9d60 (feature fat-damaged-folders): a FAT or exFAT folder damaged in one place lists the rest of itself, and is
+# still among the folders not read: cdexp's why then starts "in part: ".
+UNREAD_IN_PART = f"; this directory{UNREAD_OPEN}in part: "  # after cdexp's note on an exFAT folder, where it gives one
+NOT_READ_PART_NOTE = ("a part of this directory could not be read when the index was built (cdexp's note says what was found "
+                      "there): the entries listed are from the rest of it, and those the damaged part held are missing, so a "
+                      "name not listed may have been there. Where the damage is on the volume itself, building the index "
+                      "again gives the same")
 _index_jobs: dict[str, dict[str, Any]] = {}  # tagged job ID -> what its messages said (an older cdexp)
 # Round r1110, item 2: on a remote ext volume an index build logged "ext prefetch stopped early (... did not answer in
 # time)", walked on, and ended done with incomplete false, /etc left as kind "other" with nothing under it (a cdexp
@@ -3659,6 +3666,8 @@ async def cdexp_ls(
         out["not_read"] = True
     elif unread is None and not out.get("not_read"):  # backlog item 49: a cut note, no flag
         out["not_read"], out["not_read_note"] = None, NOTE_CUT_UNREAD
+    if out.get("not_read") and note and UNREAD_IN_PART in f"; {unquote(note)}":
+        out["not_read_note"] = NOT_READ_PART_NOTE
     # Review of the 2026-11-12 backlog work: deleted "only" counts the deleted rows it found, which are short of all of
     # them where cdexp capped the slack names or could not read them; and a folder the index build could not read
     # lists neither its live entries nor them, so a total there is never exact.
