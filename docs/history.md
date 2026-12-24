@@ -6779,3 +6779,8 @@ export roots) brought up to date.
   are not; a file with no row, a folder replaced meanwhile and a check that stopped all get the note that says not to rely on them. cdexp compares its own copy with its staging hash before; this is the independent look at
   the folder. Tests: tests/test_1224_carve_check.py (a real PhotoRec run too), 14 mutants, all caught, two after a stronger test. Not done: PhotoRec's own files (photorec.log) are in no record; and a carve whose cdexp exits
   gets no check of the files added since the last look.
+- **How long an outage takes, and a try that is going on (2026-12-24; measured by the ZGX session on Linux with cdexp c7f5d05e and its real waits).** A source that began to answer 503 in the middle of a grep ended the job after 509 s, and
+  one that took requests and never answered after 1,359 s; every result was right (the rows from before kept, source_failures first). Five notes said "about 4 minutes in all", which counts cdexp's waits (225 s) and not the tries
+  between them: they now share OUTAGE_LASTS. source_waiting_left is 5 also while a try is going on (cdexp's docs), minutes at a time against a source that never answers, and the note counted it down: at 5 or less it now says
+  that the try is due or going on and that the job is not stuck. A cancel took 97 and 424 s and the job ended done: the note says so. Tests: tests/test_1224_outage_words.py (4 mutants, all caught). Not done, cdexp's to change
+  (told to its session by ZGX): nothing is said before the first long wait (82 and 346 s), the status does not show a cancel that was asked for, and a cancelled job can end as done.

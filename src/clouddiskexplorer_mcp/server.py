@@ -1034,8 +1034,11 @@ def _slack_404_note(exc: CdexpApiError) -> str:
 # the calls made before a stream are bounded by what is left of max_seconds (_range_size's deadline).
 SOURCE_WAITING = "source_waiting"
 SOURCE_WAITING_MESSAGE_MAX = 600  # characters of cdexp's error text given (it holds the source_waiting text)
+# Measured on Linux with cdexp c7f5d05e (ZGX, 2026-12-24): the waits are 225 s, but the tries between them count too. A job
+# ended 8.5 minutes after its source began to answer 503, and 22.7 after it began to take requests and never answer.
+OUTAGE_LASTS = "up to about 10 minutes, or over 20 where the source takes requests and never answers them"
 SOURCE_WAITING_TEMPLATE = ("the disk's source is waiting out an outage: another read of this disk waits for it (cdexp "
-                           "tries again by itself for about 4 minutes), and cdexp answered at once rather than queue "
+                           "tries again by itself, " + OUTAGE_LASTS + "), and cdexp answered at once rather than queue "
                            "this call behind it. {retry} (cdexp_disk_info says source_waiting while the wait lasts)")
 # Backlog item 31: cdexp f53dd88 (feature source-waiting-retry-after) gives retry_after, whole seconds (1 or more), in
 # each 503 source_waiting body and beside source_waiting on GET /api/disks/{disk}: when the waiting read next tries the
@@ -1195,14 +1198,18 @@ def _evtx_notes(notes: list[Any]) -> tuple[list[Any], dict[str, Any]]:
 # Backlog item 31: this was a second SOURCE_WAITING_NOTE, which replaced the 503's own note above (the error then told
 # the agent to wait on a job it had not started). A job's status has no retry_after (cdexp: not asked for yet).
 JOB_WAITING_NOTE = ("source_waiting: a read of the disk's source failed and this job is waiting out the outage "
-                    "before it tries again (about 4 minutes in all); it goes on by itself when the source answers. "
+                    "before it tries again (" + OUTAGE_LASTS + "); it goes on by itself when the source answers. "
                     "Wait with cdexp_job_status rather than starting the analysis again")
 # Overnight item c5 (cdexp job-source-waiting-left): a running job's source_waiting_left, read as retry_after is: the
 # seconds until the soonest waiting read tries the source again, when the job's status can next change.
 JOB_WAITING_LEFT = ("; its next try of the source is in about {n} s (source_waiting_left), when its status can next "
                     "change: wait_seconds of about that much is enough; it may wait again after")
+# cdexp's docs: 5 also while a read whose wait is over tries again, so it stands still for as long as that try takes.
+WAITING_TRY_NOW = 5
+JOB_WAITING_NOW = ("; its next try of the source is due or going on now (source_waiting_left stays at 5 meanwhile), and one try "
+                   "can take minutes where the source does not answer: the job is not stuck")
 DISK_WAITING_NOTE = ("source_waiting: a read of this disk's source failed and cdexp is waiting out the outage before "
-                     "it tries again (about 4 minutes in all). Meanwhile this answer reads nothing from the source: "
+                     "it tries again (" + OUTAGE_LASTS + "). Meanwhile this answer reads nothing from the source: "
                      "layout_skipped means the volumes are not listed now, not that there are none, and a volume's "
                      "indexed is left out where it cannot be told. Call cdexp_disk_info again once source_waiting is "
                      "gone")
@@ -1259,7 +1266,8 @@ def _job_out(job: Any, generation: int) -> Any:
                 job[key] = _scrub_all(job[key])
         if job.get("source_waiting"):  # cdexp 5cdea2e (job-outage-wait)
             left = _retry_after(job.get("source_waiting_left"))
-            job["source_waiting_note"] = JOB_WAITING_NOTE + ("" if left is None else JOB_WAITING_LEFT.format(n=left))
+            job["source_waiting_note"] = JOB_WAITING_NOTE + (
+                "" if left is None else JOB_WAITING_NOW if left <= WAITING_TRY_NOW else JOB_WAITING_LEFT.format(n=left))
             if job.get("status") == "running" and isinstance(job.get("disk"), str):  # backlog item 50
                 _saw_waiting(job["disk"])
         if job.get("kind") == "index":
@@ -9150,7 +9158,7 @@ STALL_TEXT_MAX = 300  # characters of cdexp's source_waiting text given
 # deadline (and so the event loop's clock too) must not make every wait look like a stall.
 _stall_clock = time.monotonic
 STALL_WAITING_TEMPLATE = ("source_waiting: the source of this disk was waiting out an outage (cdexp tries again by "
-                          "itself for about 4 minutes) when this call stopped; source_waiting_text is cdexp's own "
+                          "itself, " + OUTAGE_LASTS + ") when this call stopped; source_waiting_text is cdexp's own "
                           "words. {retry} (cdexp_disk_info says source_waiting while the wait lasts)")
 STALL_WAITING_NOTE = STALL_WAITING_TEMPLATE.format(retry=RETRY_NONE)
 # The longest the note can be (backlog item 31: retry_after's words), for the room a page keeps for it.
@@ -9244,7 +9252,7 @@ class _Watch:
 
 
 READ_WAITED_NOTE = ("read_waited_seconds: this call's read waited this long, at most, for one piece of the source's "
-                    "bytes, and then went on (cdexp waits out an outage of a disk's source, up to about 4 minutes, "
+                    "bytes, and then went on (cdexp waits out an outage of a disk's source, " + OUTAGE_LASTS + ", "
                     "before it gives up): what was read is reported as usual, but the call's time says nothing of the "
                     "disk's pace")
 READ_WAITED_SOURCE = "; cdexp said meanwhile that the disk's source was waiting out an outage"
@@ -11287,7 +11295,7 @@ def _pace(disk: str, volume: str | None) -> float | None:
 # Backlog item 33: a finished nonzero-map job read its volume from scanned_from to scanned_to: that span over its time
 # (finished less started) is the pace this volume reads at, kept per (disk, volume) from the latest such job (by
 # finished). Only from a job done (not cancelled), of at least PACE_MIN_BYTES and PACE_MIN_SECONDS, whose read did not
-# end early, and with no read_failures or reads_recovered (an outage's waits, up to about 4 minutes each, are in its
+# end early, and with no read_failures or reads_recovered (an outage's waits, OUTAGE_LASTS each, are in its
 # time; backlog item 44: with outage-waited-seconds, a short wait is kept, _pace_spoiled). A map cut at max_runs gives
 # scanned_to as its next_offset, short of what it read: the pace errs slow (backlog item 44: with nonzero-bytes-read
 # the summary's bytes_read, what it read, is used instead). It is the
@@ -28490,7 +28498,8 @@ def _nearest_columns(unknown: list[str], known: Any, analysis: Any = None) -> st
 CANCEL_WAIT = 3.0
 CANCEL_PENDING_NOTE = ("the cancel was requested and the job is still running: it stops at its next check for "
                        "cancellation (an export before its next file, an analysis or index build at its next "
-                       "progress step); follow it with cdexp_job_status")
+                       "progress step). Where the disk's source does not answer, that can take minutes, and the job can then "
+                       "end as done, with the rows found before; follow it with cdexp_job_status")
 
 
 # Round r1216, item 2: max_cell_chars, a number or an object of column to characters.
