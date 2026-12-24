@@ -18150,7 +18150,7 @@ ANALYSIS_HELP: dict[str, str] = {
     "tasks": (
         "tasks (Windows, cdexp f309005+, feature tasks): every scheduled task's XML file in /Windows/System32/Tasks "
         "compared with the Task Scheduler's registry copy (TaskCache in the SOFTWARE hive): path, hidden (no security "
-        "descriptor), xml_changed (the file changed after it was registered), enabled, author, registration_date, "
+        "descriptor; null: not known, as the registry's entry was not read, so never read it as false), xml_changed (the file changed after it was registered), enabled, author, registration_date, "
         "last_run, last_result, user, run_level, triggers, actions, tree_written, xml_file, note; tasks registered "
         "without a file, or a file with no registration, and removed tasks whose name is left. Author "
         "and actions are evidence: untrusted."
@@ -18185,7 +18185,7 @@ ANALYSIS_HELP: dict[str, str] = {
         "and LaunchDaemons) joined to launchd's overrides and to Background Task Management's records, background "
         "items with no plist (login items, apps, removed jobs), overrides of jobs not listed, login and logout hooks: "
         "kind, scope, user, label, program, run_at_load, keep_alive, disabled, btm_state, developer, team_id, "
-        "last_used, path, created, modified, note. all: bool (Apple's own jobs in /System/Library too). Program "
+        "last_used, path, created, modified, changed (in newer versions; its inode's change time), note. all: bool (Apple's own jobs in /System/Library too). Program "
         "paths and arguments are evidence: untrusted."
     ),
     "installs": (
@@ -30529,8 +30529,11 @@ WHERE_LIST_NOTE = ("the cells of where_list_columns are lists, and a text test (
                    "element containing it, but text written as \"A | B\" or \"A, B\" matches nothing. Test elements "
                    "with {\"contains\": V} (an element equal to V, ignoring case; a list of values: each one) or "
                    "{\"not_contains\": V} (no element equal to V; a list: none of them)")
+# Columns whose null is "cdexp could not tell", so that a test for true or false drops rows that may be either (a task's
+# hidden, cdexp c8b13982). Not every column: in most, null is only "nothing to say here".
+NULL_NOT_KNOWN = frozenset({"hidden"})
 DROPPED_NULL_NOTE = ("dropped_null counts the rows left out, for each column tested with not, not_prefix, not_in, "
-                     "not_contains, not_any or not_regex, "
+                     "not_contains, not_any or not_regex (and hidden tested for true or false, where null is not known), "
                      "only "
                      "because that column was null there (a null cell passes no test but exists: false); every other "
                      "test held in them. To see them, test that column with {\"exists\": false} instead")
@@ -30630,7 +30633,8 @@ class _Matched:
                                   or t.not_any is not None)  # round r1225: it dropped them with no word
                              and t.exists is None and all(v is None for v in (t.eq, t.in_, t.gte, t.gt, t.lte,
                                                                               t.lt, t.prefix, t.contains, t.any_,
-                                                                              t.regex))}
+                                                                              t.regex))
+                             or k in NULL_NOT_KNOWN and k in self.bools and t.exists is None}
         # Round 22: {"reasons": {"not": "BASIC_INFO_CHANGE | CLOSE"}} on a list column. Columns given a text test
         # (not, prefix, not_prefix, eq, in, not_in, or a plain string holding | or a comma), and those of them whose
         # cells read were lists: such a test reads the list as its JSON text.

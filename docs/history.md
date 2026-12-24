@@ -6768,3 +6768,8 @@ export roots) brought up to date.
   answers 503 for part of one file, or for everything once that part is asked for, with cdexp 84c9ce86's waits between tries set to zero in a wrapper. An analysis and its results page lead with INCOMPLETE and name the file,
   ended_early is there only where the source was gone, cdexp_flagged has it, an export names each file it did not copy ("not tried" for those after the stop), and both logs' end records say so. No source change was needed.
   Not done: the real waits (minutes for each read), a request that is taken and never answered, and Windows (the wrapper is a script).
+- **A task whose hidden is not known is not left out in silence (2026-12-24; cdexp c8b13982).** cdexp now gives a scheduled task's `hidden` as null where the registry's entry was not read whole. A where of hidden eq true (or
+  false) dropped those rows with no word, though they may be hidden. dropped_null, which counted null cells for negative tests only, now counts them for hidden tested for true or false (`NULL_NOT_KNOWN`), and leads the
+  page as before. Only that column: in most, null means only that there is nothing to say. The help says that null is not false, and that persistence rows of a Mac have `changed` (cdexp 313b7d26). Tests:
+  tests/test_1224_hidden_unknown.py (4 mutants, all caught). Not done: the count where no filter is given (each such row's note says it), and `recent`'s hidden, which gets the same count though null there can also be a row
+  whose list has no such setting.
