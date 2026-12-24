@@ -645,7 +645,7 @@ def _entry_offsets(fn: Any, kwargs: dict[str, Any], result: Any) -> Any:
 # Round r1215, item 2: the notes that lead every page of a job by earlier rounds' decisions (overlapping jobs, a
 # cancelled job's kept rows, failed reads) stay whole there, never left out to the list.
 _LEADS_EVERY_PAGE = frozenset({"concurrent_note", "concurrent_reads_note", "partial_note", "read_failures_note",
-                               "reads_recovered_note"})
+                               "reads_recovered_note", "no_rows_note"})
 
 
 def _job_notes_once(job_id: Any, offset: Any, result: Any, asked: dict[str, Any] | None = None) -> Any:
@@ -21924,7 +21924,8 @@ PARTIAL_NOTE = ("partial_rows: this analysis was cancelled, and these are the ro
                 "end (the summary's first note says how far it got). Report them as a part; run it again, to its "
                 "end, for the whole")
 PARTIAL_NONE = "; it was cancelled before it kept any row"
-PARTIAL_TOP = ("partial_rows", "partial_note")  # said first
+NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
+PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
 READ_FAILURES_TOP = ("read_failures", "read_failures_note")
 
 
@@ -23047,6 +23048,80 @@ async def _paths_missing(job: dict[str, Any], links_only: bool = False) -> dict[
     return {"paths_not_read": found, "paths_not_read_note": note} if found else {}
 
 
+# Batch 3 of cdexp's work (2026-12-23): a result with no row says why, as summary.no_rows, one of four fixed values:
+# "not read" (found, and not or only partly readable), "left out" (read, and every record outside what was asked for),
+# "not found", "empty" (read whole). With several sources, the first of these that any source has. A sqlite job on one
+# unreadable file, a failed job before, is now a done one of 0 rows, so nothing here said that it had read nothing.
+# "not found" and "empty" are what 0 rows says already: no word for them. A value not known here is no "nothing".
+NO_ROWS_READ = ("left out", "empty")  # the source was read whole, though it gave no row
+NO_ROWS_PLAIN = ("not found", "empty")
+NO_ROWS_NOTES = {
+    "not read": ("no_rows: what this analysis reads is there, and it could not be read, or only in part: 0 rows is no "
+                 "absence here, so do not report it as nothing found. The summary's notes (cdexp_job_results) say what "
+                 "was not read"),
+    "left out": ("no_rows: the records were read, and every one was outside what this job's options asked for: 0 rows "
+                 "is not an empty source. Run it again with wider options, or none, to see them"),
+    "unknown": ("no_rows: cdexp gives a reason for the 0 rows that this server does not know (the summary's no_rows): "
+                "do not report it as nothing found. The summary's notes (cdexp_job_results) say more"),
+}
+_no_rows_seen: dict[str, str] = {}  # tagged job ID -> its no_rows, for a finished job of 0 rows (_no_rows_kept)
+
+
+def _no_rows_value(summary: Any, total: Any) -> str | None:
+    """cdexp's summary.no_rows for a result of 0 rows ("unknown" for a value it does not have today); None without."""
+    if total != 0 or isinstance(total, bool) or not isinstance(summary, dict) or summary.get("no_rows") is None:
+        return None
+    value = summary["no_rows"]
+    return value if value in (*NO_ROWS_NOTES, *NO_ROWS_PLAIN) else "unknown"
+
+
+def _no_rows(summary: Any, total: Any) -> dict[str, Any]:
+    """no_rows and its note, for what leads a job's status and results where its 0 rows are not "nothing there"."""
+    value = _no_rows_value(summary, total)
+    return {"no_rows": value, "no_rows_note": NO_ROWS_NOTES[value]} if value in NO_ROWS_NOTES else {}
+
+
+def _no_rows_kept(job_id: str, summary: Any, total: Any) -> dict[str, Any]:
+    """_no_rows, the value kept for cdexp_flagged (_read_since)."""
+    if (value := _no_rows_value(summary, total)) is not None:
+        _no_rows_seen[job_id] = value
+        while len(_no_rows_seen) > FLAGGED_MAX:
+            del _no_rows_seen[next(iter(_no_rows_seen))]
+    return _no_rows(summary, total)
+
+
+async def _no_rows_text(job: dict[str, Any]) -> dict[str, Any]:
+    """_no_rows for a job whose text is asked for: a text of 0 rows is a header line, or nothing."""
+    if not isinstance(job.get("result"), dict) or job["result"].get("rows") != 0:
+        return {}
+    try:
+        page, _ = await client.get("jobs", await _job_in(str(job.get("id"))), "result", params={"offset": 0, "limit": 1})
+        return _no_rows(page.get("summary"), page.get("total"))
+    except Exception:  # noqa: BLE001 - a note is never the reason the text is not given
+        return {}
+
+
+def _nothing_read(out: dict[str, Any]) -> list[dict[str, Any]]:
+    """The nothing_read flag of a finished job (as _finished built it); a cancelled one is in not_finished."""
+    return [{"flag": "nothing_read"}] if out.get("no_rows") in ("not read", "unknown") and "partial_rows" not in out else []
+
+
+def _read_since(flagged: list[dict[str, Any]], jobs: Any, generation: Any) -> list[dict[str, Any]]:
+    """The flags less each nothing_read whose job a later finished run here covers (_superseding: the same analysis and
+    place, the same options or wider ones) that did read: checked, no failed reads, with rows, or 0 rows because what it
+    read was empty or left out. A later run not checked yet, or that says "not found", takes nothing off."""
+    listed = []
+    for job in jobs if isinstance(jobs, list) else []:
+        job_id = f"{generation}-{job.get('id')}" if isinstance(job, dict) else None
+        if job_id not in _flag_checked or any(f.get("flag") == "read_failures" for f in _flag_checked[job_id]):
+            continue
+        rows = job["result"].get("rows") if isinstance(job.get("result"), dict) else None
+        if _count(rows) or _no_rows_seen.get(job_id) in NO_ROWS_READ:
+            listed.append(job)
+    return [f for f in flagged if f.get("flag") != "nothing_read" or _superseding(
+        {"id": str(f.get("job_id")).partition("-")[2]}, listed, generation, read=False) is None]
+
+
 async def _finished(job: Any, shown: bool = True) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
@@ -23208,6 +23283,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out["login_names_note"] = LOGIN_NAMES_ONCE_NOTE
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
+    out = {**_no_rows_kept(str(job.get("id")), page.get("summary"), page.get("total")), **out}
     if partial:  # cdexp 2f07dd5: first, before every other note
         out = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE, **out}
     out = {**await _concurrent(str(job.get("id"))), **out}  # backlog item 52: first of all
@@ -23915,6 +23991,7 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
         flags.append({"flag": "unread_bytes_rows", "count": out["unread_bytes_rows"]})
     elif _count(out.get("unread_bytes_rows_at_least")):  # backlog item 73: counted over the rows read
         flags.append({"flag": "unread_bytes_rows", "count_at_least": out["unread_bytes_rows_at_least"]})
+    flags += _nothing_read(out)
     # cdexp 2f07dd5: a cancelled job's rows are a part, flags too. Review of 9ea2e5c (D4): one that kept no rows has
     # nothing to flag (PARTIAL_NONE says so where its rows are asked for).
     if isinstance(out.get("partial_rows"), int) and out["partial_rows"] > 0:
@@ -25002,6 +25079,10 @@ async def _form_posts_read_with(job_id: str, rows: list[Any], total: Any, known:
 FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, and count is the rows it kept from "
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
+FLAG_NOTES["nothing_read"] = (
+    "nothing_read: this analysis finished with 0 rows because what it reads is there and could not be read, or only in part "
+    "(or for a reason this server does not know): what it would have shown is not known, so do not report it as absent. "
+    "cdexp_job_results gives cdexp's own words (the summary's notes)")
 FLAG_NOTES["bin_emptied"] =BIN_EMPTIED_NOTE + "; count is the items in all groups, groups each group's"
 ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": TYPED_INSTALLS_NOTE, "drive_files_with_checksum": DRIVE_CHECKSUM_FILES_NOTE, "renamed_lifecycles": RENAMED_LIFECYCLES_NOTE,
                    "ntfs_deleted_only": NTFS_DELETED_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "index_items": INDEX_ITEMS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
@@ -25508,7 +25589,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     holds, Outlook messages only Windows Search's index holds, the System log's cdrom records, large clock jumps and
     4616 records, sign-in or sign-up pages visited, form POSTs in a capture, failed logins, packages installed by hand,
     recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments, disc burns, known-bad files,
-    Recycle Bin items purged at once, and a cancelled analysis's kept rows (its flags then marked partial);
+    Recycle Bin items purged at once, an analysis that could not read its source, and a cancelled analysis's kept rows (its flags then marked partial);
     and from tools, Linux accounts other than root that sudo names (cdexp_accounts) and hashes found in more than one
     job (cdexp_match_hashes). unread lists the finished jobs with rows that no cdexp_job_results call has read
     (superseded those a later, wider run read in their place), not_finished those that failed or were cancelled with
@@ -25566,6 +25647,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             continue
         place = {"job_id": job_id, "kind": job.get("analysis"), "disk": job.get("disk"), "volume": job.get("volume")}
         flagged += [{**place, **flag} for flag in _flag_checked[job_id]]
+    flagged = _read_since(flagged, jobs, generation)
     flagged += _tool_flags_now(generation)  # round 37, item 1
     total = len(flagged)
     flagged = flagged[offset:]
@@ -25699,7 +25781,8 @@ def _flagged_since(job: Any) -> dict[str, Any]:
     generation = job_id.split("-", 1)[0]
     seen = _flagged_seen.get(int(generation)) if generation.isdigit() else None
     rows = (job.get("result") or {}).get("rows") if isinstance(job.get("result"), dict) else None
-    if seen is None or job_id in seen or rows == 0:  # round r1222, item 11 (W10 r2): a job of no rows has no flags
+    # Round r1222, item 11 (W10 r2): a job of no rows has no flags, but for the one that says it read nothing.
+    if seen is None or job_id in seen or rows == 0 and not _flag_checked.get(job_id):
         return {}
     # Round r1219, item 8 (4 of 5 runs given flagged_since wrote without calling cdexp_flagged again): the job's own
     # flags (fixed words and counts, as cdexp_flagged lists them), inline.
@@ -25786,7 +25869,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     Backlog item 43: the paces kept from finished jobs (_prefetch_pace, _lnk_pace, _nonzero_pace, and the search paces)
     are kept. Each is a fact about the disk and volume (how fast this source reads), not about the job: it stays as
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
-    for memory in (_index_jobs, _runs, _job_options, _flag_checked, _results_read, _typed_given, _rows_here_given, _rows_here_picked,
+    for memory in (_index_jobs, _runs, _job_options, _no_rows_seen, _flag_checked, _results_read, _typed_given, _rows_here_given, _rows_here_picked,
                    _flag_failed, _job_overlaps, _job_read_overlaps, _unread_extents,
                    _notes_given, _plain_pages, _phases, _raw_messages):
         for job_id in tagged:
@@ -26502,6 +26585,7 @@ async def cdexp_job_results(
         return {**({"ignored": left, "ignored_note": COLUMNS_IGNORED_NOTE
                     + (COLUMNS_IGNORED_WHERE if "where" in left and not counted else "")} if left else {}),
                 **({"where_count": counted, "where_count_note": WHERE_COUNT_NOTE} if counted else {}),
+                **_no_rows(page.get("summary"), page.get("total", 0)),
                 "analysis": page.get("analysis"), "total": page.get("total", 0),
                 "columns": [c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)],
                 **_column_forms(page.get("rows"))}
@@ -26534,6 +26618,7 @@ async def cdexp_job_results(
         raise ToolError(await _why_no_result(job_id, exc)) from None
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
+    failures = {**_no_rows(page.get("summary"), total), **failures}
     if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
         failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
@@ -29330,6 +29415,7 @@ async def cdexp_job_result_text(
     # cdexp 2f07dd5: a cancelled job's text is of the rows it kept, said first.
     partial = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE} \
         if _partial(job) and await _declared(ANALYSIS_PARTIAL_FEATURE) else {}
+    partial = {**partial, **await _no_rows_text(job)}
     back = min(offset, BLIND_BACK) if blind else 0
     window = _window_scrubber()  # round r1104, item 1: any report can quote cdexp's per-item errors
     margin = window[1] if window is not None else 0
