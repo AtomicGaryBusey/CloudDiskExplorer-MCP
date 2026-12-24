@@ -13025,6 +13025,33 @@ CASE_NOTES_NOTE = ("lines: the open case's notes and bookmarks, in the record's 
 CASE_WRITTEN_NOTE = ("written to the open case's examination record (hash-chained; cdexp case verify checks it), marked "
                      "as an agent's. It cannot be taken back: a later line can only add to it")
 CASE_NOTES_LIMIT = 200
+CASE_LINE_ROOM = PAGE_BUDGET - 3_000
+# Hunt 3, item 6: a note longer than a page (cdexp takes 65,536 characters) went through _fit's fallback for file
+# entries: its text, author and time gone, and cdexp_stat named, which reads no note.
+CASE_TEXT_CUT_NOTE = ("text_cut: this line's text is too long for one page. text holds its characters from text_from on, "
+                      "of text_chars in all; text_rest_call, where there is one, reads on")
+
+
+def _case_line_part(line: dict[str, Any], start: int) -> dict[str, Any]:
+    """A line of the record too long for a page: every other field (a long one cut, marked), and as much of its text
+    from `start` as fits, never less than one character."""
+    text = line.get("text") if isinstance(line.get("text"), str) else None
+    out = {k: v for k, v in line.items() if k != "text"}
+    limit = 4096
+    while _size(out) > CASE_LINE_ROOM // 2 and limit >= 64:  # a bookmarked entry's path
+        out, limit = _cut_text(out, limit), limit // 4
+    out = _with_display([out])[0]
+    if text is None:
+        return out
+    out |= {"text_cut": True, "text_from": start, "text_chars": len(text), "text": ""}
+    low, high = 1, max(1, len(text) - start)  # the longest part that fits: a character is 1 to 6 bytes as sent
+    while low < high:
+        middle = (low + high + 1) // 2
+        if _size({**out, "text": text[start:start + middle]}) <= CASE_LINE_ROOM:
+            low = middle
+        else:
+            high = middle - 1
+    return {**out, "text": text[start:start + low]}
 
 
 def _case_write_on() -> bool:
@@ -13055,7 +13082,10 @@ CASE_WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idemp
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_case_notes(offset: Annotated[int, Field(ge=0)] = 0,
-                           limit: Annotated[int, Field(ge=1, le=CASE_NOTES_LIMIT)] = CASE_NOTES_LIMIT
+                           limit: Annotated[int, Field(ge=1, le=CASE_NOTES_LIMIT)] = CASE_NOTES_LIMIT,
+                           text_offset: Annotated[int, Field(ge=0, description=(
+                               "For a text too long for one page (text_cut): the line at offset alone, its text from "
+                               "this character on (text_rest_call gives the call)"))] = 0
                            ) -> dict[str, Any]:
     """The notes and bookmarks in the open case's examination record (cdexp case notes): the examiner's, and an
     agent's where the examiner let agents write (cdexp_case_note, cdexp_bookmark). Paged by offset. cdexp answers
@@ -13065,8 +13095,17 @@ async def cdexp_case_notes(offset: Annotated[int, Field(ge=0)] = 0,
     await _require(CASE_NOTES_FEATURE, CASE_NOTES_SINCE)
     data, _ = await client.get("case", "notes")
     lines = [_scrub_all(_case_line(line)) for line in (data if isinstance(data, list) else [])]
-    page = _fit(lines[offset:offset + limit], PAGE_BUDGET - 2_000)
-    out: dict[str, Any] = {"_untrusted": UNTRUSTED, "total": len(lines), "lines": page,
+    asked = lines[offset:offset + limit]
+    rest: dict[str, Any] = {}
+    if asked and isinstance(asked[0], dict) and (text_offset or _size(_with_display(asked[:1])[0]) > CASE_LINE_ROOM):
+        asked = [_case_line_part(asked[0], text_offset)]
+        end = text_offset + len(asked[0]["text"]) if "text" in asked[0] else 0
+        rest = {"text_cut_note": CASE_TEXT_CUT_NOTE}
+        if end < asked[0].get("text_chars", 0):
+            rest["text_rest_call"] = {"tool": "cdexp_case_notes",
+                                      "arguments": {"offset": offset, "limit": 1, "text_offset": end}}
+    page = _fit(asked, CASE_LINE_ROOM)
+    out: dict[str, Any] = {"_untrusted": UNTRUSTED, "total": len(lines), **rest, "lines": page,
                            "lines_note": CASE_NOTES_NOTE}
     if offset + len(page) < len(lines):
         out["next_offset"] = offset + len(page)

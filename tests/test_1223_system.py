@@ -705,3 +705,72 @@ async def test_no_unpaired_volume_now_is_none_remembered(call, monkeypatch):
     _usb_answer(monkeypatch, {"volume_names": []})
     await call("cdexp_usb", disk="pc", volume="0")
     assert ("pc", "0") not in srv._unpaired_seen
+
+
+# -- item 6: a long note keeps its text, author and time -------------------------------------------------------------------
+
+def _notes(monkeypatch, lines):
+    async def get(*segments, params=None):
+        return ({"features": [srv.CASE_NOTES_FEATURE]} if segments == ("info",) else json.loads(json.dumps(lines))), {}
+
+    monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+@pytest.mark.parametrize("text", ["".join(chr(97 + i % 26) for i in range(45_000)), "\u20ac\"\n" * 21_000, "\0" * 65_000],
+                         ids=["ascii", "wide", "nul"])
+async def test_a_long_note_is_read_in_parts(call, monkeypatch, text):
+    _notes(monkeypatch, [{"seq": 3, "event": "note", "text": "first"},
+                         {"seq": 4, "event": "note", "at": "2026-12-01T10:00:00Z", "written_by": "x", "text": text},
+                         {"seq": 5, "event": "note", "text": "short"}])
+    out = await call("cdexp_case_notes")
+    assert [line["seq"] for line in out["lines"]] == [3] and out["next_offset"] == 1 and "text_cut_note" not in out
+    got, arguments = "", {"offset": 1}
+    while arguments:
+        out = await call("cdexp_case_notes", **arguments)
+        line = out["lines"][0]
+        assert (line["seq"], line["at"], line["written_by"]) == (4, "2026-12-01T10:00:00Z", "x")
+        assert line["text_cut"] is True and line["text_chars"] == len(text) and line["text_from"] == len(got)
+        assert srv.PAGE_BUDGET - 6000 < srv._size(out) <= srv.PAGE_BUDGET or "text_rest_call" not in out
+        assert out["text_cut_note"] == srv.CASE_TEXT_CUT_NOTE and out["next_offset"] == 2 and len(out["lines"]) == 1
+        got += line["text"]
+        arguments = out.get("text_rest_call", {}).get("arguments")
+    assert got == text
+    past = await call("cdexp_case_notes", offset=1, text_offset=len(text) + 9)
+    assert past["lines"][0]["text"] == "" and "text_rest_call" not in past
+    assert (await call("cdexp_case_notes", offset=2))["lines"] == [{"seq": 5, "event": "note", "text": "short"}]
+
+
+async def test_a_long_path_leaves_the_notes_text_room(call, monkeypatch):
+    item = {"disk": "pc", "path": "/" + "p\u202e" * 16_000, "size": 3}
+    _notes(monkeypatch, [{"seq": 1, "event": "bookmark", "at": "t", "text": "why it matters", "item": item}])
+    out = await call("cdexp_case_notes")
+    line = out["lines"][0]
+    assert line["text"] == "why it matters" and line["at"] == "t" and line["item"]["size"] == 3
+    assert srv.TRIM_CUT.strip() in line["item"]["path"] and srv._size(out) <= srv.PAGE_BUDGET
+    _notes(monkeypatch, [{"seq": 1, "event": "bookmark", "item": item}])
+    line = (await call("cdexp_case_notes"))["lines"][0]
+    assert line["seq"] == 1 and "text" not in line
+
+
+async def test_a_long_path_and_a_long_text_share_a_page(call, monkeypatch):
+    _notes(monkeypatch, [{"seq": 1, "event": "bookmark", "text": "t" * 60_000, "item": {"path": "/" + "p\u202e" * 16_000}}])
+    out = await call("cdexp_case_notes")
+    assert out["text_rest_call"] and srv._size(out) <= srv.PAGE_BUDGET
+
+
+async def test_a_short_text_is_read_from_an_offset_too(call, monkeypatch):
+    _notes(monkeypatch, [{"seq": 1, "event": "note", "text": "abcdef"}, {"seq": 2, "event": "note", "text": "next"}])
+    out = await call("cdexp_case_notes", text_offset=4)
+    assert out["lines"] == [{"seq": 1, "event": "note", "text_cut": True, "text_from": 4, "text_chars": 6, "text": "ef"}]
+    assert "text_rest_call" not in out and out["next_offset"] == 1
+
+
+@pytest.mark.parametrize("hidden", [5000, 12_200])  # 12,200: the line fits, and with the path's escaped form it does not
+@pytest.mark.parametrize("text", ["why it matters", "t" * 60_000], ids=["short", "long"])
+async def test_a_paths_escaped_form_counts_too(call, monkeypatch, text, hidden):
+    _notes(monkeypatch, [{"seq": 1, "event": "bookmark", "text": text, "item": {"path": "/" + "\u202e" * hidden}}])
+    out = await call("cdexp_case_notes")
+    line = out["lines"][0]
+    assert line["seq"] == 1 and text.startswith(line["text"]) and len(line["text"]) >= 14
+    assert "oversized" not in line and srv._size(out) <= srv.PAGE_BUDGET
