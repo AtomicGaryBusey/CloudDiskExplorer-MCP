@@ -6755,4 +6755,5 @@ export roots) brought up to date.
   source-failures, a finished build that is incomplete and has no source_failures had every read answered: its job and the later index_warning say that the folders are damaged, and not to
   build it again. A build with source_failures, a cdexp without the feature, or gaps known from messages alone keep the old words. Tests: tests/test_1224_index_damaged.py, one on a real ext4
   image with a damaged directory block (skipped without the feature); 7 mutants, all caught. The first suite of source-failures was stopped: test_1224_rebuild_once.py names each note that
-  says rebuild, and its two new ones were not in it.
+  says rebuild, and its two new ones were not in it. The suite on cdexp 3287c588 then found that the new note had lost
+  "one read in part" (test_1224_fat_part.py, a real FAT folder): put back.

@@ -1294,8 +1294,8 @@ REBUILD_AGAIN = (". If the rebuild leaves the same folders unread, the volume it
 # could not read are damaged on the volume, and another build reads no more of them.
 INDEX_DAMAGED_NOTE = ("while this index was built, cdexp could not read unreadable_dirs directories (unreadable_paths names some, as read "
                       "from the evidence), though the disk's source answered every read: they are damaged on the volume itself. What is "
-                      "under them is missing from the index, not known to be absent: ls lists them as empty, or with what could be read, "
-                      "and find misses their files. Do not build the index again for them: it would change nothing. Report that they "
+                      "under them is missing from the index, not known to be absent: ls lists them as empty (or, one read in part, with what "
+                      "could be read of it), and find misses their files. Do not build the index again for them: it would change nothing. Report that they "
                       "could not be read")
 INDEX_DAMAGED_WARNING = ("this volume's index, as this server last saw it built (index_job), is incomplete: cdexp could not read "
                          "unreadable_dirs directories, which are damaged on the volume itself (the disk's source answered every read), and "
