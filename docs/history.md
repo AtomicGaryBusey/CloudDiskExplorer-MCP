@@ -6607,8 +6607,15 @@ export roots) brought up to date.
 - **A volume whose journal was not replayed is told of also where a session goes straight to its files (cdexp f37183e2; 2026-12-23).** The volume list's
   journal_not_replayed (feature journal-verdict, cdexp 4c822ad3) is read before the words of problems: true and null (cdexp does not know) warn, false
   takes the warning away; without the field, the words decide as before. The gap left by 80ae471: a session that listed files on an index built earlier,
-  with no cdexp_disk_info, got no warning. cdexp_ls, cdexp_find, a system's summary and both sides of diff and mail-diff now ask once a volume
-  (_journal_look: the volume list, and the metadata where it does not tell; asked again where that failed). The whole suite against f37183e2, before this
-  change: 10,105 passed, 0 failed, 75 skipped. 16 mutants, all caught, one after a test was added. Not done: analyses other than those two do not carry the
-  warning themselves (cdexp_flagged leads with it); only-zeros is not yet read from the rows of fat-orphans, udf-history, f2fs-deleted,
-  reiserfs-deleted, xfs-log and xfs-deleted.
+  with no cdexp_disk_info, got no warning. cdexp_ls, cdexp_find, a system's summary and both sides of diff and mail-diff now ask cdexp's volume list
+  once a volume (_journal_look). Only the list, and only of a cdexp with index-problems: bc624e2 asked the metadata too, which parses the volume and can
+  disturb the jobs on it; its suite failed 7 tests (that one, and 6 that count a listing's requests, which now start with the volume asked about). The
+  whole suite against f37183e2, before this change: 10,105 passed, 0 failed, 75 skipped. 17 mutants, all caught. Not done: an index built by an older cdexp
+  is told of only by cdexp_index_volume, cdexp_volume_info and cdexp_triage; analyses other than those two do not carry the warning themselves
+  (cdexp_flagged leads with it).
+- **Recovered files that read as only zeros are told in every kind that says so (cdexp f37183e2, feature only-zeros; 2026-12-24).** fat-orphans and
+  udf-history say it in contents, f2fs-deleted and reiserfs-deleted in data, xfs-log in blocks_state, xfs-deleted and hashset in note. Such rows are given on
+  each page (only_zeros_shown), counted on the job for the kinds whose rows are counted (only_zeros_rows), and kept out of cdexp_match_hashes'
+  groups_across_jobs whatever their size; a page of hashes brings the column that says it. "3 of its 8 clusters hold only zeros" is no such row. 16
+  mutants, all caught; a test reads cdexp's own two sentences. Not done: xfs-log's, xfs-deleted's and hashset's rows are not counted on the job; a
+  download's X-Cdexp-Only-Zeros and the export manifest's not_whole column (copies-not-whole) are not read; @replayed labels are not checked.

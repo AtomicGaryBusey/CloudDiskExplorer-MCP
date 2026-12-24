@@ -103,7 +103,7 @@ async def test_a_failed_look_at_the_journal_never_fails_the_call(monkeypatch):
         raise srv.CdexpApiError(500, "error", "no answer")
     monkeypatch.setattr(srv, "_fs_type", fs)
     monkeypatch.setattr(srv.client, "get", broken)
-    assert await srv._journal_read("d", "0") is False
+    await srv._journal_read("d", "0")
     await srv._journal_look("d", "0")
     assert not srv._journal_looked  # asked again before the next listing
     assert await srv._index_problems("d", "0") == {} and not srv._journal_behind
@@ -170,45 +170,35 @@ def test_cdexps_own_verdict_goes_before_its_words(volume, warned):
         assert ("d", "0") not in srv._journal_behind
 
 
-async def test_a_listing_asks_once_and_asks_the_metadata_only_where_the_list_does_not_tell(monkeypatch):
+async def test_a_listing_asks_the_volume_list_once_and_never_the_volume(monkeypatch):
     asked: list[tuple] = []
-    volumes = [{"label": "0", "fs_type": "xfs", "journal_not_replayed": True}, {"label": "1", "fs_type": "ext"},
+    volumes = [{"label": "0", "fs_type": "xfs", "indexed": True, "journal_not_replayed": True},
+               {"label": "1", "fs_type": "ext", "indexed": True},  # an older cdexp's index: nothing to ask again
                {"label": "2", "fs_type": "ntfs"}, {"label": "3", "fs_type": "ext", "journal_not_replayed": False}]
+    later = {"label": "4", "fs_type": "ext", "indexed": False}
 
     async def get(*segments, **_kw):
         asked.append(segments)
-        return ({"fs_type": "ext", "notes": [OLDER]} if segments[-1] == "metadata" else {"volumes": volumes}), {}
+        return {"volumes": [*volumes, later]}, {}
+    declared: list[str] = []
 
     async def features():
-        return ["volume-metadata"]
+        return declared
     monkeypatch.setattr(srv.client, "get", get)
     monkeypatch.setattr(srv, "_features", features)
+    await srv._journal_look("d", "0")
+    assert not asked and not srv._journal_looked  # an older cdexp's list says nothing of it
+    declared.append("index-problems")
     for label in ("0", "1", "2", "3", "at:512") * 2:
         await srv._journal_look("d", label)
-    assert [s[3] for s in asked if s[-1] == "metadata"] == ["1", "at:512", "at:512"]  # at:512: its fs_type, then its notes
-    assert sorted(srv._journal_behind) == [("d", "0"), ("d", "1"), ("d", "at:512")] and len(srv._journal_looked) == 5
+    assert asked == [("disks", "d")] * 5 and srv._journal_behind == {("d", "0")} and len(srv._journal_looked) == 5
+    await srv._journal_look("d", "4")
+    assert ("d", "4") not in srv._journal_looked  # not indexed yet: asked again
+    later.update(indexed=True, journal_not_replayed=None)
+    await srv._journal_look("d", "4")
+    assert srv._journal_behind == {("d", "0"), ("d", "4")} and len(asked) == 7
     srv._forget_disk_facts("d")
     assert not srv._journal_looked
-
-
-async def test_a_volume_whose_metadata_failed_is_asked_again(monkeypatch):
-    fails = [True]
-
-    async def get(*segments, **_kw):
-        if segments[-1] == "metadata" and fails:
-            raise srv.CdexpApiError(500, "error", "no answer")
-        return ({"fs_type": "xfs", "notes": [XFS]} if segments[-1] == "metadata"
-                else {"volumes": [{"label": "0", "fs_type": "xfs"}]}), {}
-
-    async def features():
-        return ["volume-metadata"]
-    monkeypatch.setattr(srv.client, "get", get)
-    monkeypatch.setattr(srv, "_features", features)
-    await srv._journal_look("d", "0")
-    assert not srv._journal_looked and not srv._journal_behind
-    fails.clear()
-    await srv._journal_look("d", "0")
-    assert srv._journal_looked == srv._journal_behind == {("d", "0")}
 
 
 @pytest.mark.parametrize("kind", ["diff", "mail-diff"])

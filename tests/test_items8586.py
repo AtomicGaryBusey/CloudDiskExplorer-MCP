@@ -136,6 +136,7 @@ async def test_ext_slack_rows_carry_carved_and_ask_nothing_more(call, monkeypatc
     rows = [{**r, "carved": "a deleted name left in this folder's own directory blocks ...",
              "ext_recovery": {"inode": 12}} for r in _xfs_slack(2)]
     asked = _xfs_ls(monkeypatch, indexed=1, slack=rows, fs_type="ext")
+    srv._journal_looked.add(("lab", "1"))  # its journal asked about before, as once for every volume
     out = await call("cdexp_ls", disk="lab", volume="1", path="/leaf")
     assert "xfs_slack_rows" not in out
     assert ("disks", "lab") not in asked  # the file system is asked only for rows that could be XFS's
@@ -143,6 +144,7 @@ async def test_ext_slack_rows_carry_carved_and_ask_nothing_more(call, monkeypatc
 
 async def test_live_rows_ask_nothing(call, monkeypatch):
     asked = _xfs_ls(monkeypatch, indexed=4, slack=[])
+    srv._journal_looked.add(("lab", "1"))
     out = await call("cdexp_ls", disk="lab", volume="1", path="/leaf")
     assert "xfs_slack_rows" not in out and ("disks", "lab") not in asked
 

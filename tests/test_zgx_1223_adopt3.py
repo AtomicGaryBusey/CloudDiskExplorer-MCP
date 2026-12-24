@@ -36,7 +36,7 @@ async def test_the_rows_are_counted_and_the_pages_places_given():
     assert "not recovered" in counts["only_zeros_rows_note"]
     shown = srv._ext_data_shown("ext-deleted", rows)
     assert shown["overwritten_shown"] == [1, 3] and shown["only_zeros_shown"] == [2]
-    assert srv._ext_data_shown("fat-orphans", rows) == {} and srv._ext_data_shown("ext-deleted", rows[:1]) == {}
+    assert srv._ext_data_shown("mail", rows) == {} and srv._ext_data_shown("ext-deleted", rows[:1]) == {}
 
 
 async def test_a_results_page_says_which_rows_are_of_other_data(call, monkeypatch):

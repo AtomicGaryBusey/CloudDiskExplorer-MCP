@@ -220,6 +220,7 @@ async def test_winnt_and_an_older_installation_alone(call, monkeypatch):
 @pytest.mark.parametrize("finding", [{"system": "linux"}, {"system": "macos"}, {"source": "Android property"}])
 async def test_a_current_system_of_another_kind_is_asked_nothing_more(monkeypatch, finding):
     asked = _unread(monkeypatch, "ntfs", [], ["/"], NOTE)
+    srv._journal_looked.add(("pc", "1"))  # its journal asked about before, as once for every volume
     assert await srv._unread_doubt("pc", "1", "timezone", [finding]) == {} and asked == []
 
 

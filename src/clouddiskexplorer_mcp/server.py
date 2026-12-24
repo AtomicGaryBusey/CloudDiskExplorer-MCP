@@ -1406,30 +1406,32 @@ _journal_looked: set[tuple[str, str]] = set()  # volumes whose journal _journal_
 
 
 async def _journal_look(disk: str, volume: str) -> None:
-    """Before a volume's files are listed: what cdexp says of its journal, asked once, so that a session that goes
-    straight to them on an index built earlier is told too. Never the reason a call fails."""
+    """Before a volume's files are listed: what cdexp's volume list says of its journal, asked once, so that a session that
+    goes straight to them on an index built earlier is told too. The list alone: the metadata route parses the volume,
+    which can disturb the jobs that run on it; and none of a cdexp whose list says nothing of a journal (before
+    index-problems), where the first look at a disk can disturb them too. Never the reason a call fails."""
     if (disk, volume) in _journal_looked:
         return
     try:
+        if "index-problems" not in (await _features() or []):
+            return
         info, _ = await client.get("disks", disk)
         listed = next((v for v in info.get("volumes") or [] if isinstance(v, dict) and v.get("label") == volume), {})
-        told = _journal_told(disk, listed) is not None or listed.get("fs_type") not in (None, *JOURNAL_FS)
-        if told or await _journal_read(disk, volume):
+        if _journal_told(disk, listed) is not None or listed.get("fs_type") not in JOURNAL_FS or listed.get("indexed"):
             _journal_looked.add((disk, volume))
     except Exception:  # noqa: BLE001 - asked again before the next listing
         pass
 
 
-async def _journal_read(disk: str, volume: str) -> bool:
-    """Ask an ext or XFS volume's metadata of its journal; an index built by an older cdexp does not say. False where the
-    question failed. Never the reason a call fails."""
+async def _journal_read(disk: str, volume: str) -> None:
+    """Ask an ext or XFS volume's metadata of its journal; an index built by an older cdexp does not say. Never the reason
+    a call fails."""
     try:
         if await _fs_type(disk, volume) in JOURNAL_FS and "volume-metadata" in (await _features() or []):
             metadata, _ = await client.get("disks", disk, "volumes", volume, "metadata")
             _journal_metadata(disk, volume, metadata)
-        return True
     except Exception:  # noqa: BLE001 - what is not known is not said to be clean: nothing is remembered
-        return False
+        pass
 
 
 PROBLEMS_SHOWN = 5  # of a volume's index problems (cdexp gives the first 20)
@@ -4920,7 +4922,8 @@ EXT_OTHER_DATA_NOTE = ("overwritten_rows counts this job's rows whose recovery s
                        "in use now, but some held other data since the file was deleted. Their data_runs, sha256 and "
                        "file_type are of what is there now, in whole or in part another file's: never report that "
                        "content, hash or type as the deleted file's, and an export or a hash of those runs is not of it")
-EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows whose recovery says only zeros: all of the data reads as "
+EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows that cdexp says are only zeros (in recovery, contents, data, "
+                  "blocks_state or note, by the kind): all of the data reads as "
                   "zeros (discarded by TRIM, never written, filled with zeros when used again, or the file held zeros). "
                   "The content was not recovered: the sha256 "
                   "is that of zeros of that size, the same for every such file, and matches nothing by itself")
@@ -4935,17 +4938,28 @@ def _other_data(row: Any) -> str | None:
     older data's own words after "the older one is", so those are read too."""
     text = row.get("recovery") if isinstance(row, dict) else None
     if not isinstance(text, str):
-        return None
+        return "only_zeros" if isinstance(row, dict) and _says_only_zeros(row) else None
     if text.startswith("an older state of the file:"):
         text = text.partition("the older one is ")[2]
     return "overwritten" if text.startswith("overwritten:") else \
         "only_zeros" if text.startswith("only zeros") else None
 
 
+# cdexp f37183e2 (feature only-zeros): the other kinds that recover files say it too, each in a column of its own, before or
+# after what it said there already. "3 of its 8 clusters hold only zeros" is no such row.
+ONLY_ZEROS_COLUMNS = {"fat-orphans": "contents", "udf-history": "contents", "f2fs-deleted": "data",
+                      "reiserfs-deleted": "data", "xfs-log": "blocks_state", "xfs-deleted": "note", "hashset": "note"}
+_ONLY_ZEROS = re.compile(r"(?:^|; )only zeros: (?:its blocks were|what its clusters hold)")
+
+
+def _says_only_zeros(row: dict[str, Any]) -> bool:
+    return any(isinstance(row.get(c), str) and _ONLY_ZEROS.search(row[c]) for c in ("contents", "data", "blocks_state", "note"))
+
+
 def _ext_data_shown(analysis: Any, shown: list[Any]) -> dict[str, Any]:
-    """For an ext-deleted page, the places of its rows whose data is not the deleted file's (overwritten, only zeros);
-    {} for none."""
-    if analysis != "ext-deleted":
+    """For a page of recovered files, the places of its rows whose data is not the deleted file's (overwritten, only
+    zeros); {} for none."""
+    if analysis != "ext-deleted" and analysis not in ONLY_ZEROS_COLUMNS:
         return {}
     out: dict[str, Any] = {}
     for what, note in (("overwritten", EXT_OTHER_SHOWN_NOTE), ("only_zeros", EXT_ZEROS_SHOWN_NOTE)):
@@ -22196,12 +22210,17 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "journal": {"deleted_as": ("name_taken_by", "names_outside_bin"), "path": ("path_before_delete",),
                 "names": ("path_before_delete",)},
     # cdexp 45b2b8fc: a removal known from the folder above is an inference, which only removal's sentence says.
-    "udf-history": {"removed": ("removal",)},
+    "udf-history": {"removed": ("removal",), "sha256": ("contents",), "data_runs": ("contents",)},
+    # cdexp f37183e2 (only-zeros): whether a row's hash is of zeros is said in another column (ONLY_ZEROS_COLUMNS)
+    "f2fs-deleted": {"sha256": ("data",), "data_runs": ("data",)},
+    "reiserfs-deleted": {"sha256": ("data",), "data_runs": ("data",), "name": ("name_note",), "path": ("name_note",)},
+    "xfs-log": {"sha256": ("blocks_state",)}, "xfs-deleted": {"blocks_sha256": ("blocks_state", "note")},
+    "hashset": {"verdict": ("note",), "sha256": ("note",), "sha1": ("note",), "md5": ("note",)},
     # cdexp 22147afd: a deleted row's null can mean that more than one reading fits, which only its note says.
     "sqlite": {"values": ("note",)},
     # cdexp 3bd61328: whether a recovered file ends as its type does tests what contents assumes (one contiguous run)
     # f719cc7f: a first_cluster in an unplaced@BYTE row is another geometry's number, which directory and contents say
-    "fat-orphans": {"contents": ("end_check",), "file_type": ("end_check",),
+    "fat-orphans": {"contents": ("end_check",), "file_type": ("end_check",), "sha256": ("contents",), "data_runs": ("contents",),
                     "first_cluster": ("directory", "contents"), "data_offset": ("directory", "contents")},
     # cdexp f367459d: where a region lies in a file system the partition table does not list
     "check-disk": {"what": ("placed",)},
@@ -22215,7 +22234,14 @@ COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a col
 USB_PAIRING_ADDED = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                      "usb_pairing says how cdexp paired the target's volume with usb_volume: by serial (with or without "
                      "a device), by label only (likely, not proven), or this volume's own serial")
+RECOVERY_ADDED = ("columns_added: columns not asked for, added because a column asked for is read with them: whether what a "
+                  "row's blocks hold now is still the file's (free, in use again, only zeros) is said there, and a hash "
+                  "is of what they hold now")
 COLUMNS_ADDED_NOTES = {
+    "f2fs-deleted": RECOVERY_ADDED, "xfs-log": RECOVERY_ADDED, "xfs-deleted": RECOVERY_ADDED,
+    "reiserfs-deleted": RECOVERY_ADDED + "; name_note says what is uncertain of the name or the folder",
+    "hashset": ("columns_added: columns not asked for, added because a column asked for is read with them: note says when a "
+                "deleted file's clusters are in use again or read as only zeros, so that its hashes may not be the file's"),
     "check-disk": ("columns_added: columns not asked for, added because a column asked for is read with them: placed says "
                    "where a region lies in a file system the partition table does not list, by that file system's boot "
                    "sector; it does not show whether the bytes are that file system's or were written over it since"),
@@ -22275,7 +22301,8 @@ COLUMNS_ADDED_NOTES = {
                         "show it (why is not known); note says what of the entry was not read"),
     "udf-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                     "removal says in words what removed rests on (a file that went with its folder is inferred from "
-                    "that folder's own removal)"),
+                    "that folder's own removal); contents says how the runs were found, and where all of them read as "
+                    "only zeros, whose hash is that of so many zeros"),
     "exif": ("columns_added: columns not asked for, added because a column asked for is read with them: gps_edit_signs "
              "names signs that a photo's GPS position was edited after it was taken (signs, not findings); copied_basis "
              "says what shows that a file is a copy, made on this volume at copied (inferred from its times)"),
@@ -25915,8 +25942,8 @@ ROW_COUNTERS = {
                                        **({"renamed_folders": sum(map(_renamed_folder, rows))}
                                           if kind == "udf-history" else {}),
                                        **({"overwritten_rows": sum(_other_data(r) == "overwritten" for r in rows),
-                                           "only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows),
-                                           **_ext_shares(rows)} if kind == "ext-deleted" else {})})
+                                           **_ext_shares(rows)} if kind == "ext-deleted" else {}),
+                                       "only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows)})
        for kind in TYPE_MISMATCH_KINDS},
 }
 
@@ -31211,3 +31238,11 @@ _help_more("browser-history", (  # cdexp 322ec93b
     "its visits, search_url_count its URLs, search_copies Internet Explorer's copies of them, last_time is the last. So "
     "count searches by rows, page loads by times_seen, and do not compare row counts with a run of an older cdexp. "
     "search_urls: bool (refused without that feature; not with search_once): one row per visit of a search's URL, as before."))
+for _kind, _column in ONLY_ZEROS_COLUMNS.items():
+    _help_more(_kind, (  # cdexp f37183e2
+        f"With only-zeros (cdexp f37183e2+), {_column} says \"only zeros: ...\" where all that was read of a deleted file is "
+        "zeros: discarded (TRIM), never written, zero-filled when used again, or the file held zeros; which, the disk does "
+        "not say. " + ("Such a file is matched with no set; summary.only_zeros counts them." if _kind == "hashset" else
+                       "Its hash is that of so many zeros and names no file.")
+        + (" name_note (that cdexp too) says what is uncertain of a row's name or folder." if _kind == "reiserfs-deleted"
+           else "")))

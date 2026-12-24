@@ -71,6 +71,7 @@ async def test_rows_with_xfs_recovery_are_counted_and_ask_nothing(call, monkeypa
     # The failing case before this change: d289cae counted only rows with no carved, and 4c06bef6's rows carry it, so
     # the page said nothing of them.
     asked = _xfs_ls(monkeypatch, indexed=2, slack=_recovered(_xfs_slack(3), [655505, 655506, 655507]))
+    srv._journal_looked.add(("lab", "1"))  # its journal asked about before, as once for every volume
     out = await call("cdexp_ls", disk="lab", volume="1", path="/leaf")
     assert out["xfs_slack_rows"] == 3 and out["xfs_slack_note"] == srv.XFS_SLACK_RECOVERY_NOTE
     assert "xfs_slack_without_inode" not in out

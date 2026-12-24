@@ -59,6 +59,8 @@ NEWER_FEATURES.update({
 NEWER_FEATURES.update({(kind, "registry-clock-corrected"): "f4384b0b" for kind in CLOCK_KINDS})
 NEWER_FEATURES["diff", "diff-hash-estimate"] = "164023eb"
 NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"
+NEWER_FEATURES.update({(kind, "only-zeros"): "f37183e2" for kind in srv.ONLY_ZEROS_COLUMNS})
+NEWER_NAMES.update({("hashset", "only_zeros"): "f37183e2", ("reiserfs-deleted", "name_note"): "f37183e2"})
 NEWER_NAMES.update({("browser-history", name): "322ec93b" for name in ("search_urls", "search_url_count", "search_copies")})
 # Offered and not named by its kind's help or HELP_MORE.
 UNNAMED: dict[str, set[str]] = {}
@@ -258,6 +260,9 @@ def test_this_servers_column_tables_name_only_cdexps_columns():
         named.setdefault(kind, set()).update(table.values())
     for kind, table in srv.COLUMN_HINTS.items():
         named.setdefault(kind, set()).update(*(hint[0] for hint in table.values()))
+    for (kind, name), commit in NEWER_NAMES.items():  # its own case
+        if _newer(commit):
+            named.get(kind, set()).discard(name)
     assert {kind: sorted(c - _columns(kind)) for kind, c in named.items() if c - _columns(kind)} == {}
 
 
