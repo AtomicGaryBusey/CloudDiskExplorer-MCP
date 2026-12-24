@@ -6706,3 +6706,8 @@ export roots) brought up to date.
   cdexp's words on whether it is the current one in the volume's description. dissect is cdexp's dependency, not this repository's: uv.lock has none of it.
   Tests: tests/test_1224_linux_volumes.py, on Fox-IT's LVM image with a FAT volume put into it and on cdexp's RAID1 member (skipped on an older cdexp).
   Not tested here: LABEL:md:lvm:VG/LV (LVM inside a RAID1 member), for which cdexp has no image file.
+- **The advice to rebuild an index says when to stop (2026-12-24).** Ten notes on folders an index build could not read said only "rebuild the index": right where the source
+  did not answer in time, and useless where the volume itself is damaged, which no rebuild mends. Each now ends: if the rebuild leaves the same folders unread,
+  do not build it again, and report that they were not read (`REBUILD_AGAIN`). incomplete_note said so already. Tests: tests/test_1224_rebuild_once.py, which
+  also fails when a new note says "rebuild: true" and is in neither of its lists. When cdexp's source_failures.index_folders arrives (folders lost to the source
+  alone), the two causes can be told apart. Not done: ETC_DOUBT_NOTE, whose usual cause is a read that failed.

@@ -1282,18 +1282,24 @@ INDEX_INCOMPLETE_NOTE = (
     "reads their files as removed. cdexp still ends such a build done. A read that timed out over a network is the "
     "usual cause: build the index again with cdexp_index_volume rebuild: true, follow it until done, and check that "
     "incomplete is gone. Where the volume itself is damaged there, a rebuild changes nothing")
+# 2026-12-24: beside each "rebuild the index" that a folder left unread asks for. A folder the source did not give in time is
+# read by a rebuild; one damaged on the volume is not, and the advice alone does not say when to stop.
+REBUILD_AGAIN = (". If the rebuild leaves the same folders unread, the volume itself may be damaged there: do not build it "
+                 "again, and report that they were not read")
 INDEX_SEEN_NOTE = ("cdexp's build log named directories it could not read, and this server saw them in the job's "
                    "messages while it followed the job: they are missing from the index. A message shown between two "
                    "of this server's reads of the job is not seen, so there can be more")
 INDEX_WARNING = ("this volume's index, as this server last saw it built (index_job), is incomplete: cdexp could not "
                  "read unreadable_dirs directories, and what is under them is missing (see that job's "
                  "incomplete_note). An empty folder or a missing file may be one of them: rebuild the index with "
-                 "cdexp_index_volume rebuild: true")
+                 "cdexp_index_volume rebuild: true"
+                 + REBUILD_AGAIN)
 # Review of bb93d39 (D5): after cdexp_clear_jobs, index_job answers no_job: the warning says so, not "see its note".
 INDEX_WARNING_CLEARED = ("this volume's index, as this server last saw it built (index_job, since cleared with "
                          "cdexp_clear_jobs, so it answers no_job), is incomplete: cdexp could not read unreadable_dirs "
                          "directories, and what is under them is missing from the index. An empty folder or a missing "
-                         "file may be one of them: rebuild the index with cdexp_index_volume rebuild: true")
+                         "file may be one of them: rebuild the index with cdexp_index_volume rebuild: true"
+                         + REBUILD_AGAIN)
 UNREAD_NOTE_WORDS = "could not be read when the index was built"  # cdexp's cli.unread_note
 # Backlog item 35 (the automated security review of 832862c, MEDIUM): cdexp's unread note begins with the folder's path,
 # which is evidence, so a folder named to hold "; its directory blocks were not read for deleted names: " made the slack
@@ -1309,7 +1315,8 @@ UNREAD_TAIL = ("): what it holds is missing from the index, not absent from the 
                "it again")
 NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies, or may lie, in a folder its index build could not read (unread): "
                          "the path is not known to be absent from the volume, only from the index; rebuild the index "
-                         "with cdexp_index_volume rebuild: true before taking it as missing")
+                         "with cdexp_index_volume rebuild: true before taking it as missing"
+                         + REBUILD_AGAIN)
 # Backlog item 87 (cdexp 4c06bef6, slack-name-404): a 404 for a slack name's path (ext and XFS; entry, ls of the path,
 # download-ticket, download and open-inner) carries slack_name: true and inode (the number it named, or null). On ext
 # that inode may be another file's now (cdexp gives the slack row a ref only while the inode is a deleted one), so the
@@ -1614,14 +1621,17 @@ ETC_DOUBT_NOTE = ("this index may not have read /etc ({why}): an absence here ca
 ETC_UNREAD_WHY = "/etc lies in a folder the build could not read, so it is missing from the index"
 FIND_NOT_READ_NOTE = ("cdexp says a folder its index build could not read could hold matches (not_read; cdexp's note "
                       "names the folders): what it holds is missing from the index, so this list may not be all of "
-                      "them. Rebuild the index with cdexp_index_volume rebuild: true before taking it as whole")
+                      "them. Rebuild the index with cdexp_index_volume rebuild: true before taking it as whole"
+                      + REBUILD_AGAIN)
 FIND_NOT_READ_NONE = ("cdexp says a folder its index build could not read could hold matches (not_read; cdexp's note "
                       "names the folders): what it holds is missing from the index, so no match here is not an "
                       "absence from the volume. Rebuild the index with cdexp_index_volume rebuild: true before taking "
-                      "it as one")
+                      "it as one"
+                      + REBUILD_AGAIN)
 UNDER_UNREAD_NOTE = ("cdexp says this folder lies in a folder its index build could not read (unread): it is missing "
                      "from the index, not known to be absent from the volume, so nothing was searched; rebuild the "
-                     "index with cdexp_index_volume rebuild: true")
+                     "index with cdexp_index_volume rebuild: true"
+                     + REBUILD_AGAIN)
 # Backlog item 87 (cdexp 4c06bef6, slack-name-404): a 404 with slack_name true for /etc, or for find's under.
 UNDER_SLACK_NOTE = ("cdexp says this folder is a deleted name that its parent's own directory blocks still hold "
                     "(slack_name): it is in no index, so nothing was searched under it, and it is not known to be "
@@ -1798,7 +1808,8 @@ MACOS_FS = ("apfs", "hfs")
 SYSTEM_UNREAD_NOTE = ("not_read: a folder this answer needs ({what}) is, or may be, one that this volume's index build "
                       "could not read{count}. What it holds is missing from the index, so a system, account or setting "
                       "not found here is not known to be absent from the volume. Rebuild the index with "
-                      "cdexp_index_volume rebuild: true, then ask again")
+                      "cdexp_index_volume rebuild: true, then ask again"
+                      + REBUILD_AGAIN)
 UNREAD_WHAT = {"windows": "Windows' System32\\config, which holds the registry hives",
                "macos": "one of the macOS system's own folders"}
 _UNREAD_FOLDERS = re.compile(r"([0-9]{1,9}) folder\(s\) under the volume could not be read when the index was built")
@@ -12082,7 +12093,8 @@ SEARCH_FILES_READ_ERROR = ("a file with stopped read_error was cut off after its
 SEARCH_FILES_NOT_READ = ("under lies in a folder, or below one, that cdexp could not read when it built the index "
                          "(not_read): the files there are missing from this selection, not absent from the volume, so "
                          "no match among them is known either. Rebuild the index with cdexp_index_volume rebuild: "
-                         "true, then search again")
+                         "true, then search again"
+                         + REBUILD_AGAIN)
 
 
 @mcp.tool(annotations=READ)
@@ -15916,7 +15928,8 @@ TRIAGE_UNREAD_NOTE = ("not_read: this volume's index build could not read every 
                       "it is known). What they hold is in no count or path here: a count is of the folders read (\"at "
                       "least\", or null where none was found in them), and a check, a Recycle Bin or a suggestion "
                       "missing here is not known to be absent from the volume. Rebuild the index with "
-                      "cdexp_index_volume rebuild: true, then triage again")
+                      "cdexp_index_volume rebuild: true, then triage again"
+                      + REBUILD_AGAIN)
 
 
 async def _triage(disk: str, volume: str) -> dict[str, Any]:
@@ -29142,7 +29155,8 @@ async def _sides_order(disk: Any, volume: Any, other_disk: Any, other_volume: An
 DIFF_UNREAD_NOTE = ("the summary's unread_directories (each with the side, A or B, whose index could not read it) were "
                     "left out of this comparison: not_compared counts the entries under them, which are neither added, "
                     "removed nor the same. Rebuild that side's index with cdexp_index_volume rebuild: true, then run "
-                    "the diff again")
+                    "the diff again"
+                    + REBUILD_AGAIN)
 
 
 # Backlog item 10 (cdexp 47a3235): summary.roots, where each side was compared from ("/" the whole volume) and whether
