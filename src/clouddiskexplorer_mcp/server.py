@@ -4069,8 +4069,8 @@ NEXT_CALLS_NOTE = ("next_calls: analyses these rows call for, each a tool and it
 # 2026-12-23, on a kept case: 2 to 3 s of CPU time for an index of some tens of MB with a few hundred items, the disk's
 # opening included, whole or its mail alone (under load, so no figure is given to agents); _cost_words' size over a
 # network's pace is the upper bound.
-SEARCH_INDEX_COST = ("; cost: it reads one file, the index (Windows.edb), once: usually seconds, where it "
-                     "is some tens of MB; it gives one row per indexed item, with its times and the fields the index "
+SEARCH_INDEX_COST = ("; cost: it reads the index (Windows.edb, or Windows.db on Windows 11) once: usually "
+                     "seconds, where it is some tens of MB; it gives one row per indexed item, with its times and the fields the index "
                      "kept")
 STICKY_COST = ("; cost: seconds, since it reads only each user's StickyNotes.snt (small files); it gives each note's "
                "text with its times as rows, and a job of 1 to 5 rows carries them in its own result")
@@ -4170,10 +4170,10 @@ NEXT_WHY = {
     "search-index-recovered": ("{n} message(s) recovered here (from a store's unused space, or orphans) have no text: "
                                "Windows Search's index of Outlook mail may still hold their text, recipients and "
                                "attachments, deleted ones too" + SEARCH_INDEX_COST),
-    "search-index-path": ("these rows are Windows Search's own files (its settings or its index, Windows.edb), and "
+    "search-index-path": ("these rows are Windows Search's own files (its settings or its index), and "
                           "the volume holds Outlook mail stores: the index lists their messages with text, recipients "
                           "and attachments, deleted ones too" + SEARCH_INDEX_COST),
-    "search-index-system": ("this volume holds Windows Search's index (Windows.edb), which can still hold the names, "
+    "search-index-system": ("this volume holds Windows Search's index, which can still hold the names, "
                             "times and text of files, mail and browser history deleted since, which the volume and "
                             "its mail stores may no longer show" + SEARCH_INDEX_COST),
     "sticky-notes-run": ("these rows show Sticky Notes was run (StikyNot.exe), and the volume holds a StickyNotes.snt "
@@ -4894,6 +4894,10 @@ LNK_DEFAULT_WIDE_KINDS = frozenset({"Desktop", "network shortcuts (NetHood)"})
 # where the volume's index shows what it reads: one entry lookup or find, cached per cdexp process.
 VISTA_LOGS = "/Windows/System32/winevt/Logs"  # Vista and later keep their .evtx logs here; XP's .evt are elsewhere
 SEARCH_DB_DEFAULT = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb"  # cdexp's winsearch.DEFAULT
+# Windows 11 keeps the index in Windows.db (SQLite), which cdexp's search-index reads by default too where it declares
+# search-index-windows-db (its winsearch.DEFAULT_SQLITE); a machine updated from Windows 10 can hold both.
+SEARCH_DB_SQLITE = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.db"
+SEARCH_DB_SQLITE_FEATURE = "search-index-windows-db"
 # The two mail whys come only from an Outlook store's rows (_outlook_rows, _recovered_without_text), which meet the
 # Outlook need themselves; rows naming Windows Search's folder do not, so that one looks for a store.
 NEEDS = {"evtx": ("vista",), "evtx-read": ("vista",), "search-index": ("search-db",),
@@ -4940,9 +4944,15 @@ def _find_partial(headers: Any) -> bool:
 _USER_HIVE = re.compile(r"/(?:users|documents and settings)/[^/]+/ntuser\.dat")
 
 
+async def _search_dbs() -> tuple[str, ...]:
+    """The files search-index reads without path, on this cdexp. An error is raised: which it reads is then not known."""
+    declared = await _features() or []
+    return (SEARCH_DB_DEFAULT, *((SEARCH_DB_SQLITE,) if SEARCH_DB_SQLITE_FEATURE in declared else ()))
+
+
 async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
-    """Whether a volume's index holds what NEEDS names: vista (the .evtx folder), search-db (Windows.edb where
-    search-index reads it without path), outlook (a .pst or .ost, live or deleted), sticky-file (a StickyNotes.snt
+    """Whether a volume's index holds what NEEDS names: vista (the .evtx folder), search-db (a database
+    search-index reads without path: _search_dbs), outlook (a .pst or .ost, live or deleted), sticky-file (a StickyNotes.snt
     where sticky-notes reads it without path), recovery-fs (a file system doc-meta's recovered runs a recovery on),
     linux-packages (a Linux file system with a file packages reads). A definite answer is cached per cdexp process;
     an error is None (not cached)."""
@@ -4968,17 +4978,20 @@ async def _volume_check(disk: str, volume: str, need: str) -> bool | None:
         elif need in ("vista", "search-db"):
             # Review of aa01d02: cdexp reads these defaults ignoring case (lookup_all), the entry route does not: a
             # find of the base name, compared with the default path casefolded.
-            default, kind = (VISTA_LOGS, "dir") if need == "vista" else (SEARCH_DB_DEFAULT, "file")
-            found, headers = await client.get("disks", disk, "volumes", volume, "find",
-                                              params={"pattern": default.rsplit("/", 1)[1], "deleted": True})
-            matching = [r for r in found if isinstance(r, dict) and r.get("kind") == kind and not r.get("stream")
-                        and str(r.get("path") or "").casefold() == default.casefold()]
-            has = bool(matching)
-            if not has and _find_partial(headers):
+            defaults, kind = ((VISTA_LOGS,), "dir") if need == "vista" else (await _search_dbs(), "file")
+            firsts, partial = [], False
+            for default in defaults:
+                found, headers = await client.get("disks", disk, "volumes", volume, "find",
+                                                  params={"pattern": default.rsplit("/", 1)[1], "deleted": True})
+                firsts += [r for r in found if isinstance(r, dict) and r.get("kind") == kind and not r.get("stream")
+                           and str(r.get("path") or "").casefold() == default.casefold()][:1]
+                partial = partial or _find_partial(headers)
+            has = bool(firsts)
+            if not has and partial:
                 return None  # backlog items 40 and 48: the folder may be in one the build could not read, or cut off
-            size = _number(matching[0].get("size")) if matching and need == "search-db" else None
-            if isinstance(size, int) and size > 0:
-                _keep_fact(key, size)
+            sizes = [_number(r.get("size")) for r in firsts] if need == "search-db" else []
+            if sizes and all(isinstance(size, int) and size > 0 for size in sizes):
+                _keep_fact(key, sum(sizes))
         elif need in ("xp-evt", "xp-index-dat"):
             vista = await _volume_check(disk, volume, "vista")
             if vista is None:
@@ -5730,14 +5743,15 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
             # change (3): a log that rolled over or was cleared, or an index that dropped items, is still there live,
             # and the copy's older file is where those records are.
             live = shadow[1]
-            copy, now = (await _file_state(disk, volume, SHADOW_HELD[kind]),
-                         await _file_state(disk, live, SHADOW_HELD[kind]))
+            copy, now = await _held_state(disk, volume, kind), await _held_state(disk, live, kind)
             # Round r1110 (cdexp 9928d11, e875387): Windows leaves out of a shadow copy, as it makes it, the files its
             # writers exclude (Windows Search's Windows.edb among them): the copy holds only a freed record of it, and
             # search-index there reads nothing. Such a copy, with the file live on its volume, is no offer (whatever
             # ran): the live index is the one to read.
-            if kind in SHADOW_EXCLUDED and copy is not None and now and all(state[3] for state in copy) \
-                    and any(not state[3] for state in now):
+            # (A Windows.db's -wal left in the copy is no database: only the databases' own states are asked.)
+            if kind in SHADOW_EXCLUDED and copy is not None and now \
+                    and all(state[3] for state in copy if not state[0].endswith("-wal")) \
+                    and any(not state[3] for state in now if not state[0].endswith("-wal")):
                 return True
             known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
             if not _run_covers({**arguments, "volume": live}, known):
@@ -5786,7 +5800,7 @@ async def _not_worth_offering(arguments: dict[str, Any]) -> bool:
 # Review of the 2026-11-12 backlog work: burns is not held back by its logs. cdexp's run_burns reads the change journal
 # for the staging files first (DAT/FIL/POST?????.tmp) and System.evtx only for the cdrom events beside them; the journal
 # is a ring, so a copy's can hold staging records the live one has overwritten, and nothing here compares the two.
-SHADOW_HELD = {"evtx": VISTA_LOGS + "/System.evtx", "search-index": SEARCH_DB_DEFAULT}
+SHADOW_HELD = {"evtx": VISTA_LOGS + "/System.evtx", "search-index": SEARCH_DB_DEFAULT}  # _held_state adds Windows.db
 SHADOW_EXCLUDED = frozenset({"search-index"})  # whose file Windows leaves out of a shadow copy as it makes it
 CLOCK_LOGS = (VISTA_LOGS + "/System.evtx", VISTA_LOGS + "/Security.evtx")  # what clock-changes reads (round r1110b, 4)
 
@@ -5812,6 +5826,16 @@ async def _file_state(disk: str, volume: str, path: str) -> tuple[tuple[Any, ...
     return _multiset((path.casefold(), *_known_or_unequal(r), bool(r.get("deleted"))) for r in found
                      if isinstance(r, dict) and r.get("kind") == "file" and not r.get("stream")
                      and str(r.get("path") or "").replace("\\", "/").casefold() == path.casefold())
+
+
+async def _held_state(disk: str, volume: str, kind: str) -> tuple[tuple[Any, ...], ...] | None:
+    """The states (_file_state) of the files SHADOW_HELD's kind reads; for search-index each database it reads, and
+    Windows.db's -wal, where Windows 11's latest items are. None when one is not known."""
+    paths = [SHADOW_HELD[kind]]
+    if kind == "search-index" and len(await _search_dbs()) > 1:
+        paths += [SEARCH_DB_SQLITE, SEARCH_DB_SQLITE + "-wal"]
+    states = [await _file_state(disk, volume, path) for path in paths]
+    return None if any(state is None for state in states) else _multiset(s for state in states for s in state or ())
 
 
 def _known_or_unequal(row: dict[str, Any]) -> tuple[Any, Any]:
@@ -16754,21 +16778,21 @@ ANALYSIS_HELP: dict[str, str] = {
     ),
     "search-index": (
         'search-index (any file system, cdexp dfab82f+, feature search-index): the Windows Search index (Windows.edb, '
-        'Windows 7 to 10), one row per item the indexer recorded: files, mail and attachments, browser history, '
+        'Windows 7 to 10; with feature search-index-windows-db also Windows.db, Windows 11), one row per item the indexer recorded: files, mail and attachments, browser history, '
         'notes and offline files. The index keeps items, with their properties and indexed text, after they were '
         'deleted from the volume or the mailbox, until it is next updated: a source of mail text and of files no '
         'longer present. Columns: database, doc_id, store (file, mapi15 for Outlook mail, iehistory, StickyNotes, '
         'csc for offline files), path, url, item_type, size, created, modified, accessed, indexed (UTC), owner, '
         'subject, from, to, cc, sent, received, attachments, ie_title, ie_visit_count, deleted, text_length, '
         'text_preview (the first 120 characters), text (null unless text: true). path: a path or a list (Windows.edb '
-        'files, or folders searched for them; default /ProgramData/Microsoft/Search/Data/Applications/Windows/'
-        'Windows.edb). stores: a list of those store names (any case). grep: a regular expression (any case) on '
+        'or Windows.db files, or folders searched for them; default /ProgramData/Microsoft/Search/Data/Applications/'
+        'Windows/Windows.edb, and with that feature Windows.db there too). stores: a list of those store names (any case). grep: a regular expression (any case) on '
         'path, url, subject and text. text: true gives each item\'s whole indexed text (large: narrow with grep or '
         'stores). on_volume (feature search-index-on-volume, cdexp 21c1194+): for a file item, from its url, live '
         '(a live entry at its path on this volume; "yes" before cdexp e7fa69f, feature on-volume-words), deleted '
         '(only a deleted entry there) or missing (nothing there: deleted, moved or renamed; "no" before e7fa69f): the '
         'indexed '
-        'files the volume no longer holds; null for other items and other drives. A database still being written is '
+        'files the volume no longer holds; null for other items and other drives. A Windows.edb still being written is '
         'read without its logs, with a note. Every field is evidence: '
         'untrusted text.'
     ),

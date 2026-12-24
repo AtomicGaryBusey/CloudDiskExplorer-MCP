@@ -378,3 +378,132 @@ async def test_a_real_hives_text_is_found_as_the_note_says(call, cdexp_env, tmp_
 async def test_logfiles_help_says_whose_name_a_folder_has(call):
     text = json.dumps(await call("cdexp_analysis_help", kind="logfile"))
     assert "named from the file system as it is now" in text and "used again later" in text
+
+
+# -- 4: Windows 11's search index, Windows.db ----------------------------------------------------------------------------
+
+EDB, SQLITE = srv.SEARCH_DB_DEFAULT, srv.SEARCH_DB_SQLITE
+WITH_DB = ("system", "search-index", srv.SEARCH_DB_SQLITE_FEATURE)
+
+
+def test_the_databases_are_cdexps_defaults():
+    text = (CDEXP_SRC / "cdexp" / "winsearch.py").read_text()
+    assert f'DEFAULT = "{EDB}"' in text and f'DEFAULT_SQLITE = "{SQLITE}"' in text
+
+
+@pytest.mark.parametrize("files, features, offered", [
+    ((SQLITE,), WITH_DB, True), ((SQLITE.upper(),), WITH_DB, True), ((EDB,), WITH_DB, True), ((EDB, SQLITE), WITH_DB, True),
+    ((SQLITE,), WITH_DB[:2], False),  # an older cdexp reads Windows.edb only
+    (("/Users/a/Windows.db",), WITH_DB, False), ((), WITH_DB, False),
+])
+async def test_the_index_is_offered_where_cdexp_reads_one(call, monkeypatch, files, features, offered):
+    from test_1223_network import _offers, _system
+    _system(monkeypatch, files=files, features=features)
+    out = _offers(await call("cdexp_system", disk="pc", volume="2"))
+    assert bool(out) is offered
+    if offered:
+        assert out[0]["arguments"] == {"disk": "pc", "volume": "2", "kind": "search-index"}
+        assert "Windows.db on Windows 11" in out[0]["why"]
+
+
+def _finds(monkeypatch, answers, features=WITH_DB):
+    """find by pattern: (rows, headers), or an error."""
+    async def get(*segments, params=None):
+        rows, headers = answers.get(params["pattern"], ([], {}))
+        return json.loads(json.dumps(rows)), headers
+
+    monkeypatch.setattr(srv.client, "get", get)
+    _generation(monkeypatch)
+    _declares(monkeypatch, *features)
+
+
+def _file(path, size=10, deleted=False, mtime="2025-01-01T00:00:00Z"):
+    return {"path": path, "kind": "file", "size": size, "deleted": deleted, "mtime": mtime}
+
+
+CUT = {srv.UNREAD_HEADER: "1"}
+
+
+@pytest.mark.parametrize("edb, db, has", [
+    (([], CUT), ([], {}), None), (([], {}), ([], CUT), None), (([], CUT), ([_file(SQLITE)], {}), True),
+    (([_file(EDB)], {}), ([], CUT), True), (([], {}), ([], {}), False),
+    (([], {}), ([{**_file(SQLITE), "stream": "x"}], {}), False), (([], {}), ([{**_file(SQLITE), "kind": "dir"}], {}), False),
+])
+async def test_an_unread_folder_leaves_it_unknown(monkeypatch, edb, db, has):
+    _finds(monkeypatch, {"Windows.edb": edb, "Windows.db": db})
+    assert await srv._volume_check("pc", "2", "search-db") is has
+
+
+async def test_features_not_read_leave_it_unknown(monkeypatch):
+    _finds(monkeypatch, {})
+
+    async def failed():
+        raise srv.CdexpApiError(500, "internal", "no")
+
+    monkeypatch.setattr(srv, "_features", failed)
+    assert await srv._volume_check("pc", "2", "search-db") is None
+
+
+@pytest.mark.parametrize("edb, db, size", [([_file(EDB, 25)], [_file(SQLITE, 75), _file(SQLITE, 900, True)], 100),
+                                           ([], [_file(SQLITE, 75)], 75), ([_file(EDB, None)], [_file(SQLITE, 75)], None),
+                                           ([_file(EDB, 0)], [_file(SQLITE, 75)], None)])
+async def test_the_cost_is_of_every_database_read(monkeypatch, edb, db, size):
+    _finds(monkeypatch, {"Windows.edb": (edb, {}), "Windows.db": (db, {})})
+    words = await srv._cost_words("search-index", "pc", "2")
+    assert (f"The index here is {size} bytes" in words) if size else words == ""
+
+
+async def test_only_a_database_found_gives_a_size(monkeypatch):
+    _finds(monkeypatch, {"Logs": ([{**_file(srv.VISTA_LOGS, 4096), "kind": "dir"}], {})})
+    assert await srv._volume_check("pc", "2", "vista") is True
+    assert await srv._volume_check("pc", "2", "search-db") is False
+    assert srv._has_facts == {}
+
+
+@pytest.mark.parametrize("live, copy, ran, held", [
+    # The live index was read, and the copy's is the same: held back. Another Windows.db, or -wal, or none known: offered.
+    ({"db": _file(SQLITE)}, {"db": _file(SQLITE)}, True, True),
+    ({"db": _file(SQLITE)}, {"db": _file(SQLITE, 99)}, True, False),
+    ({"db": _file(SQLITE), "wal": _file(SQLITE + "-wal", 5)}, {"db": _file(SQLITE), "wal": _file(SQLITE + "-wal", 6)}, True,
+     False),
+    ({"db": _file(SQLITE)}, {"db": _file(SQLITE)}, False, False),
+    # Windows left the database out of the copy as it made it: nothing to read there, whatever ran, a -wal left or not.
+    ({"db": _file(SQLITE)}, {"db": _file(SQLITE, deleted=True)}, False, True),
+    ({"db": _file(SQLITE)}, {"db": _file(SQLITE, deleted=True), "wal": _file(SQLITE + "-wal")}, False, True),
+    ({"wal": _file(SQLITE + "-wal")}, {"db": _file(SQLITE, deleted=True)}, False, False),  # none live to read instead
+    ({"db": _file(SQLITE)}, {"edb": _file(EDB), "db": _file(SQLITE, deleted=True)}, False, False),  # the copy has one
+])
+async def test_a_shadow_copys_index_is_compared_with_the_live_one(monkeypatch, live, copy, ran, held):
+    names = {"Windows.edb": "edb", "Windows.db": "db", "Windows.db-wal": "wal"}
+
+    async def get(*segments, params=None):
+        if segments == ("jobs",):
+            return [{**_analysis(1, "search-index", volume="1"), "result": {"rows": 1}}] if ran else [], {}
+        side = copy if segments[3] == "1@vss1" else live
+        return [side[names[params["pattern"]]]] if names[params["pattern"]] in side else [], {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    _generation(monkeypatch)
+    _declares(monkeypatch, *WITH_DB)
+    if ran:
+        srv._remember_run("1-1", "pc", "1", "search-index", {})
+    call = {"disk": "pc", "volume": "1@vss1", "kind": "search-index"}
+    assert await srv._not_worth_offering(call) is held
+
+
+async def test_an_older_cdexp_compares_windows_edb_only(monkeypatch):
+    _finds(monkeypatch, {"Windows.edb": ([_file(EDB)], {}), "Windows.db": ([_file(SQLITE)], CUT)}, WITH_DB[:2])
+    assert [s[0] for s in await srv._held_state("pc", "2", "search-index")] == [EDB.casefold()]
+    _declares(monkeypatch, *WITH_DB)
+    assert await srv._held_state("pc", "2", "search-index") is None  # one of them not known
+
+
+async def test_only_search_index_is_compared_on_the_databases(monkeypatch):
+    log = srv.VISTA_LOGS + "/System.evtx"
+    _finds(monkeypatch, {"System.evtx": ([_file(log)], {}), "Windows.db": ([_file(SQLITE)], {})})
+    assert [s[0] for s in await srv._held_state("pc", "2", "evtx")] == [log.casefold()]
+
+
+async def test_search_indexs_help_names_windows_11s_database(call):
+    text = json.dumps(await call("cdexp_analysis_help", kind="search-index"))
+    assert "Windows.db" in text and srv.SEARCH_DB_SQLITE_FEATURE in text

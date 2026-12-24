@@ -408,6 +408,8 @@ def _finds(monkeypatch, answers: dict):
     asked = []
 
     async def get(*segments, params=None):
+        if segments == ("info",):  # 2026-12-23: search-db asks which database cdexp reads
+            return {"features": []}, {}
         assert segments[-1] == "find", segments
         asked.append(params["pattern"])
         rows, unread = answers.get(params["pattern"], ([], "0"))

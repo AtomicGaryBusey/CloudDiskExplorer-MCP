@@ -359,6 +359,8 @@ def _shadow_place(monkeypatch, files: dict, runs: list):
                 raise CdexpApiError(500, "internal", "no")
             return [r for r in files[volume] if r["path"].rsplit("/", 1)[-1].casefold()
                     == params["pattern"].casefold()], {}
+        if segments == ("info",):  # 2026-12-23: search-index's rule asks which database cdexp reads
+            return {"features": []}, {}
         raise AssertionError(segments)
 
     async def runs_known():

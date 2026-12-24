@@ -343,6 +343,8 @@ def _finds(monkeypatch, answers: dict):
         if segments[-1] == "find":
             rows, headers = answers[params["pattern"]]
             return rows, headers
+        if segments == ("info",):  # 2026-12-23: search-db asks which database cdexp reads
+            return {"features": []}, {}
         raise srv.CdexpApiError(404, "no_route", "not faked")
 
     async def generation():
