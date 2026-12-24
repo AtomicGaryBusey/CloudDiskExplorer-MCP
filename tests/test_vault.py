@@ -311,6 +311,33 @@ async def test_a_sas_disk_and_its_key_live_only_in_memory(call, outputs, prefix,
             assert LUKS_PASSPHRASE.encode() not in data, path
 
 
+@pytest.mark.parametrize("damaged, said", [(0, "the first LUKS2 header is not whole"),
+                                           (16384, "the second LUKS2 header"), (None, None)])
+async def test_which_header_a_damaged_luks2_volume_was_unlocked_by_is_told(call, prefix, monkeypatch, tmp_path, cdexp_env,
+                                                                           damaged, said):
+    import gzip
+    import subprocess
+
+    from conftest import CDEXP, FIXTURES
+    if "luks2-header-choice" not in (await srv._features() or []):
+        pytest.skip("this cdexp does not choose between a LUKS2 volume's headers")
+    image = bytearray(gzip.decompress((FIXTURES / "luks2.img.gz").read_bytes()))
+    if damaged is not None:
+        image[damaged + 4096:damaged + 4600] = b"\xff" * 504
+    path = tmp_path / "header.img"
+    path.write_bytes(image)
+    name = f"header-{damaged}"
+    subprocess.run([str(CDEXP), "add", name, str(path)], env=cdexp_env, check=True, capture_output=True)
+    monkeypatch.setattr(vault, "approve", lambda operation, ref, purpose: True)
+    monkeypatch.setattr(vault, "read", lambda ref: LUKS_PASSPHRASE.encode())
+    out = await call("cdexp_unlock", disk=name, volume="0", method="passphrase",
+                     secret_ref="op://Vault/cdexp-disk1-luks/password", purpose="read the LUKS volume")
+    assert out["unlocked"] and (out["header_note"].startswith(said) if said else "header_note" not in out)
+    await call("cdexp_index_volume", disk=name, volume="0", wait_seconds=60)
+    listed = await call("cdexp_ls", disk=name, volume="0")
+    assert "luks-known.txt" in [e["name"] for e in listed["entries"]]
+
+
 async def test_a_secret_disk_is_shown_as_a_placeholder_even_when_its_open_fails(call, prefix, monkeypatch):
     # A timeout or cancellation can come after cdexp made the disk: the name is recorded before the request.
     if "transient-disks" not in (await srv._features() or []):

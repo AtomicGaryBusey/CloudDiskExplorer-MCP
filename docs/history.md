@@ -6682,7 +6682,8 @@ export roots) brought up to date.
   with a deleted file's blocks zeroed in cdexp's XFS images; 4 mutants, all caught.
 - **cdexp d3e0cd7e (2026-12-24): nothing here had to change.** Two things asked of its session came: an index build's warnings are among the volume's problems
   on every file system (index-warnings-kept: how many NTFS records are damaged or lost), and cdexp_volume_info of at:OFFSET@replayed works. Both have a
-  test, run where this cdexp is. cdexp_unlock gives cdexp's header_note (luks2-header-choice) with the rest of its answer; not tried on a damaged volume.
+  test, run where this cdexp is. cdexp_unlock gives cdexp's header_note (luks2-header-choice) with the rest of its answer: tried
+  through the tool with the first header damaged, the second, and neither (tests/test_vault.py).
 - **A raw range that is only zeros says so (2026-12-24).** cdexp_hash_range and cdexp_export_range give data_is only_zeros with a note, as cdexp_hash_files does for a
   file: the hash of so many zeros identifies nothing. It is looked at in the blocks as they are hashed. Tests: tests/test_1224_range_zeros.py; 5 mutants, all
   caught. cdexp_hash_ranges: below. Not done: the provenance log's file record, which has the hashes.
