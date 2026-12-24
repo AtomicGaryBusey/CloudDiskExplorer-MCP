@@ -6642,3 +6642,8 @@ export roots) brought up to date.
   empty, cut_short is not read from the notes, which can quote a name from the evidence. cut_short and deleted_reused stay, for an older cdexp too. Tests:
   tests/test_1223_cut_short.py; 10 mutants, all caught. Not done: the job's own not_whole list is not used (it stops at 100, the log does not); a download
   (cdexp_read_file) is told by cut_short and recovery, as before.
+- **cdexp_hash_files says which files are only zeros, or empty (2026-12-24; from cdexp's feature only-zeros).** data_is (only_zeros or empty) on each such
+  item, and data_is_note once: their hashes are those of every such file, so a match tells nothing. It is found from the bytes as they are hashed, so it
+  needs no newer cdexp and holds for live files too; cdexp's X-Cdexp-Only-Zeros comes only for a deleted file sent whole, and can speak of its first bytes
+  alone. Tests: tests/test_1224_hashed_zeros.py; 7 mutants, all caught. Not done: cdexp_hash_range and cdexp_hash_ranges (a range is not a file, and a full
+  page of ranges has no room for it); cdexp_read_file gives nonzero, which says it of what was read.

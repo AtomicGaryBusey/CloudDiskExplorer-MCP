@@ -9967,6 +9967,12 @@ def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int 
 
 
 
+HASHED_NOTHING_NOTE = ("data_is: only_zeros, every byte read of this file is zero; empty, it has no bytes. Its hash is that of every "
+                       "file of so many zeros, or of every empty file: a match with another file, or with a list, is no sign that "
+                       "the two are the same file. The zeros of a deleted file can be what is left of its clusters, not what "
+                       "it held")
+
+
 def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: str = "paths",
            timed_out: float | None = None) -> dict[str, Any]:
     """A batch tool's result within the page budget: items given back from the end until it fits.
@@ -9978,6 +9984,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
                                   left_key: rest}
         if any("recovery" in item for item in items):
             result["recovery_note"] = RECOVERY_NOTE  # once, for every item with one
+        if any("data_is" in item for item in items):
+            result["data_is_note"] = HASHED_NOTHING_NOTE
         if timed_out is not None:
             result["stopped"] = "max_seconds"
             if rest:
@@ -12565,6 +12573,7 @@ async def cdexp_hash_files(
             told: dict[str, str] = {}
             digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256()]
             size = crc = 0
+            zeros = True  # nothing but zeros so far
             cut: dict[str, Any] = {}
             try:
                 async with asyncio.timeout(left):
@@ -12585,6 +12594,7 @@ async def cdexp_hash_files(
                             size += len(chunk)
                             if size > max_bytes:  # the recorded size was wrong, or absent
                                 raise ToolError(f"larger than max_bytes ({max_bytes}); not hashed")
+                            zeros = zeros and chunk.count(0) == len(chunk)
                             for digest in digests:
                                 digest.update(chunk)
                             if crc32:  # ZIP's CRC-32 is zlib's (zipfile computes it with zlib.crc32)
@@ -12600,7 +12610,8 @@ async def cdexp_hash_files(
                 raise cut["error"]
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
                                     "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
-                                    **_link_fields(entry, "hash"), **_recovery(told)}
+                                    **_link_fields(entry, "hash"), **_recovery(told),
+                                    **({"data_is": "only_zeros" if size else "empty"} if zeros else {})}
             if crc32:
                 item["crc32"] = f"{crc:08x}"
             if cut.get("retries"):
