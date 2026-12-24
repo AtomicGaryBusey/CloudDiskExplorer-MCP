@@ -6764,3 +6764,7 @@ export roots) brought up to date.
 - **A real export of a file that cannot be copied (2026-12-24, tests only).** `not_exported` was tested with rows made here. tests/test_1224_export_gone.py exports two files of a FAT12 image, one with its first cluster
   past the volume's end: cdexp marks it NOT EXPORTED, the result counts and names it with the reason, both logs have its record with no hashes, and the end record says 1 file and 1 not exported. The
   same test with the image left whole fails, as it should.
+- **A source that really stops answering, tested (2026-12-24, tests only; the way to do it from the ZGX session).** The source_failures tests used cdexp's documented shapes. tests/test_1224_live_source.py serves a tar over HTTP and
+  answers 503 for part of one file, or for everything once that part is asked for, with cdexp 84c9ce86's waits between tries set to zero in a wrapper. An analysis and its results page lead with INCOMPLETE and name the file,
+  ended_early is there only where the source was gone, cdexp_flagged has it, an export names each file it did not copy ("not tried" for those after the stop), and both logs' end records say so. No source change was needed.
+  Not done: the real waits (minutes for each read), a request that is taken and never answered, and Windows (the wrapper is a script).
