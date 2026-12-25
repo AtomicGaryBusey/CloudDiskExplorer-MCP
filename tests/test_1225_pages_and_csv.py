@@ -163,3 +163,30 @@ async def test_folders_offered_from_a_cut_listing_say_so(monkeypatch, listings, 
     text = await srv._too_costly("pc", "2", "exif", {"path": paths})
     assert _offered(text)["arguments"]["options"]["path"]
     assert (srv.PICTURE_FOLDERS_PARTIAL in text) is partial
+
+
+# -- a secret URL's query after a form of it ---------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("shown", ["{url}", "{path}", "{host}", "{name}"])
+@pytest.mark.parametrize("query", ["?sv=2024&sig=SIGAAAA", "?sig=ANOTHER1234%2B&sv=2023", "?sv=2024&sig=SIGAAAAAAAAAAAA"])
+def test_a_query_after_a_form_of_a_secret_url_goes_with_it(secret, shown, query):
+    path = "/shareAAAAAAAA/first-disk.vhd"
+    form = shown.format(url=HOST + path, path=path, host="one.example.net" + path, name="first-disk.vhd")
+    hidden = srv.SECRET_SOURCE.format(ref="op://V/a/url")
+    text = f"open of '{form}{query}' failed: {form}{query} (404)"
+    assert srv._scrub(text) == f"open of '{hidden}' failed: {hidden} (404)"
+    assert srv._scrub_cells([{"m": text}]) == [{"m": srv._scrub(text)}]
+    for size in (1 << 20, 97, 5):
+        assert _scrubbed(text, size) == srv._scrub(text)
+
+
+def test_a_question_is_not_a_query(secret):
+    hidden = srv.SECRET_SOURCE.format(ref="op://V/a/url")
+    assert srv._scrub("is it first-disk.vhd? yes a=b") == f"is it {hidden}? yes a=b"
+
+
+def test_a_query_after_a_saved_disks_name_or_a_hidden_source_stays(monkeypatch, secret):
+    monkeypatch.setenv("CDEXP_MCP_HIDE_SOURCES", "1")
+    monkeypatch.setattr(srv, "_saved_sources", {"kept-name": "/cases/hidden-image.vhd"})
+    monkeypatch.setattr(srv, "_check_sources", lambda: None)
+    assert srv._scrub("kept-name?a=b hidden-image.vhd?a=b") == f"kept-name?a=b {srv.HIDDEN_SOURCE}?a=b"

@@ -6990,3 +6990,5 @@ export roots) brought up to date.
   - cdexp_usb puts entries with no time after those of before 1970. `libc6:i386` in a typed command names that package.
   - The lost-folder note is on the names view too. A folder on the disk that has such a name is not taken for one: cdexp's own note on the folder decides. A folder it cannot be asked of counts by its name.
   - The tests' own requests to the gui, which carry its token, use no proxy.
+- **A secret URL's query goes with the form before it (2026-12-25, found while the review's scrub findings were fixed).** A message that named a secret disk's path, host and path, or file name with a query cut short ("...disk.vhd?sv=...&sig=ABCD...") had the path replaced and the start of the signature left, as a cut signature is no form of its own; so was another signature for the same blob.
+  Such a form now takes the query after it (`_URL_QUERY`: a "?" with a "=" before the next space or quote), and a question mark alone does not count. Tests: tests/test_1225_pages_and_csv.py (4 mutants, all caught). Not done: a cut query quoted with no part of its URL before it.

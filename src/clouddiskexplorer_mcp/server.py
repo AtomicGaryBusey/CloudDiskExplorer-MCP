@@ -2554,7 +2554,9 @@ def _scrubber_full(secrets: dict[tuple[str, str], tuple[str, str]],
             if place is not None and url:
                 hosts.setdefault(url[1].rpartition("@")[2].rsplit(":", 1)[0].casefold(), place)
         # A whole URL form first (one can hold a space, where a token stops), then the tokens, then the other forms.
-        literal = [(re.escape(f), f.casefold(), alternatives[f]) for f in ordered]
+        # A secret URL's path or file name goes with the query after it: a signature that a message cut matched no form of its own.
+        literal = [(re.escape(f) + (_URL_QUERY if alternatives[f] not in (None, HIDDEN_SOURCE) else ""), f.casefold(),
+                    alternatives[f]) for f in ordered]
         items = [i for i, f in zip(literal, ordered) if _URL_HOST.match(f)]
         items += [(_URL_TOKEN.format(host=re.escape(h)), h, p) for h, p in sorted(hosts.items())]
         if sets:  # before the other forms, a disk's name among them; a disk saved under such a name keeps it
@@ -2677,6 +2679,7 @@ _URL_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://([^/?#\s]+)")
 # Automated review of bb90371: an unbounded scheme run made a long run of letters holding the host quadratic (each
 # start scanned the run to its end); a scheme is at most 32 characters, so each start scans at most that far.
 _URL_TOKEN = r"[a-z][a-z0-9+.\-]{{0,31}}://(?:[^\s'\"<>()\[\]{{}}/@]*@)?{host}(?::[0-9]*)?(?:[/?#][^\s'\"<>()\[\]{{}}]*)?"
+_URL_QUERY = r"(?:\?[^\s'\"<>()\[\]{}=]*=[^\s'\"<>()\[\]{}]*)?"
 SCRUB_PATTERN_CACHE = 256  # restricted patterns kept per _ScrubPattern
 TURKISH_I = "\u0130\u0131"
 
