@@ -133,8 +133,10 @@ def test_an_empty_list_is_not_shown_as_all_read():
 
 
 async def test_a_missing_mark_is_not_called_a_proof(call):
-    assert "a file in an image inside another, on a RAID or in a shadow copy can go unmarked" in srv.NEVER_READ_NOTE
-    assert "not be marked" in str(await call("cdexp_analysis_help", kind="hashset"))
+    assert "no proof of the contrary" in srv.NEVER_READ_NOTE and "cdexp_analysis_help kind hashset" in srv.NEVER_READ_NOTE
+    text = str(await call("cdexp_analysis_help", kind="hashset"))
+    for case in ("are not marked", "a solid 7z, a cab", "APFS", "MFT record, inode, FAT chain", "missing sectors, which are only counted"):
+        assert case in text, case
 
 
 async def test_undetermined_needs_the_feature(call, monkeypatch):

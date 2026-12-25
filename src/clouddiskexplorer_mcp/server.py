@@ -8675,8 +8675,8 @@ NEVER_READ_NOTE = ("never_read: some of this file (of the range read, where cdex
                    "the file's, and equal or different hashes, a type, or no match prove nothing for those bytes. Reading again "
                    "gives the same. bytes: how many (at_most: true where whole blocks were counted); null: it may be so, not "
                    "known. cdexp_stat's never_read has the places, so whether bytes shown here are among them. Say so with what you report from the file. A file without "
-                   "never_read is no proof of the contrary: many image formats keep no such record, and a file in an image inside another, on "
-                   "a RAID or in a shadow copy can go unmarked")
+                   "never_read is no proof of the contrary: many image formats keep no such record, and cdexp cannot mark every file (cdexp_analysis_help "
+                   "kind hashset says which)")
 
 
 def _never_read(told: dict[str, str], past: int | None = None) -> dict[str, Any]:
@@ -32074,8 +32074,10 @@ _help_more("hashset", (
     "bytes (empty where that cannot be told)."))
 _help_more("hashset", (  # cdexp 790f9f72 (never-read)
     "With never-read, a file partly on sectors the image's acquisition could not read has no hashes and is in no set, and "
-    "its note says so: that is not known, never \"in no known set\". A file in an image inside another image, on a RAID or in a "
-    "shadow copy can lie on such sectors and not be marked: its hashes are then given like any other."))
+    "its note says so: that is not known, never \"in no known set\". Some files on such sectors are not marked, here or by "
+    "never_read elsewhere, and their hashes are given like any other: one in an archive packed as a whole (a solid 7z, a cab), "
+    "or on APFS, where cdexp had what it needed in memory; one whose own record (MFT record, inode, FAT chain, or contents kept "
+    "in it) is on such a sector; and one on a floppy image's missing sectors, which are only counted in cdexp_disk_info."))
 _help_more("mail", (
     "filled_from_index: the fields of the row taken from Windows Search's index, not from the store."))
 _help_more("nonzero-map", (
