@@ -8667,7 +8667,8 @@ NEVER_READ_NOTE = ("never_read: some of this file (of the range read, where cdex
                    "the file's, and equal or different hashes, a type, or no match prove nothing for those bytes. Reading again "
                    "gives the same. bytes: how many (at_most: true where whole blocks were counted); null: it may be so, not "
                    "known. cdexp_stat's never_read has the places, so whether bytes shown here are among them. Say so with what you report from the file. A file without "
-                   "never_read is no proof of the contrary: many image formats keep no such record")
+                   "never_read is no proof of the contrary: many image formats keep no such record, and a file in an image inside another, on "
+                   "a RAID or in a shadow copy can go unmarked")
 
 
 def _never_read(told: dict[str, str], past: int | None = None) -> dict[str, Any]:
@@ -12811,9 +12812,13 @@ async def cdexp_hash_files(
     recovers = await _declared(RECOVERY_FEATURE)
     seconds = await _declared(SECOND_FAT_FEATURE)
     nevers = await _declared(NEVER_READ_FEATURE)
+    # The longest marks a file can have; until 2026-12-24 they were not in the placeholder, only the notes were.
+    marks = {**(_recovery({"x-cdexp-recovery": f"{'9' * 15} {'9' * 15}"}) if recovers else {}),
+             **(_second_fat({"x-cdexp-second-fat": f"{'9' * 15} {'9' * 15}"}) if seconds else {}),
+             **(_never_read({"x-cdexp-never-read": f"up to {'9' * 15} of "}) if nevers else {})}
     for path in paths:
         # Stop before reading a file whose result would not fit, so nothing is hashed and then dropped.
-        placeholder = {"path": path, "bytes": 0, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64,
+        placeholder = {"path": path, "bytes": HASH_MAX, "data_is": "only_zeros", **marks, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64,
                        **({"crc32": "0" * 8} if crc32 else {})}
         if items and _size({"_untrusted": UNTRUSTED, "items": [*items, placeholder], "next_index": 0,
                             "not_hashed": paths[len(items) + 1:], "note": "x" * 200, "stopped": "max_seconds",
@@ -32053,7 +32058,8 @@ _help_more("hashset", (
     "bytes (empty where that cannot be told)."))
 _help_more("hashset", (  # cdexp 790f9f72 (never-read)
     "With never-read, a file partly on sectors the image's acquisition could not read has no hashes and is in no set, and "
-    "its note says so: that is not known, never \"in no known set\"."))
+    "its note says so: that is not known, never \"in no known set\". A file in an image inside another image, on a RAID or in a "
+    "shadow copy can lie on such sectors and not be marked: its hashes are then given like any other."))
 _help_more("mail", (
     "filled_from_index: the fields of the row taken from Windows Search's index, not from the store."))
 _help_more("nonzero-map", (

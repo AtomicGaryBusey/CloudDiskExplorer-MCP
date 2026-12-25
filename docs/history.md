@@ -6822,3 +6822,7 @@ export roots) brought up to date.
   cdexp's places end with it. From offset 0, and in cdexp_read_files, the count is the whole file's, and the note says so. diff's `undetermined` and hashset's files without hashes are in the help; `only: ["undetermined"]` is
   refused without the feature. An export's row has it in not_whole, which was read already. Tests: tests/test_1226_never_read.py, with a real E01 that cdexp's own test helper gives an error table (26 mutants, all caught after four got a case; a check that nothing could reach was removed).
   Ranges read raw already had it (unread_bytes and unread_ranges, from cdexp's unread route).
+  cdexp's session then said (same day) that a file in an image inside another image, on a RAID or in a shadow copy can go unmarked at ce63e69c: the inner reader keeps what it unpacked, so a second file in one block asks
+  the outer image for nothing. The note and hashset's help say so. A fix for the inner images is on its way there; look at both texts again when it is in a stable.
+  That longer note showed an older fault: cdexp_hash_files kept room for the notes on a file's marks (recovery, second_fat, never_read) and not for the marks, so a file at a page's edge could be hashed and then given back, to be
+  hashed again. The placeholder now has the longest marks (5 mutants, all caught).

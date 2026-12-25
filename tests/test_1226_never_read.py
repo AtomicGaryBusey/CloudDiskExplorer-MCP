@@ -88,17 +88,31 @@ async def test_a_file_among_those_searched_says_it(call, monkeypatch):
 
 
 async def test_a_page_of_hashes_leaves_room_for_the_notes(monkeypatch):
-    _recovering(monkeypatch, {**HEADER, "X-Cdexp-Second-Fat": "9 9", "X-Cdexp-Recovery": "9 9"}, features=HAS)
+    _recovering(monkeypatch, {**HEADER, "X-Cdexp-Second-Fat": "999999999 999999999", "X-Cdexp-Recovery": "999999999 999999999"}, features=HAS)
     hashed = []
     real = srv._download_resumed
     monkeypatch.setattr(srv, "_download_resumed", lambda *a, **k: hashed.append(1) or real(*a, **k))
     full = set()
-    for length in range(1, 600, 3):
+    for length in range(1, 600):
         hashed.clear()
         out = await srv.cdexp_hash_files("pc", "1", ["/" + "x" * length + f"{i:02}" for i in range(50)])
         assert len(hashed) == len(out["items"]), length  # none hashed and then given back
         full.add(len(out["items"]) == 50)
     assert full == {True, False}
+
+
+async def test_the_room_kept_for_a_file_holds_its_marks_too(monkeypatch):
+    most = "9" * 15
+    _recovering(monkeypatch, {"X-Cdexp-Never-Read": f"up to {most} of the bytes", "X-Cdexp-Second-Fat": f"{most} {most}",
+                              "X-Cdexp-Recovery": f"{most} {most}"}, features=HAS)
+    kept = []
+    real = srv._size
+    monkeypatch.setattr(srv, "_size", lambda value: kept.append(value) or real(value))
+    out = await srv.cdexp_hash_files("pc", "1", ["/a", "/b"])
+    placeholder = next(v["items"][-1] for v in kept if isinstance(v, dict) and v.get("note") == "x" * 200)
+    marks = ("recovery", "second_fat", "never_read")
+    assert {k: placeholder.get(k) for k in marks} == {k: out["items"][1][k] for k in marks}
+    assert real(placeholder) >= real(out["items"][1])
 
 
 PLACES = "9 of its 10 bytes lie: file bytes 0-8 at bytes 512-520 of base disk.vmdk, disk bytes 7-9; the next note of it"
@@ -116,6 +130,11 @@ def test_an_image_files_name_is_hidden_in_a_blind_examination(monkeypatch, hide)
 def test_an_empty_list_is_not_shown_as_all_read():
     assert srv._stat_never_read({"path": "/a", "never_read": []}) == {"path": "/a"}
     assert srv._stat_never_read({"path": "/a"}) == {"path": "/a"} and srv._stat_never_read(None) is None
+
+
+async def test_a_missing_mark_is_not_called_a_proof(call):
+    assert "a file in an image inside another, on a RAID or in a shadow copy can go unmarked" in srv.NEVER_READ_NOTE
+    assert "not be marked" in str(await call("cdexp_analysis_help", kind="hashset"))
 
 
 async def test_undetermined_needs_the_feature(call, monkeypatch):
