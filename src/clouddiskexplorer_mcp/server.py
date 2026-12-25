@@ -3966,6 +3966,14 @@ LINKED_LOGONS_WHY = ("a 4624 with linked_logon is one of two records of one logo
                      "beside it, so look for it before counting the two as one")
 
 
+# Round r1226, item 11 (DL PC r2): where linked_logon exists: false, meant to leave out second records, left out both of each
+# pair: every interactive logon of an administrator. No one test keeps one of each pair on every Windows.
+LINKED_DROPPED_NOTE = ("linked_logons_dropped: rows that every other test here keeps, left out by linked_logon exists: false. Both "
+                       "records of such a logon have linked_logon, so this test loses the logon, not only its second record, and "
+                       "a count or list without them is short. Read them with {\"exists\": true} in its place and count each pair "
+                       "as one logon; from Windows 10 on, {\"any\": [\"this one is elevated\"]} keeps one of each pair")
+
+
 def _linked_logons(rows: Any) -> dict[str, Any]:
     """linked_logon_rows and its note for a count of rows, where some are one of two records of one logon."""
     if not isinstance(rows, int) or isinstance(rows, bool) or rows <= 0:
@@ -30886,6 +30894,7 @@ class _Matched:
         # of the message: the matching rows that are such lines, and the events they stand for.
         self.repeated_lines, self.repeated_events = 0, 0
         self.regex_cut = 0  # cells tested by a regex or not_regex only up to WHERE_REGEX_TEXT_MAX characters
+        self.linked_dropped = 0  # rows only linked_logon exists: false left out
         self.linked_logons = 0  # cdexp 51107d05: matching rows that are one of two records of one logon
 
     def _get(self, row: Any, key: str) -> Any:
@@ -30990,12 +30999,17 @@ class _Matched:
 
     def _feed(self, rows: list[Any], where: dict[str, Any]) -> int:
         diagnose = bool(self.whole or self.null_dropped or self.texted or self.contained_all)
+        unlinked = where.get("linked_logon")
+        unlinked = unlinked if isinstance(unlinked, WhereTest) and unlinked.exists is False else None
         for i, row in enumerate(rows):
             if i % 256 == 0 and time.monotonic() > self.deadline:
                 self.timed_out = True
                 return i
             passed = all(self._holds(row, key, test) for key, test in where.items())
             self.looked += 1
+            if (unlinked is not None and self._get(row, "linked_logon") is not None
+                    and all(self._holds(row, k, t) for k, t in where.items() if k != "linked_logon")):
+                self.linked_dropped += 1
             for key in self.filled:
                 if self._get(row, key) is not None:
                     self.filled[key] += 1
@@ -31037,6 +31051,8 @@ class _Matched:
         """The where diagnostics: where_note and its columns, and dropped_null, when they apply."""
         out: dict[str, Any] = _repeated_counts(self.count, self.repeated_lines, self.repeated_events)
         out |= _linked_logons(self.linked_logons)
+        if self.linked_dropped:
+            out.update(linked_logons_dropped=self.linked_dropped, linked_logons_dropped_note=LINKED_DROPPED_NOTE)
         if self.regex_cut:
             out.update(where_regex_cells_cut=self.regex_cut, where_regex_cells_cut_note=WHERE_REGEX_CUT_NOTE)
         inside = sorted(k for k, found in self.inside.items() if found and k not in self.whole_hit)

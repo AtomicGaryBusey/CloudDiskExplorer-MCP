@@ -6826,3 +6826,6 @@ export roots) brought up to date.
   the outer image for nothing. The note and hashset's help say so. A fix for the inner images is on its way there; look at both texts again when it is in a stable.
   That longer note showed an older fault: cdexp_hash_files kept room for the notes on a file's marks (recovery, second_fat, never_read) and not for the marks, so a file at a page's edge could be hashed and then given back, to be
   hashed again. The placeholder now has the longest marks (5 mutants, all caught).
+- **A filter that loses both records of a logon says so (round r1226, item 11; 2026-12-24).** An agent filtered 4624 rows with `linked_logon exists: false` to leave out second records, and lost every logon of an administrator:
+  both records of a pair have the column. A result now gives `linked_logons_dropped`, the rows only that test left out, with a note that says how to read them, and the test that keeps one of each pair from Windows 10 on
+  (`any: ["this one is elevated"]`; before that cdexp has no word that tells the two apart, so no ready filter is given). Tests: tests/test_1226_round.py (6 mutants, all caught, after two got a case and a check that repeated another was removed).

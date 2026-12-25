@@ -2,6 +2,7 @@
 that can match no executable says so."""
 
 import gzip
+import json
 import subprocess
 
 import pytest
@@ -211,3 +212,34 @@ async def test_a_clock_change_is_not_called_the_error(call):
     assert "and the shift" not in srv.CLOCK_WINDOWS_NOTE
     told = str(await call("cdexp_analysis_help", kind="clock-changes"))
     assert "clock-sessions-log-order" in told and "until" in told and "last_logged" in told
+
+
+# -- item 11: linked_logon exists: false loses both records of a logon --------------------------------------------------
+
+def _logon(number, linked, event=4624):
+    return {"event_id": event, "account": "PC\\a", "record": number, "linked_logon": linked}
+
+
+NAMED = "logon ID 0x{0}, record {0} (named by this record's TargetLinkedLogonId; this one is {1}elevated)"
+LOGONS = [_logon(1, NAMED.format(2, "")), _logon(2, NAMED.format(1, "not ")), _logon(3, None), _logon(4, None, 4634),
+          _logon(5, NAMED.format(6, ""), 4625)]
+
+
+@pytest.mark.parametrize("more", [{}, {"count_only": True}, {"distinct": "account"}])
+async def test_a_filter_for_no_linked_logon_says_what_it_lost(call, monkeypatch, more):
+    _rows_job(monkeypatch, LOGONS, "evtx", ["evtx"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"event_id": 4624, "linked_logon": {"exists": False}}, **more)
+    assert out["linked_logons_dropped"] == 2 and out["linked_logons_dropped_note"] == srv.LINKED_DROPPED_NOTE
+    for where in ({"event_id": 4634, "linked_logon": {"exists": False}}, {"event_id": 4624},
+                  {"event_id": 4624, "linked_logon": {"exists": True}}, {"account": {"exists": False}},
+                  {"event_id": 4624, "linked_logon": "zzz"}, {"event_id": 4624, "linked_logon": {"any": ["zzz"]}}):
+        out = await call("cdexp_job_results", job_id="1-1", where=where, **more)
+        assert "linked_logons_dropped" not in out, where
+
+
+async def test_the_filter_it_names_keeps_one_of_each_pair(call, monkeypatch):
+    advised = {"any": ["this one is elevated"]}
+    assert json.dumps(advised) in srv.LINKED_DROPPED_NOTE
+    _rows_job(monkeypatch, LOGONS, "evtx", ["evtx"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"event_id": 4624, "linked_logon": advised})
+    assert [r["record"] for r in out["rows"]] == [1]
