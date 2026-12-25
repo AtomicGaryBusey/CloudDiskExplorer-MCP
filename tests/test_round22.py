@@ -198,6 +198,8 @@ def _runs(monkeypatch, size: int, features: list[str], prefetch_files: int = 0) 
             return [{"path": f"/Windows/Prefetch/A{i}.EXE-1.pf", "kind": "file"} for i in range(prefetch_files)], {}
         if segments == ("info",):
             return {"features": features}, {}
+        if segments[-1] == "ls":  # round r1226, item 9: a refused exif lists the user's folder
+            return [{"name": "Pictures", "kind": "dir", "deleted": False}], {}
         raise AssertionError(segments)
 
     monkeypatch.setattr(srv.client, "post", post)
@@ -258,6 +260,7 @@ async def test_wide_exif_and_large_prefetch_need_confirm_cost(call, monkeypatch,
     with pytest.raises(ToolFailed) as failed:
         await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options)
     assert srv.COST_REFUSED[kind].rsplit(" To run it anyway", 1)[0] in str(failed.value) and not started
+    assert ("/Pictures" in str(failed.value).split("next_call", 1)[-1]) is (kind == "exif" and "path" in options)
     out = await call("cdexp_run_analysis", disk="meta", volume="0", kind=kind, options=options,
                      confirm_cost=cost_token(str(failed.value)))
     assert out["cost_note"] == srv.COST_NOTES[kind] and len(started) == 1 and "confirm_cost" not in started[0]
