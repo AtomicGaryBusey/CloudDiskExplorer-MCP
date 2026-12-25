@@ -39,7 +39,8 @@ CDEXP = Path(os.environ.get("CDEXP_MCP_CDEXP")
              or (Path(_PIN_SRC) / ".venv" / "bin" / "cdexp" if _PIN_SRC else "~/AzureVhdExplorer/.venv/bin/cdexp")
              ).expanduser()
 CDEXP_SRC = Path(_PIN_SRC).expanduser() if _PIN_SRC else CDEXP.parents[2]
-CDEXP_PYTHON = Path(os.environ.get("CDEXP_TEST_CDEXP_PYTHON") or CDEXP.parent / "python").expanduser()
+CDEXP_PYTHON = Path(os.environ.get("CDEXP_TEST_CDEXP_PYTHON")
+                    or CDEXP.parent / ("python.exe" if sys.platform == "win32" else "python")).expanduser()
 FIXTURES = Path(os.environ.get("CDEXP_FIXTURES", CDEXP_SRC / "tests" / "fixtures")).expanduser()
 
 
