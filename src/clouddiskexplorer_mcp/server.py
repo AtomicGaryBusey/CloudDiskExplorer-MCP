@@ -8756,7 +8756,7 @@ async def cdexp_read_file(
     if wrong := _data_errors(told):
         out.update(wrong, data_errors_note=DATA_ERRORS_NOTE)
     if passed := _damage_passed(told):
-        out.update(passed, damage_passed_note=DAMAGE_PASSED_NOTE)
+        out.update(passed, **_damage_notes([passed]))
     if variant == "slack":
         layout = _slack_layout(next((v for k, v in told.items() if k.casefold() == "x-cdexp-slack"), None))
         if layout:
@@ -8893,15 +8893,66 @@ def _data_errors(told: dict[str, str]) -> dict[str, Any]:
 
 # cdexp 9c84d85d (damage-passed): a Btrfs file read through tree blocks damaged in every copy, or an NTFS file whose MFT record
 # is damaged. cdexp's sentence (cdexp_stat's entry_note has it) has the place; here only that it is so.
+# cdexp e9a1adac (btrfs-contents-checked) also holds each sector of a Btrfs file against its checksum, and says in the same
+# header where the first copy was wrong and a sound second one was read, and where no checksum could be read. Neither
+# says that the contents are wrong, so each has a mark of its own. Words of any other form are damage passed.
 DAMAGE_PASSED_FEATURE = "damage-passed"
-DAMAGE_PASSED_NOTE = ("damage_passed: what the file system records of this file (what it holds, and where) is itself damaged on the volume, "
-                      "and cdexp read past the damage. The file's size and contents, with any hash, type, match or no match taken from them, "
+BTRFS_CONTENTS_FEATURE = "btrfs-contents-checked"
+DAMAGE_PASSED_NOTE = ("damage_passed: what the file system keeps of this file (its record of what it holds and where, or the checksums of its "
+                      "contents) shows damage, or a change made outside the file system, and cdexp read past it. The file's size and "
+                      "contents, with any hash, type, match or no match taken from them, "
                       "can be wrong. cdexp_stat's entry_note says what is damaged. Say so with what you report from the file")
+SECOND_COPY_NOTE = ("second_copy_read: some of this file's sectors are damaged in the first of the volume's two copies, and were read "
+                    "from the other, whose checksum is right: this mark alone does not put the contents or a hash in doubt")
+SECTORS_UNCHECKED_NOTE = ("sectors_unchecked: the file system should have checksums for some of this file's sectors, and they could not be "
+                          "read: whether those sectors are as they were written is not known")
+DAMAGE_NOTES = {"damage_passed": DAMAGE_PASSED_NOTE, "second_copy_read": SECOND_COPY_NOTE,
+                "sectors_unchecked": SECTORS_UNCHECKED_NOTE}
+_SECTORS_SAID = (r"(?:at least )?[0-9]+ of the sectors read of this file {} "
+                 r"\(logical address 0x[0-9a-f]+(?:, 0x[0-9a-f]+)*(?: and [0-9]+ more)?\)")
+SECTORS_SAID = {
+    "second_copy_read": re.compile(_SECTORS_SAID.format(
+        "are damaged in the first copy and were read from another, which is sound")),
+    "sectors_unchecked": re.compile(_SECTORS_SAID.format("have no checksum that could be read, so they were not checked"))}
 
 
 def _damage_passed(told: dict[str, str]) -> dict[str, Any]:
-    """{"damage_passed": true} where a download has cdexp's header, whatever its words; {} where it has none."""
-    return {"damage_passed": True} if "x-cdexp-damage-passed" in {str(k).casefold() for k in told} else {}
+    """The marks (DAMAGE_NOTES' keys, true) that a download's header gives; {} where it has none. A part of cdexp's words
+    that is not wholly one of SECTORS_SAID's sentences is damage passed."""
+    value = {str(k).casefold(): v for k, v in told.items()}.get("x-cdexp-damage-passed")
+    if value is None:
+        return {}
+    found = {next((mark for mark, form in SECTORS_SAID.items() if form.fullmatch(part)), "damage_passed")
+             for part in str(unquote(str(value))).split("; ")}
+    return {mark: True for mark in DAMAGE_NOTES if mark in found}
+
+
+DAMAGE_LATER_SECONDS = 30
+DAMAGE_READ_AHEAD = 16 << 20  # what cdexp reads of a file before it sends the headers (its READ_AHEAD)
+
+
+async def _damage_later(told: dict[str, str], read: int, disk: str, volume: str, body: dict[str, Any]) -> None:
+    """Puts into told's header what cdexp found of a file's sectors after the headers went: only the entry, asked for again
+    after the download, has it (cdexp 9d5ee9a4 tests it). For a file of which more than DAMAGE_READ_AHEAD was read, and not
+    already said to be damaged. A failed question leaves told as it is: the download itself was good."""
+    if (read <= DAMAGE_READ_AHEAD or body.get("stream") or body.get("variant") or "damage_passed" in _damage_passed(told)
+            or not await _declared(BTRFS_CONTENTS_FEATURE)):
+        return
+    try:
+        async with asyncio.timeout(DAMAGE_LATER_SECONDS):
+            entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={
+                "path": body["path"], "ref": body.get("ref"), **({"deleted": "1"} if body.get("deleted") else {})})
+    except (CdexpApiError, ToolError, TimeoutError):
+        return
+    note = entry.get("entry_note") if isinstance(entry, dict) else None
+    # An entry_note can also say other things (a link's target, a resident file): only the sentences of its sectors count.
+    if found := [part for part in str(note or "").split("; ") if "sectors read of this file" in part or "fail their checksum" in part]:
+        told["X-Cdexp-Damage-Passed"] = quote("; ".join(found))  # last in told, so it is the one _damage_passed reads
+
+
+def _damage_notes(items: list[Any]) -> dict[str, str]:
+    """The note of each mark that any of the items has, once."""
+    return {f"{mark}_note": note for mark, note in DAMAGE_NOTES.items() if any(mark in item for item in items)}
 
 
 def _stat_never_read(entry: Any) -> dict[str, Any]:
@@ -10458,8 +10509,7 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
             result["never_read_note"] = NEVER_READ_NOTE
         if any("data_errors" in item for item in items):
             result["data_errors_note"] = DATA_ERRORS_NOTE
-        if any("damage_passed" in item for item in items):
-            result["damage_passed_note"] = DAMAGE_PASSED_NOTE
+        result.update(_damage_notes(items))
         if any("data_is" in item for item in items):
             result["data_is_note"] = HASHED_NOTHING_NOTE
         if timed_out is not None:
@@ -11384,8 +11434,9 @@ async def cdexp_search_file(
         result.update(never, never_read_note=NEVER_READ_NOTE)
     if wrong := _data_errors(told):
         result.update(wrong, data_errors_note=DATA_ERRORS_NOTE)
+    await _damage_later(told, scanned, disk, volume, body)
     if passed := _damage_passed(told):
-        result.update(passed, damage_passed_note=DAMAGE_PASSED_NOTE)
+        result.update(passed, **_damage_notes([passed]))
     result.update(_cut_fields(more, note=stopped != CUT_SHORT))
     if "read_error" in more and re.fullmatch(r"[a-z_]{1,32}", str(more["read_error"])):
         result["read_error"] = more["read_error"]  # cdexp's code only: its message can name the source
@@ -12737,8 +12788,7 @@ async def cdexp_search_files(
             notes.append(NEVER_READ_NOTE)
         if any("data_errors" in f for f in files):
             notes.append(DATA_ERRORS_NOTE)
-        if any("damage_passed" in f for f in files):
-            notes.append(DAMAGE_PASSED_NOTE)
+        notes.extend(_damage_notes(files).values())
         out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
                "incomplete": incomplete, "offset": offset, "files_scanned": scanned_files,
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
@@ -12849,6 +12899,7 @@ async def cdexp_search_files(
                 # A first file cut at max_seconds (flow_by) is kept, and the loop's own time check stops the run before
                 # the next file; after the last one the selection is done (stopped None), the file's stopped says it.
                 if matches or why:
+                    await _damage_later(told, read, disk, volume, body)
                     item, into = {**head, "scanned_bytes": read, "reached_end": reached_end, "stopped": why,
                                   **_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told), **_cut_fields(more, note=False), "matches": matches}, files
                     if why == "read_error":  # cdexp's code only: its message can name the source
@@ -13142,13 +13193,14 @@ async def cdexp_hash_files(
     seconds = await _declared(SECOND_FAT_FEATURE)
     nevers = await _declared(NEVER_READ_FEATURE)
     wrongs = await _declared(DATA_ERRORS_FEATURE)
-    passes = await _declared(DAMAGE_PASSED_FEATURE)
+    passes = (dict.fromkeys(DAMAGE_NOTES if await _declared(BTRFS_CONTENTS_FEATURE) else ["damage_passed"], True)
+              if await _declared(DAMAGE_PASSED_FEATURE) else {})
     # The longest marks a file can have; until 2026-12-24 they were not in the placeholder, only the notes were.
     marks = {**(_recovery({"x-cdexp-recovery": f"{'9' * 15} {'9' * 15}"}) if recovers else {}),
              **(_second_fat({"x-cdexp-second-fat": f"{'9' * 15} {'9' * 15}"}) if seconds else {}),
              **(_never_read({"x-cdexp-never-read": f"up to {'9' * 15} of "}) if nevers else {}),
              **(_data_errors({"x-cdexp-data-errors": f"{'9' * 15} of "}) if wrongs else {}),
-             **({"damage_passed": True} if passes else {})}
+             **passes}
     for path in paths:
         # Stop before reading a file whose result would not fit, so nothing is hashed and then dropped.
         placeholder = {"path": path, "bytes": HASH_MAX, "data_is": "only_zeros", **marks, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64,
@@ -13159,7 +13211,7 @@ async def cdexp_hash_files(
                             **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {}),
                             **({"never_read_note": NEVER_READ_NOTE} if nevers else {}),
                             **({"data_errors_note": DATA_ERRORS_NOTE} if wrongs else {}),
-                            **({"damage_passed_note": DAMAGE_PASSED_NOTE} if passes else {})}) \
+                            **_damage_notes([passes])}) \
                 > PAGE_BUDGET:
             break
         left = deadline - time.monotonic()
@@ -13205,6 +13257,7 @@ async def cdexp_hash_files(
                 if cut["error"].code == CUT_SHORT:
                     raise ToolError(CUT_SHORT_HASH.format(said=cut["said"]))
                 raise cut["error"]
+            await _damage_later(told, size, disk, volume, body)
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
                                     "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
                                     **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told),

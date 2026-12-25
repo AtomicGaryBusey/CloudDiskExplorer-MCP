@@ -72,3 +72,35 @@ async def test_a_hash_sets_row_says_it_too(call, cdexp_env, tmp_path):
         assert row["sha256"] == hashlib.sha256(b"nested\n").hexdigest() and "damaged in every copy" in row["note"]
     finally:
         subprocess.run([str(CDEXP), "hashsets", "remove", "btrfs-set"], env=cdexp_env, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("which, mark", [("contents", "damage_passed"), ("checksums", "sectors_unchecked"), (None, None)])
+async def test_a_files_sectors_are_held_against_their_checksums(call, monkeypatch, cdexp_env, tmp_path, which, mark):
+    """cdexp e9a1adac: a byte changed in the file's contents, or in both copies of the checksum tree's block."""
+    if not await srv._declared(srv.BTRFS_CONTENTS_FEATURE):
+        pytest.skip("this cdexp does not check Btrfs files' contents")
+    big = bytes(range(256)) * 4096  # /big.bin of cdexp's fixture
+    raw = bytearray(gzip.open(CDEXP_SRC / "tests" / "fixtures" / "btrfs-plain.img.gz").read())
+    at = raw.find(big[:8192])
+    assert at > 0
+    if which == "contents":
+        raw[at + 3 * 4096 + 7] ^= 1
+    if which == "checksums":  # the checksum tree is tree 7: a leaf's owner, at 88 of its header, level 0 at 100
+        leaves = [n for n in range(0, len(raw), NODE) if raw[n + 88:n + 96] == (7).to_bytes(8, "little") and raw[n + 100] == 0
+                  and int.from_bytes(raw[n + 96:n + 100], "little")]
+        assert leaves
+        for n in leaves:
+            raw[n + 32 + 16 + 8 + 8 + 1] ^= 1  # within the chunk tree's ID, which only the block's own checksum covers
+    image = tmp_path / "btrfs.img"
+    image.write_bytes(raw)
+    name = f"btrfs-sectors-{which}"
+    subprocess.run([str(CDEXP), "add", name, str(image)], env=cdexp_env, check=True, capture_output=True)
+    await call("cdexp_index_volume", disk=name, volume="0", wait_seconds=120)
+    out = await call("cdexp_hash_files", disk=name, volume="0", paths=["/big.bin"])
+    item, = out["items"]
+    assert [m for m in srv.DAMAGE_NOTES if m in item] == ([mark] if mark else []), out
+    assert [m for m in srv.DAMAGE_NOTES if f"{m}_note" in out] == ([mark] if mark else [])
+    assert (item["sha256"] == hashlib.sha256(big).hexdigest()) == (which != "contents")
+    monkeypatch.setattr(srv, "DAMAGE_READ_AHEAD", 0)  # and the entry, asked again, says it as the header did
+    await srv._damage_later(told := {}, item["bytes"], name, "0", {"path": "/big.bin"})
+    assert srv._damage_passed(told) == ({mark: True} if mark else {})
