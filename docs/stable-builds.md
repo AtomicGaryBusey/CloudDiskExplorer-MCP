@@ -100,7 +100,7 @@ Since mcp-stable-20261224b (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at c0a401a, cdexp pinned at c7f5d05e, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,345 passed, 0 failed, 75 skipped (exit 0) | 7 min 3 s (the longest part) |
 | Windows 11 x64 (an Azure VM, 25H2 build 26200.10251, not an administrator, Python 3.13.14; five parts at once) | 1 | 10,323 passed, 0 failed, 97 skipped (each part exit 0) | 7 min 49 s |
-| Windows 11 ARM64 | 2 | (running) | |
+| Windows 11 ARM64 (RTX; one process; both trees clean after) | 2 | 10,352 passed, 0 failed, 68 skipped, exit 0 | 17 min 40 s |
 | Linux ARM64 (ZGX; one process) | 2 | 10,337 passed, 0 failed, 83 skipped, exit 0 | 13 min 14 s |
 
 Rows compared before pairing (2108a855 against 84c9ce86, command lines on six cases: Windows, Linux, USB and optical media): 86 commands, every one identical. Between 84c9ce86 and c7f5d05e only the error
@@ -112,6 +112,12 @@ say an outage is waited out for about 4 minutes, and it took 8.5 (answers of 503
 Deployed on this Mac (16:54 PST): both tags good; no change of pyproject.toml or uv.lock; this session's own server stopped, others on this Mac still ran the old pair and change at their next start; both trees clean
 after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp c7f5d05e (dirty false) and mcp_server {tag mcp-stable-20261224c, commit c0a401a, dirty false}, carving off, no export root. To go back:
 mcp-stable-20261224b with stable-20261224b.
+Windows 11 x64 (the laptop, about 17:00 PST): both tags good; no lock change; both trees clean; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, dirty false; the ext4 fixture's /etc/passwd
+exported with the same hash as before. cdexp_export_results was offered and not called there.
+Linux ARM64 (ZGX, same day): both tags good; no lock change; doctor 25 ok, 0 missing; server_info gave the same pair, dirty false; an export verified, 2 of 2, its folders 0700 and files 0600. `pcap` and the macOS
+`persistence` with `--format csv`, which failed in stable-20261224b, end with 0 there and have as many rows as their JSON. cdexp's own whole ci.py ran there at 84c9ce86, and three test files at c7f5d05e.
+Windows 11 ARM64 (RTX, 18:35 PST): both tags and hashes good, checked before anything was stopped; doctor 21 ok, 2 missing (aws, OpenZFS), 0 warnings; server_info gave the same pair, dirty false, carving off,
+export root set; a volume indexed again gave 1,443 names, and an export verified, 1 of 1, with the same hash as in every earlier deployment. cdexp's own whole run there at c7f5d05e: 7,964 passed, 0 failed, 106 skipped.
 
 ### mcp-stable-20261224b: 7018831 (named 2026-12-24, tag object 8bf8aa82)
 
