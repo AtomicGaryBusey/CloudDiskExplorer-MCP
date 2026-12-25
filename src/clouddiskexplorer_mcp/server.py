@@ -3580,11 +3580,21 @@ def _fold_carved(shaped: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+# Round r1226, item 8 (USB r1, r2: a find's page ended one entry short of the end). A page that stops at the budget has some
+# 500 bytes of stopped, stopped_note and next_offset; where the entries left take no more than that, they come instead.
+PAGE_END_ROOM = 500
+
+
 def _fit_entries(shaped: list[dict[str, Any]], table: bool) -> list[dict[str, Any]]:
     """The leading entries that fit the page: by their list form with table (rows_as table), else as objects."""
     shaped = _fold_zone(_fold_writers(_fold_offsets(_fold_carved(shaped))))  # _fit and _table_fit count escaped names
-    fit = _table_fit(shaped, PAGE_BUDGET) if table else 0
-    return shaped[:fit] if fit else _fit(shaped)
+    if table:
+        if _table_fit(shaped, PAGE_BUDGET + PAGE_END_ROOM) == len(shaped):
+            return shaped
+        if fit := _table_fit(shaped, PAGE_BUDGET):
+            return shaped[:fit]
+    whole = _fit(shaped, PAGE_BUDGET + PAGE_END_ROOM)
+    return whole if len(whole) == len(shaped) else _fit(shaped)
 
 
 def _entries_as_table(out: dict[str, Any], table: bool) -> dict[str, Any]:

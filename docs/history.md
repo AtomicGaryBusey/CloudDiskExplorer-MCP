@@ -6837,3 +6837,6 @@ export roots) brought up to date.
 - **A count names the files of its first matches (round r1226, item 6; 2026-12-24).** cdexp_search_bytes with count_only and owners left owners aside, and three reports made the cdexp_owner call after it. The count knows where
   its first 20 matches start (first_offsets), so owners now places those: `first_matches`, each with its owner, and `owners` with the job. A lookup that fails (no index, another volume) never loses the count: it gives
   `ignored`, the note and `owners_error`; one still running gives its job. Tests: tests/test_1226_round.py, tests/test_lists1.py and a real volume in tests/test_tools.py (9 mutants, all caught).
+- **A page of entries takes the last few where they cost no more than saying they are left out (round r1226, item 8; 2026-12-24).** Two runs' cdexp_find pages stopped one entry short of the end, and round r1225's note then took some 500
+  bytes to say so. A cdexp_find or cdexp_ls page whose rest fits in 500 bytes more (`PAGE_END_ROOM`, no more than the stop fields it saves) now holds it. Tests: tests/test_1226_round.py (6 mutants, all caught). Not done: the
+  same for a job's rows, whose page is fitted by its whole size, and a find's whole list as a file.

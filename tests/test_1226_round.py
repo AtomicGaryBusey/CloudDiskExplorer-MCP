@@ -364,3 +364,43 @@ async def test_the_words_of_a_failed_owner_lookup_are_scrubbed(monkeypatch):
 
     monkeypatch.setattr(srv, "_scrub", lambda text: text.replace("SECRET", "(hidden)"))
     assert (await _count(monkeypatch, owners_of, owners="0"))["owners_error"] == "(hidden) is not there"
+
+
+# -- item 8: a page does not stop for the few bytes that end the list --------------------------------------------------
+
+@pytest.mark.parametrize("table", [False, True])
+def test_a_page_takes_the_entries_its_stop_note_would_displace(table):
+    def rows(n, last):
+        return [{"path": f"/{i:04}", "name": "x" * 100} for i in range(n - 1)] + [{"path": "/last", "name": "y" * last}]
+
+    def used(entries):  # as _table_fit and _fit count them
+        if table:
+            return srv._sent_bytes({"table_columns": ["path", "name"]}) + sum(
+                srv._sent_bytes({"r": list(e.values())}) - 8 for e in entries)
+        return sum(srv._size(e) for e in entries)
+
+    n = next(n for n in range(50, 900) if used(rows(n, 100)) > srv.PAGE_BUDGET)  # n - 1 rows of 100 fit
+    most = 100 + srv.PAGE_BUDGET + srv.PAGE_END_ROOM - used(rows(n, 100))
+    assert most > 100 and used(rows(n, most)) == srv.PAGE_BUDGET + srv.PAGE_END_ROOM
+    assert srv._fit_entries(rows(n, most), table) == rows(n, most)
+    stopped = srv._fit_entries(rows(n, most + 1), table)
+    assert stopped == rows(n, 100)[:n - 1] and used(stopped) <= srv.PAGE_BUDGET
+    many = srv._fit_entries(rows(3 * n, 100), table)  # many left: the budget itself
+    assert many == rows(3 * n, 100)[:n - 1]
+    assert srv._fit_entries(rows(5, 100), table) == rows(5, 100) and srv._fit_entries([], table) == []
+
+
+def test_the_room_at_a_pages_end_is_no_more_than_a_stop_takes():
+    stop = srv._budget_stop(300, 301)
+    assert 0 < srv.PAGE_END_ROOM <= srv._size({**stop, "next_offset": 300})
+
+
+async def test_a_find_that_ends_so_says_it_is_whole(call, monkeypatch):
+    from test_unread_slack import _ls
+    row = {"kind": "file", "deleted": False, "size": 1}
+    rows = [{**row, "path": f"/{i:04}", "name": f"{i:04}", "ref": i} for i in range(1000)]
+    sizes = [srv._size(srv._shape(r, False, None)) for r in rows]
+    n = next(n for n in range(1, 1000) if sum(sizes[:n]) > srv.PAGE_BUDGET)
+    _ls(monkeypatch, {}, [], rows=rows[:n])
+    out = await call("cdexp_ls", disk="ntfs", volume="0", path="/", limit=1000)
+    assert len(out["entries"]) == n and out["next_offset"] is None and "stopped" not in out
