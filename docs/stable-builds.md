@@ -100,6 +100,7 @@ Since mcp-stable-20261224d (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 9f15b3e, cdexp pinned at de977f96, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,591 passed, 0 failed, 75 skipped (exit 0) | 4 min 53 s (the longest part) |
 | Windows 11 x64 (an Azure VM, 25H2 build 26200.10251, not an administrator, Python 3.13.14; five parts) | 1 | 10,569 passed, 0 failed, 97 skipped (each part exit 0) | 8 min 15 s |
+| Linux ARM64 (ZGX; the whole suite) | 2 | 10,583 passed, 0 failed, 83 skipped | 14 min 29 s |
 
 The skips on Windows x64 went from 101 to 97: the four live tests behind a changed cdexp now start there, and pass.
 
@@ -113,6 +114,8 @@ Deployed on this Mac (by 05:23 PST): both tags good; no dependency change in eit
 server_info gave cdexp de977f96 (dirty false) and mcp_server {tag mcp-stable-20261225, commit 9f15b3e, dirty false}, carving off, no export root. To go back: mcp-stable-20261224d with stable-20261224d.
 Windows 11 x64 (the laptop, reported the same morning): both tags good; no dependency change, reinstalled from the lock files; both trees clean; doctor exit 0 (23 ok, 2 missing: aws, OpenZFS; 0 warnings); server_info gave the same
 pair, dirty false; an export by a separate server process of the same install gave the expected hash (the registered server has no export root).
+Linux ARM64 (ZGX, the same morning): both tags good; no lock change; doctor 25 ok, 0 missing, 0 warnings; server_info gave the same pair, dirty false, carving off, export root set; an export verified, 2 of 2, with the hashes known
+for that image. cdexp's own whole ci.py passed there at de977f96 (8,356 passed, 0 failed).
 
 ### mcp-stable-20261224d: e8ade9f (named 2026-12-24, tag object f0749224)
 
