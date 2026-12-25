@@ -6876,3 +6876,5 @@ export roots) brought up to date.
   too; an older build refuses as before. job-source-trying: a running job's source_trying is scrubbed as its message is, with a note. job-cancel-requested: a cancel that cdexp says it heard gets CANCEL_HEARD_NOTE, without the warning of minutes, which
   stays for older builds. floppy-never-read (hashset's help) and mft-search's new notes are in the help. cdexp_cancel_job's text said that index builds cannot be cancelled: they can. Tests: tests/test_1224_candidate.py, on 46a4f212 and
   1e1794dc (10 mutants, all caught). Not tested here: a floppy image with missing sectors, and a real source that stops answering.
+- **An offer whose analysis ran on the other of a volume and its replayed view says so (2026-12-24, r1227).** cdexp_flagged listed two kinds as not run which the agent had run on the volume's other label (@replayed, or the volume as it lies). Each can list
+  files that the other does not, so such a run covers no offer, and the offer stays listed, now with ran_on_other_view and a note. Decided: never counted as covered. Tests: tests/test_1227_round.py (7 mutants, all caught).

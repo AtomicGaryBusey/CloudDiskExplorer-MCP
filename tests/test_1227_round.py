@@ -164,3 +164,37 @@ async def test_a_counts_placements_stay_within_their_room(monkeypatch):
     assert out["recovered"]["placements_not_shown_note"] == srv.COUNT_NOT_SHOWN_NOTE
     assert srv._size(out) - srv._size(named) <= 16000 and all(m["owner"] for m in out["first_matches"])
     assert not any("recovered" in m for m in named["first_matches"])  # what was given is not changed
+
+
+# -- an offer whose analysis ran on the other of a volume and its replayed view -----------------------------------------
+
+@pytest.mark.parametrize("volume, ran, other", [
+    ("0", [("0@replayed", "packages", "done")], "0@replayed"),
+    ("0@replayed", [("0", "packages", "done")], "0"),
+    ("0", [("0@replayed", "packages", "running")], "0@replayed"),
+    ("0", [("0@replayed", "persistence", "done")], None),  # another kind
+    ("0", [("1@replayed", "packages", "done")], None),  # another volume's view
+    ("0", [("0@replayed", "packages", "error")], None),
+    ("0", [], None)])
+async def test_an_offer_run_on_the_other_view_stays_listed_and_says_so(call, monkeypatch, volume, ran, other):
+    generation = await srv.client.generation()
+
+    async def known():
+        return [(f"1-{i}", "lx", v, kind, {}, status) for i, (v, kind, status) in enumerate(ran)]
+
+    async def worth(_arguments):
+        return False
+
+    offer = {"disk": "lx", "volume": volume, "kind": "packages", "options": {}}
+    monkeypatch.setattr(srv, "_runs_known", known)
+    monkeypatch.setattr(srv, "_not_worth_offering", worth)
+    monkeypatch.setattr(srv, "_offers", {(str(generation), srv._offer_key(offer)): {**offer, "why": "w"}})
+    out = await call("cdexp_flagged")
+    assert out["offered_not_run"] == [{**offer, "why": "w", **({"ran_on_other_view": other} if other else {})}]
+    assert out["offered_not_run_note"] == srv.OFFERED_NOT_RUN_NOTE + (srv.OTHER_VIEW_NOTE if other else "")
+
+
+async def test_an_offer_with_no_volume_has_no_other_view():
+    assert srv._ran_on_other_view({"disk": "lx", "kind": "check-disk"}, []) == {}
+    assert srv._ran_on_other_view({"disk": "lx", "volume": "", "kind": "check-disk"},
+                                  [("1-1", "lx", "@replayed", "check-disk", {}, "done")]) == {}

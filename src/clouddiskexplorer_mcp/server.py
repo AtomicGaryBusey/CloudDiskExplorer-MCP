@@ -6783,6 +6783,21 @@ OFFERED_NOT_RUN_NOTE = ("offered_not_run: analyses this server offered in next_c
                         "report why it was left")
 
 
+# Round r1227 (Linux r1: two kinds listed as not run, each run on the other of a volume and its replayed view). Each can list
+# files that the other does not, so such a run covers no offer; it is named.
+OTHER_VIEW_NOTE = (". ran_on_other_view: the same analysis was run on that label, the other of this volume and its view with the "
+                   "journal replayed (@replayed). Most files are in both, but each can list some that the other does not: run "
+                   "it here too, or say in the report which of the two was read")
+
+
+def _ran_on_other_view(arguments: dict[str, Any], known: list[KnownRun]) -> dict[str, str]:
+    volume = arguments.get("volume")
+    if not isinstance(volume, str) or not volume:
+        return {}
+    other = volume.removesuffix(REPLAYED_SUFFIX) if volume.endswith(REPLAYED_SUFFIX) else volume + REPLAYED_SUFFIX
+    return {"ran_on_other_view": other} if _run_covers({**arguments, "volume": other}, known) else {}
+
+
 async def _offered_not_run() -> list[dict[str, Any]]:
     """The offers of this cdexp gui that no run covers (_run_covers), oldest first; [] when none, or on an error."""
     try:
@@ -6791,7 +6806,8 @@ async def _offered_not_run() -> list[dict[str, Any]]:
         if not mine:
             return []
         known = [run for run in await _runs_known() if run[5] in RUN_COVERS]
-        return [await _offer_now(offer) for key, offer in mine if not _run_covers(json.loads(key), known)
+        return [{**await _offer_now(offer), **_ran_on_other_view(json.loads(key), known)} for key, offer in mine
+                if not _run_covers(json.loads(key), known)
                 and not await _not_worth_offering(json.loads(key))]  # complete-lists runs, item 9
     except Exception:  # noqa: BLE001 - a pointer only
         return []
@@ -28123,7 +28139,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             NOT_FINISHED_INDEX if any("index_folders" in job for job in ended) else ""))
     offered = await _offered_not_run()  # round 38, item 1
     if offered:
-        out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE)
+        out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE + (
+            OTHER_VIEW_NOTE if any("ran_on_other_view" in offer for offer in offered) else ""))
     if not_checked:
         out.update(not_checked=not_checked, not_checked_note=FLAGGED_NOT_CHECKED_NOTE)
     if unreadable:
