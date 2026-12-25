@@ -377,6 +377,15 @@ RESULT_FORMATS: dict[str, list[str]] = {
                                           "ps-history", "webapps", "zfs-history", "crypto-inventory", "systemd-journal",
                                           "mft-search")},
 }
+DIFF_CSV_FEATURE = "diff-csv"  # cdexp ba47d8a6: diff's results as csv too (last of its formats)
+
+
+async def _formats(kind: str) -> list[str]:
+    """The formats this cdexp saves a kind's results in."""
+    formats = RESULT_FORMATS.get(kind, [])
+    return [*formats, "csv"] if kind == "diff" and await _declared(DIFF_CSV_FEATURE) else formats
+
+
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
 BASE_KINDS: frozenset[str] = frozenset()
@@ -1203,6 +1212,9 @@ def _evtx_notes(notes: list[Any]) -> tuple[list[Any], dict[str, Any]]:
 JOB_WAITING_NOTE = ("source_waiting: a read of the disk's source failed and this job is waiting out the outage "
                     "before it tries again (" + OUTAGE_LASTS + "); it goes on by itself when the source answers. "
                     "Wait with cdexp_job_status rather than starting the analysis again")
+JOB_TRYING_NOTE = ("source_trying: a request to the disk's source failed and is being tried again, for at most as long as it says; "
+                   "nothing is lost yet, and the job goes on by itself once one is answered. Wait with cdexp_job_status rather "
+                   "than starting it again; cdexp_cancel_job ends it at once")
 # Overnight item c5 (cdexp job-source-waiting-left): a running job's source_waiting_left, read as retry_after is: the
 # seconds until the soonest waiting read tries the source again, when the job's status can next change.
 JOB_WAITING_LEFT = ("; its next try of the source is in about {n} s (source_waiting_left), when its status can next "
@@ -1264,7 +1276,7 @@ def _job_out(job: Any, generation: int) -> Any:
             job.update(message=message, **_evtx_counts(dirty, uncounted))
         if job.get("source_failures") is not None:
             job["source_failures"] = _source_failures(job["source_failures"])
-        for key in ("message", "errors", "title", "source_waiting"):  # cdexp's text, which can name the source
+        for key in ("message", "errors", "title", "source_waiting", "source_trying"):  # cdexp's text, which can name the source
             if key in job:
                 job[key] = _scrub_all(job[key])
         if job.get("source_waiting"):  # cdexp 5cdea2e (job-outage-wait)
@@ -1273,6 +1285,8 @@ def _job_out(job: Any, generation: int) -> Any:
                 "" if left is None else JOB_WAITING_NOW if left <= WAITING_TRY_NOW else JOB_WAITING_LEFT.format(n=left))
             if job.get("status") == "running" and isinstance(job.get("disk"), str):  # backlog item 50
                 _saw_waiting(job["disk"])
+        if job.get("source_trying"):  # cdexp e4f55937 (job-source-trying)
+            job["source_trying_note"] = JOB_TRYING_NOTE
         if job.get("kind") == "index":
             job.update(_index_seen(job))
         if job["id"] in _ranges_jobs:  # backlog item 24
@@ -19025,6 +19039,12 @@ ANALYSIS_HELP["mft-search"] = (
     "(in_unread, unread_places); summary.stopped says why a search ended early, at searched_to. Not found: records inside "
     "compressed files, archives or an encrypted volume (unlock it first).")
 # Backlog item 65: cdexp f84b8b8 (udf-history-unread-bytes), 452ecab (doc-meta), 86b90b8 (browser-history).
+_help_more("mft-search", (  # cdexp 47747122
+    "From cdexp 47747122 a file's name, size, data and runs are also taken from the records that continue it, which note says "
+    "(\"names taken from record N at byte M\", \"main data taken from ...\"), with \"in another piece, taken to be of the same "
+    "table\" where that is likely, not proved; \"no main data is in this record\" where those that hold it were not found. "
+    "path_note and note say where a name is only the short (8.3) one. path_note's \"made after what it holds was last changed\" "
+    "is an inference from times: a program probably set them. An older cdexp leaves such names, sizes and paths empty or cut."))
 _help_more("udf-history", (
     "With feature udf-history-unread-bytes (cdexp f84b8b8+), unread_bytes: how many bytes of a row's runs lie in "
     "sectors the disk image says its acquisition could not read (EWF, AFF, AFF4), which the image holds as zeros: "
@@ -19167,7 +19187,7 @@ async def cdexp_analysis_help(kind: AnalysisKind) -> dict[str, Any]:
     """What one cdexp_run_analysis kind does, which file systems it reads, its options (with types and
     defaults), and the formats cdexp_job_result_text can save its results in."""
     out = {"kind": kind, "help": ANALYSIS_HELP[kind], "options": sorted(DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(
-        kind, frozenset()))), "disk_level": kind in DISK_ANALYSES, "formats": RESULT_FORMATS.get(kind, [])}
+        kind, frozenset()))), "disk_level": kind in DISK_ANALYSES, "formats": await _formats(kind)}
     if kind in HELP_MORE:
         out["more"] = HELP_MORE[kind]
     if kind == "hashset" and HASHSETS_LIST_FEATURE in (await _features() or []):
@@ -21347,7 +21367,7 @@ async def cdexp_run_analysis(
         base = await _volume_start(disk, volume)
         if base is not None:  # data_offset and data_runs are volume offsets: pass the volume to the range tools
             started = {**started, "volume_disk_offset": base}
-    formats = RESULT_FORMATS.get(kind, [])
+    formats = await _formats(kind)
     if kind == "journal" and options.get("summary"):
         formats = ["txt", "json"]
         if isinstance(started, dict):
@@ -22317,11 +22337,11 @@ SAVE_ALL_NOTE = ("to hand over every row, cdexp_export_results with this job_id 
                  "look for something, where or distinct here reads fewer")
 
 
-def _save_all(kind: Any, total: Any) -> dict[str, str]:
+async def _save_all(kind: Any, total: Any) -> dict[str, str]:
     """save_all_note, on the first page of a job with more rows than one page can take (RESULT_MAX): only where a person
     has set an export root, and for a kind with a csv."""
-    if not os.environ.get(export.ROOT_ENV, "").strip() or "csv" not in RESULT_FORMATS.get(str(kind), []) \
-            or (_count(total) or 0) <= RESULT_MAX:
+    if not os.environ.get(export.ROOT_ENV, "").strip() or (_count(total) or 0) <= RESULT_MAX \
+            or "csv" not in await _formats(str(kind)):
         return {}
     return {"save_all_note": SAVE_ALL_NOTE}
 
@@ -28251,13 +28271,13 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
                                       open_world_hint=False))
 @cdexp_errors
 async def cdexp_cancel_job(job_id: JobId) -> dict[str, Any]:
-    """Ask a running analysis to stop. Index builds cannot be cancelled."""
+    """Ask a running analysis, export or index build to stop. A cancelled analysis keeps the rows it had (partial_rows)."""
     job = _job_out(await _post("jobs", await _job_in(job_id), "cancel"), await _answering())
     if isinstance(job, dict) and not job.get("cancellable", True):
         return {**job, "note": f"{job.get('kind')} jobs cannot be cancelled; it carries on"}
     job = await _wait(job, CANCEL_WAIT)  # a job stops at its next check for cancellation
     if isinstance(job, dict) and job.get("status") == "running":
-        return {**job, "note": CANCEL_PENDING_NOTE}
+        return {**job, "note": CANCEL_HEARD_NOTE if job.get("cancel_requested") is True else CANCEL_PENDING_NOTE}
     return job
 
 
@@ -28875,6 +28895,13 @@ CANCEL_PENDING_NOTE = ("the cancel was requested and the job is still running: i
                        "cancellation (an export before its next file, an analysis or index build at its next "
                        "progress step). Where the disk's source does not answer, that can take minutes, and the job can then "
                        "end as done, with the rows found before; follow it with cdexp_job_status")
+
+
+# cdexp e4f55937 (job-cancel-requested): cancel_requested is on the job until it has ended, and a request to the source, its
+# tries and its waits end at once.
+CANCEL_HEARD_NOTE = ("the cancel was requested (cancel_requested) and the job is still running: it ends at its next step, or its "
+                     "next request to the disk's source, which it does not wait for. It then ends as cancelled, or as done where "
+                     "all its work was done before; follow it with cdexp_job_status")
 
 
 # Round r1216, item 2: max_cell_chars, a number or an object of column to characters.
@@ -29558,7 +29585,7 @@ async def cdexp_job_results(
         extra.update(again)
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
     if not offset and not scan:
-        extra.update(_save_all(page.get("analysis"), total))
+        extra.update(await _save_all(page.get("analysis"), total))
     summary, journal_files = _journal_files_cut(page.get("analysis"), summary, offset)
     extra.update(journal_files)
     summary, evtx_files = _evtx_files_cut(page.get("analysis"), summary, bool(where or offset))
@@ -32351,7 +32378,9 @@ _help_more("hashset", (  # cdexp 790f9f72 (never-read)
     "its note says so: that is not known, never \"in no known set\". Some files on such sectors are not marked, here or by "
     "never_read elsewhere, and their hashes are given like any other: one in an archive packed as a whole (a solid 7z, a cab), "
     "or on APFS, where cdexp had what it needed in memory; one whose own record (MFT record, inode, FAT chain, or contents kept "
-    "in it) is on such a sector; and one on a floppy image's missing sectors, which are only counted in cdexp_disk_info."))
+    "in it) is on such a sector; and one on a floppy image's missing sectors, which are only counted in cdexp_disk_info, unless cdexp has feature "
+    "floppy-never-read (51b4f21e): then those are marked too, but not a sector that is in the image and was read with a data "
+    "error, whose bytes may be right or wrong."))
 _help_more("mail", (
     "filled_from_index: the fields of the row taken from Windows Search's index, not from the store."))
 _help_more("nonzero-map", (

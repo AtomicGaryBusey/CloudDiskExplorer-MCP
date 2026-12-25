@@ -278,6 +278,6 @@ async def test_a_long_results_first_page_names_the_tool_where_export_is_on(call,
     assert "save_all_note" not in await call("cdexp_job_results", job_id=job, limit=1)
 
 
-def test_a_kind_with_no_csv_is_not_offered_it(root):
-    assert srv._save_all("journal", srv.RESULT_MAX + 1) and not srv._save_all("check-volume", srv.RESULT_MAX + 1)
-    assert not srv._save_all("journal", None) and not srv._save_all(None, srv.RESULT_MAX + 1)
+async def test_a_kind_with_no_csv_is_not_offered_it(root):
+    assert await srv._save_all("journal", srv.RESULT_MAX + 1) and not await srv._save_all("check-volume", srv.RESULT_MAX + 1)
+    assert not await srv._save_all("journal", None) and not await srv._save_all(None, srv.RESULT_MAX + 1)

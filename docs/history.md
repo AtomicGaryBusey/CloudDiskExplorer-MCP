@@ -6872,3 +6872,7 @@ export roots) brought up to date.
 - **A count places its first matches in a recovery job's files (2026-12-24, r1227).** cdexp_search_bytes refused recovered with count_only, and the search was made again. It now gives first_matches with the job's rows (recovered), as it gives
   owners, both where both are asked. The totals by file are left out, since over the first matches alone they would read as the search's, and a job that cannot be read gives recovered_error, never the loss of the count. A count without
   recovered names a finished recovery job (recovered_job) for cdexp_owner, which needs no second search. Tests: tests/test_1227_round.py (10 mutants, all caught).
+- **cdexp 1e1794dc (the candidate after stable-20261224d), adopted (2026-12-24).** diff-csv: a diff's formats have csv where cdexp declares it (cdexp_analysis_help, the started result, save_all_note), so cdexp_export_results saves a whole diff, hash_estimate's
+  too; an older build refuses as before. job-source-trying: a running job's source_trying is scrubbed as its message is, with a note. job-cancel-requested: a cancel that cdexp says it heard gets CANCEL_HEARD_NOTE, without the warning of minutes, which
+  stays for older builds. floppy-never-read (hashset's help) and mft-search's new notes are in the help. cdexp_cancel_job's text said that index builds cannot be cancelled: they can. Tests: tests/test_1224_candidate.py, on 46a4f212 and
+  1e1794dc (10 mutants, all caught). Not tested here: a floppy image with missing sectors, and a real source that stops answering.
