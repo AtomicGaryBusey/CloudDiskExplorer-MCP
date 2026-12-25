@@ -6854,3 +6854,6 @@ export roots) brought up to date.
   disk, tells the two apart (`known`): `acquisition_unread` gives `recorded`, and where true `unread_bytes` and `range_count`, with a fixed note for each case. Asked of the disk, never of a volume (a RAID's, LVM's or shadow copy's `known` is false for
   another reason); for an image inside another it is the inner image's own record. One request that reads no evidence, at most 5 s, none while the source waits, and an answer that does not add up gives nothing. NEVER_READ_NOTE points there.
   Tests: tests/test_1226_never_read.py (10 mutants, all caught), live on an E01 with an unread sector, the same image whole, and a raw image.
+- **A finished evtx job gives the addresses its rows name (round r1226, item 4; 2026-12-24).** cdexp_network leads with them where such a job is done, but in 3 runs of 3 it was asked first: the agent ran the evtx job it offered, was told `address_rows: 5`, and
+  read those rows with another call. The job's own result now has `address_events` (grouped by address, MAC, event and log, with first and last time), by the same code (`_address_groups`). Rows are read again only where some were counted.
+  Tests: tests/test_1223_network.py (10 mutants, all caught).

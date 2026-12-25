@@ -15032,6 +15032,46 @@ async def _address_job_rows(job_id: str) -> tuple[list[dict[str, Any]], bool]:
     return found, False
 
 
+async def _address_groups(job_id: str, limited: bool) -> dict[str, Any]:
+    """address_events and its notes from one finished evtx job's rows; {} where none names an address. limited: it was run
+    with options, or its options are not known."""
+    rows, whole = await _address_job_rows(job_id)
+    groups: dict[tuple[Any, ...], list[Any]] = {}
+    unread = 0
+    for row in rows:
+        named = _event_address(row)
+        if named is None:
+            unread += 1
+            continue
+        key = (*named, row["provider"], row["event_id"], str(row.get("file") or "")[:ADDRESS_LOG_SHOWN])
+        groups.setdefault(key, []).append(row.get("time_created"))
+    if not groups:
+        return {}
+    events = [{"address": address, **({"mac": mac} if mac else {}), "provider": provider, "event_id": event_id,
+               "log_path": log, "events": len(times), "first_time": min(filter(None, times), default=None),
+               "last_time": max(filter(None, times), default=None)}
+              for (address, mac, provider, event_id, log), times in groups.items()]
+    return {"address_events": _scrub_cells(events[:ADDRESS_GROUPS_SHOWN]), "address_events_job": job_id,
+            **({"address_events_left_out": len(events) - ADDRESS_GROUPS_SHOWN}
+               if len(events) > ADDRESS_GROUPS_SHOWN else {}),
+            **({"address_events_unread": unread} if unread else {}),
+            "address_events_note": ADDRESS_EVENTS_NOTE
+            + (". address_events_unread counts such events whose address is not in the form read here"
+               if unread else ""),
+            **({"address_events_partial": ADDRESS_EVENTS_PART_NOTE} if limited or not whole else {})}
+
+
+async def _job_addresses(job_id: str, out: dict[str, Any]) -> dict[str, Any]:
+    """_address_groups for a finished evtx job whose counts (out) have address rows: every agent asked cdexp_network first,
+    then read them from this job by hand (round r1226, 3 of 3)."""
+    if not (out.get("address_rows") or out.get("address_rows_at_least")):
+        return {}
+    try:
+        return await _address_groups(job_id, False)
+    except Exception:  # noqa: BLE001 - never the reason a call fails: address_rows_note says how to read them
+        return {}
+
+
 async def _address_events(disk: Any, volume: Any) -> dict[str, Any]:
     """address_events and its notes from the first finished evtx job here that names an address; {} for none, for a
     volume with Vista-or-later logs (the two events are Windows 2000's and XP's) and for any error."""
@@ -15042,30 +15082,9 @@ async def _address_events(disk: Any, volume: Any) -> dict[str, Any]:
         offer = {"disk": disk, "volume": volume, "kind": "evtx"}
         limited = {run[0]: run[4] is None or not _covered(offer, [run[1:5]]) for run in jobs}
         for job_id in sorted(limited, key=lambda j: limited[j])[:ADDRESS_JOBS_READ]:
-            rows, whole = await _address_job_rows(job_id)
-            groups: dict[tuple[Any, ...], list[Any]] = {}
-            unread = 0
-            for row in rows:
-                named = _event_address(row)
-                if named is None:
-                    unread += 1
-                    continue
-                key = (*named, row["provider"], row["event_id"], str(row.get("file") or "")[:ADDRESS_LOG_SHOWN])
-                groups.setdefault(key, []).append(row.get("time_created"))
-            if not groups:
-                continue
-            events = [{"address": address, **({"mac": mac} if mac else {}), "provider": provider, "event_id": event_id,
-                       "log_path": log, "events": len(times), "first_time": min(filter(None, times), default=None),
-                       "last_time": max(filter(None, times), default=None)}
-                      for (address, mac, provider, event_id, log), times in groups.items()]
-            return {"address_events": _scrub_cells(events[:ADDRESS_GROUPS_SHOWN]), "address_events_job": job_id,
-                    **({"address_events_left_out": len(events) - ADDRESS_GROUPS_SHOWN}
-                       if len(events) > ADDRESS_GROUPS_SHOWN else {}),
-                    **({"address_events_unread": unread} if unread else {}),
-                    "address_events_note": ADDRESS_EVENTS_NOTE
-                    + (". address_events_unread counts such events whose address is not in the form read here"
-                       if unread else ""),
-                    **({"address_events_partial": ADDRESS_EVENTS_PART_NOTE} if limited[job_id] or not whole else {})}
+            told = await _address_groups(job_id, limited[job_id])
+            if told:
+                return told
     except Exception:  # noqa: BLE001 - never the reason a call fails: the offer says how to read them
         pass
     return {}
@@ -25588,6 +25607,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
            **await _burn_files(str(job.get("id")), analysis, rows, page.get("total")),  # round 33, item 1
            **await _row_counts(str(job.get("id")), analysis, rows, page.get("total"), page.get("summary")),
            **out}  # round 36, items 1-2
+    if analysis == "evtx":
+        out = {**await _job_addresses(str(job.get("id")), out), **out}
     if out.get("same_as_copies") and "login_names_note" in out:  # its where then keeps each visit once
         out["login_names_note"] = LOGIN_NAMES_ONCE_NOTE
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
@@ -26806,7 +26827,8 @@ def _deleted_as_counts(summary: Any) -> dict[str, Any]:
         return {}
     known = {kind: n for kind in DELETED_AS_KINDS if (n := _count(counts.get(kind)))}
     return {"deleted_as_counts": known, "deleted_as_note": DELETED_AS_NOTE} if known else {}
-ROW_COUNTS_TOP = ("bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
+ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_out", "address_events_unread",
+                  "address_events_note", "address_events_partial", "bin_emptied", "bin_emptied_at_least", "bin_emptied_note",
                   "clock_jumps", "clock_jumps_at_least", "jump_programs", "jump_programs_note", "large_jumps",
                   "large_jumps_at_least", "large_jumps_given", "large_jumps_given_note",
                   "large_jumps_left_out", "large_jumps_note", "jump_processes", "jump_processes_at_least",

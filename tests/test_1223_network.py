@@ -356,3 +356,38 @@ def test_the_index_columns_and_stores_are_cdexps():
     assert all(f'"{c}"' in columns for c in srv.INDEX_GONE_COLUMNS)
     assert set(srv.INDEX_STORE_NAMES) == srv.SEARCH_STORES
     assert srv._index_stores([None, {"store": "CSC"}]) == {"csc": 1}  # a row that is none is passed over
+
+
+# -- round r1226: the finished job itself gives them ----------------------------------------------------------------------
+
+async def test_a_finished_evtx_job_gives_the_addresses_its_rows_name(monkeypatch):
+    _job(monkeypatch, ROWS, "evtx", ["evtx", "evtx-evt"])
+    out = await srv._finished(_done("evtx"))
+    assert out["address_events"] == [DHCP_GROUP, CLOCK_GROUP] and out["address_events_job"] == "1-1"
+    assert out["address_rows"] == 4 and list(out).index("address_events") < list(out).index("address_rows")
+    assert "address_events_partial" not in out and out["address_events_note"] == srv.ADDRESS_EVENTS_NOTE
+    assert {k for k in out if k.startswith("address_events")} | {"address_events_left_out", "address_events_unread",
+                                                                 "address_events_partial"} <= set(srv.ROW_COUNTS_TOP)
+
+
+@pytest.mark.parametrize("rows", [ROWS[1:2], [_dhcp("2004-01-01T00:00:00Z", address="0.0.0.0")]])
+async def test_a_job_that_names_no_address_says_nothing_more(monkeypatch, rows):
+    _job(monkeypatch, rows, "evtx", ["evtx", "evtx-evt"])
+    assert "address_events" not in await srv._finished(_done("evtx"))
+
+
+async def test_a_job_with_no_such_rows_is_not_read_again(monkeypatch):
+    async def groups(*args):
+        raise AssertionError(args)
+
+    monkeypatch.setattr(srv, "_address_groups", groups)
+    assert await srv._job_addresses("1-1", {}) == {} == await srv._job_addresses("1-1", {"address_rows": 1})  # nor fails
+    seen = []
+
+    async def seen_groups(*args):
+        seen.append(args)
+        return {"address_events": []}
+
+    monkeypatch.setattr(srv, "_address_groups", seen_groups)
+    assert await srv._job_addresses("1-1", {"address_rows_at_least": 1}) and await srv._job_addresses("1-1", {}) == {}
+    assert seen == [("1-1", False)]
