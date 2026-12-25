@@ -243,3 +243,46 @@ async def test_a_map_of_many_folders_stays_within_the_page(call, indexed_ntfs, m
     assert next(iter(out["by_folder"])) == f"/{'f' * chars}249"  # the most entries first
     assert out["by_folder_note"] == srv.BY_FOLDER_KEYS_NOTE + srv.BY_FOLDER_CUT_NOTE
     assert srv._sent_bytes(out) <= srv.PAGE_BUDGET and (chars > 4 or len(out["by_folder"]) == most)
+
+
+# -- a where that leaves rows out by one of a row's joined values gives the call that keeps them -------------------------
+
+RAN = [{"program": "tool.exe", "paths": "C:\\Windows\\System32\\tool.exe | C:\\Users\\a\\tool.exe", "ran": True},
+       {"program": "calc.exe", "paths": "C:\\Windows\\System32\\calc.exe", "ran": True},
+       {"program": "own.exe", "paths": "C:\\Users\\a\\own.exe", "ran": False}]
+HIDE = {"not_any": ["\\windows\\"]}
+
+
+async def test_the_ready_call_keeps_every_row_with_the_values_that_pass(call, monkeypatch):
+    _job(monkeypatch, RAN, "launched", ["launched"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"paths": HIDE, "program": {"not_any": ["calc"]}},
+                     columns=["program"], rows_as="table", max_cell_chars=400, limit=7)
+    ready = out["where_joined_call"]
+    assert ready == {"tool": "cdexp_job_results", "arguments": {
+        "job_id": "1-1", "where": {"program": {"not_any": ["calc"]}}, "items": {"paths": HIDE}, "columns": ["program", "paths"],
+        "limit": 7, "max_cell_chars": 400, "rows_as": "table"}}
+    assert out["where_joined_call_note"] == srv.JOINED_CALL_NOTE and out["matched"] == 1
+    assert out["where_joined_note"] == srv.JOINED_WHERE_NOTE.format(columns="paths")
+    plain = (await call("cdexp_job_results", job_id="1-1", where={"paths": HIDE}))["where_joined_call"]["arguments"]
+    assert plain == {"job_id": "1-1", "items": {"paths": HIDE}, "columns": ["program", "ran", "paths"]}  # the default page's, and it
+    shown = await call("cdexp_job_results", **plain)
+    assert [r["paths"] for r in shown["rows"]] == ["C:\\Users\\a\\tool.exe", None, "C:\\Users\\a\\own.exe"]
+    assert "where_joined_call" not in shown and "where_joined_note" not in shown
+
+
+@pytest.mark.parametrize("where, more", [
+    ({"paths": {"not_any": ["zzz"]}}, {}),  # it left nothing out
+    ({"paths": {**HIDE, "exists": True}}, {}),  # a test that items would read another way
+    ({"paths": {**HIDE, "prefix": "C:"}}, {}),
+    ({"paths": HIDE}, {"items": {"paths": {"not_any": ["b"]}}}),  # its items are given
+    ({"program": {"not_any": ["calc"]}}, {})])  # no joined column
+async def test_no_ready_call_where_it_would_not_be_this_test(call, monkeypatch, where, more):
+    _job(monkeypatch, RAN, "launched", ["launched"])
+    assert "where_joined_call" not in await call("cdexp_job_results", job_id="1-1", where=where, **more)
+
+
+async def test_a_regex_on_joined_values_is_told_what_items_takes(call, monkeypatch):
+    _job(monkeypatch, RAN, "launched", ["launched"])
+    out = await call("cdexp_job_results", job_id="1-1", where={"paths": {"not_regex": "system32"}})
+    assert out["matched"] == 1 and "where_joined_call" not in out
+    assert out["where_joined_note"] == ". ".join(n.format(columns="paths") for n in (srv.JOINED_WHERE_NOTE, srv.JOINED_REGEX_NOTE))

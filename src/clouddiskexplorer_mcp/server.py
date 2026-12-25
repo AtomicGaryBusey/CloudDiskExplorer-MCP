@@ -29312,6 +29312,8 @@ async def cdexp_job_results(
             # Round r1217, item 8 (DL PC r3: a not_prefix that excluded nothing read as one that worked): first.
             ahead = {**ahead, "where_kept_all_note": WHERE_KEPT_ALL_NOTE}
         ahead = {**ahead, **_joined_where(page.get("analysis"), where, found.count < read)}
+        if "where_joined_note" in ahead and found.count < read:
+            ahead = {**ahead, **_joined_call(job_id, page.get("analysis"), asked, limit, max_cell_chars, known)}
         if any((extra.get("dropped_null") or {}).values()):  # round r1215, item 12 (W10 r2: 22 null rows unseen)
             ahead = {**ahead, "dropped_null": extra.pop("dropped_null"),
                      **({"dropped_null_note": extra.pop("dropped_null_note")} if "dropped_null_note" in extra else {})}
@@ -30234,6 +30236,34 @@ ITEMS_REGEX_REFUSED = ("items {column}: regex and not_regex are not taken in ite
                        "not_contains, prefix or not_prefix there, or a regex in where to choose rows")
 
 
+# Round r1227 (W10 r1 and r2, DL PC r1 and r2; seen in earlier rounds too): the note told what was hidden, and the call that
+# shows it was left to be worked out; one had used not_regex, which items refuses.
+JOINED_REGEX_NOTE = ("items takes no regex: for {columns}, give it the plain texts in not_any")
+JOINED_ITEM_TESTS = frozenset({"not_any", "not_contains", "case_sensitive"})
+JOINED_CALL_NOTE = ("where_joined_call is this call with that test in items: every row, with only the values that pass it (null where "
+                    "none does)")
+
+
+def _joined_call(job_id: str, analysis: Any, asked: dict[str, Any], limit: int, max_cell_chars: Any,
+                 known: Iterable[str]) -> dict[str, Any]:
+    """The call whose items hold what this one's where tested on a joined column, from the agent's own arguments alone."""
+    where, items = dict(asked.get("where") or {}), dict(asked.get("items") or {})
+    moved = [k for k, t in where.items() if k in JOINED_ITEMS.get(analysis, ()) and k not in items and isinstance(t, dict)
+             and {n for n, v in t.items() if v is not None} <= JOINED_ITEM_TESTS]
+    if not moved:
+        return {}
+    items.update({k: where.pop(k) for k in moved})
+    # A default page can leave the tested column out (launched's paths): then its columns are named, and that one with them.
+    columns = list(asked.get("columns") or [c for c in COLUMNS_DEFAULT.get(analysis, ()) if c in known])
+    arguments = {"job_id": job_id, **({"where": where} if where else {}), "items": items,
+                 **({"columns": [*columns, *(k for k in moved if k not in columns)]} if columns else {}),
+                 **({"limit": limit} if limit != RESULT_DEFAULT else {}),
+                 **({"max_cell_chars": max_cell_chars} if max_cell_chars is not None else {}),
+                 **({"rows_as": "table"} if asked.get("rows_as") == "table" else {})}
+    return {"where_joined_call": {"tool": "cdexp_job_results", "arguments": json.loads(json.dumps(arguments))},
+            "where_joined_call_note": JOINED_CALL_NOTE}
+
+
 def _joined_where(analysis: Any, where: dict[str, Any] | None, left_out: bool = True) -> dict[str, Any]:
     """The notes of a where on a joined column (JOINED_ITEMS): JOINED_WHERE_NOTE where it left rows out by text inside
     one, JOINED_PREFIX_NOTE for a test of its start (left out or kept, the other values were not read)."""
@@ -30242,8 +30272,9 @@ def _joined_where(analysis: Any, where: dict[str, Any] | None, left_out: bool = 
     inside = [k for k, t in joined.items() if left_out
               and any(v is not None for v in (t.not_any, t.not_contains, t.not_regex))]
     start = [k for k, t in joined.items() if t.prefix is not None or t.not_prefix is not None]
+    regex = [k for k in inside if joined[k].not_regex is not None]
     notes = [note.format(columns=", ".join(columns))
-             for note, columns in ((JOINED_WHERE_NOTE, inside), (JOINED_PREFIX_NOTE, start)) if columns]
+             for note, columns in ((JOINED_WHERE_NOTE, inside), (JOINED_REGEX_NOTE, regex), (JOINED_PREFIX_NOTE, start)) if columns]
     return {"where_joined_note": ". ".join(notes)} if notes else {}
 
 
