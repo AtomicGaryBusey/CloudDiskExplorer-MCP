@@ -2277,8 +2277,19 @@ def _logged_source(name: Any, description: Any) -> Any:
 # CDEXP_MCP_HIDE_SOURCES (cdexp's description of it, learned from GET /api/disks).
 _secret_urls: dict[str, str] = {}
 # A closed secret disk's jobs are still listed, with messages that can quote its URL (review of round 23): its URL is
-# kept for the scrub until the cdexp gui that ran them exits. name -> (generation, 1Password reference, URL).
-_retired_secrets: dict[str, tuple[int, str, str]] = {}
+# kept for the scrub until the cdexp gui that ran them exits. (name, URL) -> (generation, 1Password reference): one name can
+# have had several URLs, and each may still be quoted.
+_retired_secrets: dict[tuple[str, str], tuple[Any, str]] = {}
+_secret_opening: set[str] = set()  # names that a cdexp_open_secret_disk under way has taken
+
+
+def _retire_secret(disk: str) -> None:
+    """Keep the URL a name has now for the scrub, while this cdexp gui runs, before the name goes or gets another."""
+    generation = getattr(client.server, "generation", None)
+    for gone in [k for k, (g, _) in _retired_secrets.items() if g != generation]:
+        del _retired_secrets[gone]
+    if disk in _secret_urls:
+        _retired_secrets[disk, _secret_urls[disk]] = (generation, _secret_disks.get(disk, "1Password"))
 _saved_sources: dict[str, str] | None = None  # name -> cdexp's description; loaded under CDEXP_MCP_HIDE_SOURCES
 _SCRUB_SHORTEST = 5  # a shorter piece (a stem such as "rm2") is left alone: it would hit ordinary words
 _scrub_memo: dict[Any, tuple[Any, list[str | None], int]] = {}
@@ -2388,22 +2399,23 @@ def _description_forms(description: str) -> set[str]:
     return _path_forms(text) if text else set()
 
 
-def _secrets_now() -> dict[str, tuple[str, str]]:
-    """Every secret disk's (reference, URL) to scrub: those open, and those closed while this cdexp gui runs."""
+def _secrets_now() -> dict[tuple[str, str], tuple[str, str]]:
+    """Every secret disk's (reference, URL) to scrub, by its name and URL: those open, and those closed, or whose name was
+    opened again, while this cdexp gui runs."""
     generation = getattr(client.server, "generation", None)
-    secrets = {n: (r, u) for n, (g, r, u) in _retired_secrets.items() if g == generation}
-    secrets.update({n: (_secret_disks.get(n, "1Password"), u) for n, u in _secret_urls.items()})
+    secrets = {(n, u): (r, u) for (n, u), (g, r) in _retired_secrets.items() if g == generation}
+    secrets.update({(n, u): (_secret_disks.get(n, "1Password"), u) for n, u in _secret_urls.items()})
     return secrets
 
 
-def _scrubber(secrets: dict[str, tuple[str, str]]) -> tuple["_ScrubPattern | None", list[str | None]]:
+def _scrubber(secrets: dict[tuple[str, str], tuple[str, str]]) -> tuple["_ScrubPattern | None", list[str | None]]:
     """One pattern for every form to scrub, longest first and in any case, each alternative its own group, and each
     group's placeholder (None: a disk's name, given back as it is, so that a form inside it is never replaced)."""
     pattern, places, _ = _scrubber_full(secrets)
     return pattern, places
 
 
-def _scrubber_full(secrets: dict[str, tuple[str, str]],
+def _scrubber_full(secrets: dict[tuple[str, str], tuple[str, str]],
                    cells: bool = False) -> tuple["_ScrubPattern | None", list[str | None], int]:
     """_scrubber's pattern and placeholders, and the longest alternative's length in characters (0 with none). With
     `cells` (evidence's row cells), a blind source's bare file-name stem is hidden only where a file extension follows
@@ -2412,7 +2424,7 @@ def _scrubber_full(secrets: dict[str, tuple[str, str]],
     key = (hide, cells, tuple(sorted(secrets.items())),
            (tuple(sorted((_saved_sources or {}).items())), tuple(sorted(_parent_names))) if hide else ())
     if key not in _scrub_memo:
-        names = [*(_saved_sources or {}), *secrets]
+        names = [*(_saved_sources or {}), *(name for name, _ in secrets)]
         places: dict[str, str] = {}
         stems: dict[str, set[str]] = {}  # stem -> the segment spellings of its source's set (STEM_SEGMENTS)
         whole_names: set[str] = set()
@@ -16299,8 +16311,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
             jobs = []
         _retire_runs(disk, jobs, await client.generation())
     removed, _ = await client.request("DELETE", "disks", disk)
-    if disk in _secret_urls:  # its jobs stay listed, and their messages can quote its URL
-        _retired_secrets[disk] = (client.server.generation, _secret_disks.get(disk, "1Password"), _secret_urls[disk])
+    _retire_secret(disk)  # its jobs stay listed, and their messages can quote its URL
     _secret_disks.pop(disk, None)
     _secret_urls.pop(disk, None)
     _secret_children.pop(disk, None)
@@ -16400,9 +16411,22 @@ async def cdexp_open_secret_disk(
     never saved, gone when cdexp gui stops, closed with cdexp_close_inner. A person approves each use in a
     dialog on the Mac first, which can take up to two minutes; you never see the secret. Then use the name
     with every other tool. Off unless a person configured CDEXP_MCP_SECRET_PREFIX."""
-    await _require("transient-disks", SECRETS_SINCE)
     if not re.fullmatch(r"[A-Za-z0-9_.@+-]{1,100}", disk):
         raise ToolError("a new disk's name here may hold only letters, digits and _ . @ + -")
+    # The name is taken before the first await and until this call ends: two opens of one name at once both found it
+    # free, and the second's URL took the first's place in the scrub.
+    if disk in _secret_opening:
+        raise ToolError(f"another call is opening a disk named {disk!r} now: wait for its answer, or choose another name")
+    _secret_opening.add(disk)
+    try:
+        return await _open_secret(disk, secret_ref, purpose)
+    finally:
+        _secret_opening.discard(disk)
+
+
+async def _open_secret(disk: str, secret_ref: str, purpose: str) -> dict[str, Any]:
+    """cdexp_open_secret_disk's work, its name taken."""
+    await _require("transient-disks", SECRETS_SINCE)
     if any(d.get("name") == disk for d in (await client.get("disks"))[0]):
         raise ToolError(f"a disk named {disk!r} exists: choose another name")
     secret = await _approved_secret(f"open a disk named \"{disk}\" from the URL stored in", secret_ref, purpose)
@@ -16410,9 +16434,15 @@ async def cdexp_open_secret_disk(
         raise ToolError(f"the secret at {secret_ref} is not an http(s) URL; nothing was opened")
     # Before the request, and kept if it fails: cdexp can have made the disk when an answer times out or the call is
     # cancelled, and the placeholder must cover every moment it can exist (only cdexp_close_inner forgets the name).
-    _secret_disks[disk] = secret_ref
+    # A name whose earlier open failed can still become that open's disk: its URL stays in the scrub, and until this open
+    # has succeeded the disk's source is said to be from either reference.
+    _retire_secret(disk)
+    before = _secret_disks.get(disk)
+    _secret_disks[disk] = secret_ref if before is None or secret_ref in before.split(" or ") else f"{before} or {secret_ref}"
     _secret_urls[disk] = secret  # in memory only, to scrub cdexp's errors of it (round 23)
     opened = await _post_secret(secret, "disks", body={"name": disk, "url": secret, "transient": True})
+    if _secret_urls.get(disk) == secret:  # not closed meanwhile
+        _secret_disks[disk] = secret_ref
     return {**opened, "transient": True, "note": "held in memory only; cdexp_close_inner forgets it"}
 
 
