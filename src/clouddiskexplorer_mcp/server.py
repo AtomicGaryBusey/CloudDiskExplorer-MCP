@@ -24437,6 +24437,9 @@ CLOCK_CALLS_NOTE = ("clock_corrected_calls: analyses of this volume run without 
                     "by a large step (affected_windows on the clock-changes job): each call is the same run with "
                     "clock_corrected, which gives time_corrected and clock_note beside each time it can judge. Run it before "
                     "you report times from that analysis")
+# Round r1227 (three runs were offered six to nine such calls and ran none; two of the three asked check_times nothing either).
+CLOCK_CALLS_FEW_NOTE = (". To report a few times, one clock-changes run with check_times: [those times] judges them all, from any "
+                        "analysis: a call here is for a whole list of times, or for one that check_times cannot tell")
 CHECK_TIMES_CALL_NOTE = ("check_times_call: put the times your report gives in its check_times (ISO 8601, at most {n}): it "
                          "answers for each whether the clock that wrote it was wrong. Without times it only runs "
                          "clock-changes again")
@@ -24467,12 +24470,13 @@ async def _clock_calls(job: dict[str, Any], analysis: Any, windows: Any) -> dict
             if call not in calls and not any(run[3] == kind and run[4] == again for run in runs):
                 calls.append(call)
         if calls:
-            out = {"clock_corrected_calls": calls[:CLOCK_CALLS_SHOWN], "clock_corrected_calls_note": CLOCK_CALLS_NOTE}
+            out = {"clock_corrected_calls": calls[:CLOCK_CALLS_SHOWN], "clock_corrected_calls_note": CLOCK_CALLS_NOTE + (
+                CLOCK_CALLS_FEW_NOTE if "clock-changes-check-times" in features else "")}
         if analysis == "clock-changes" and "clock-changes-check-times" in features \
                 and not any(run[3] == "clock-changes" and run[4].get("check_times") for run in runs):
-            out.update(check_times_call={"tool": "cdexp_run_analysis", "arguments": {
+            out = {"check_times_call": {"tool": "cdexp_run_analysis", "arguments": {
                 "disk": disk, "volume": volume, "kind": "clock-changes", "options": {"check_times": []}}},
-                check_times_note=CHECK_TIMES_CALL_NOTE.format(n=CHECK_TIMES_MAX))
+                "check_times_note": CHECK_TIMES_CALL_NOTE.format(n=CHECK_TIMES_MAX), **out}  # the one call before the many
         return out
     except Exception:  # noqa: BLE001 - a pointer only
         return {}

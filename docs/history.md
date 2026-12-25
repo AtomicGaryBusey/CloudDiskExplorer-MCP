@@ -6887,3 +6887,5 @@ export roots) brought up to date.
 - **xfs-log, xfs-deleted and ext-deleted: what "free now" and a hash there can say (2026-12-25).** cdexp's next build makes those words longer, and gives a row whose blocks' own headers name another inode no sha256 ("free now, but used again since"). Nothing here
   takes "begins with free now" for a hash, so only the help changed, in words that hold for an older build too: a hash is of what the blocks hold now, a match with a known file shows its contents are there, and no match shows nothing of the
   deleted file. Tests: tests/test_1224_candidate.py (the new words read as the old ones by the only-zeros rule).
+- **The one clock check before the many reruns (2026-12-25, r1227).** A clock-changes job on a volume whose clock was changed offered six to nine runs again with clock_corrected, and three runs made none of them. check_times_call now comes first, and the note
+  of clock_corrected_calls says that one check_times judges a few times from any analysis, and that a rerun is for a whole list, or for a time that check_times cannot tell (only where cdexp has it). Tests: tests/test_r1221.py (4 mutants, all caught).

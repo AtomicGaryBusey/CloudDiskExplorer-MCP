@@ -3187,11 +3187,15 @@ async def test_a_clock_job_gives_the_earlier_runs_again_with_clock_corrected(mon
     out = await srv._clock_calls(_clock_job_row(9), "clock-changes", WINDOW)
     assert out["clock_corrected_calls"] == [{"tool": "cdexp_run_analysis", "arguments": {
         "disk": "pc", "volume": "2", "kind": "browser-history", "options": {"kinds": ["visit"], "clock_corrected": True}}}]
-    assert out["clock_corrected_calls_note"] == srv.CLOCK_CALLS_NOTE
+    assert out["clock_corrected_calls_note"] == srv.CLOCK_CALLS_NOTE + srv.CLOCK_CALLS_FEW_NOTE
+    assert list(out) == ["check_times_call", "check_times_note", "clock_corrected_calls", "clock_corrected_calls_note"]
     assert out["check_times_call"]["arguments"] == {"disk": "pc", "volume": "2", "kind": "clock-changes",
                                                     "options": {"check_times": []}}
     assert out["check_times_note"] == srv.CHECK_TIMES_CALL_NOTE.format(n=srv.CHECK_TIMES_MAX)
     assert await srv._clock_calls(_clock_job_row(9), "clock-changes", None)  # the same volume, remembered
+    _clock_runs(monkeypatch, runs, CLOCK_FEATURES[:-1])  # a cdexp with no check_times: never named
+    out = await srv._clock_calls(_clock_job_row(9), "clock-changes", WINDOW)
+    assert out["clock_corrected_calls_note"] == srv.CLOCK_CALLS_NOTE and "check_times_call" not in out
 
 
 async def test_a_run_after_the_clock_job_gets_its_own_call_only(monkeypatch):
