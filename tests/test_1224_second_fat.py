@@ -100,3 +100,6 @@ async def test_a_real_file_whose_link_only_the_second_fat_has(call, cdexp_env, t
     assert hashed["items"][0]["second_fat"] == said and hashed["second_fat_note"] == srv.SECOND_FAT_NOTE
     many = await call("cdexp_search_files", **where, pattern="abb", name="TWO.TXT")
     assert many["files"][0]["second_fat"] == said and srv.SECOND_FAT_NOTE in many["notes"]
+    if "second-fat-entry-note" in (await srv._features() or []):  # cdexp says the same in its own words where nothing is read
+        stat = await call("cdexp_stat", **where, path="/TWO.TXT")
+        assert "second FAT" in (stat.get("entry_note") or stat["entry"]["entry_note"])

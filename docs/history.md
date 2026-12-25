@@ -6791,3 +6791,6 @@ export roots) brought up to date.
   against cdexp b08ba632, which gives those fields, with a wrapper that makes chosen folders of a small FAT16 image fail: a whole index stays with no gaps and no warning on ls; one that lacks a folder stays, and the job and
   ls give its one gap, not the two of the build not used; a whole build afterwards clears the warning. The same is tests/test_1224_kept_live.py, on a volume the
   tests write (2 cases, which fail without the change; skipped on a cdexp without the feature, and on Windows, where the wrapper cannot run).
+- **A FAT entry's own words on the second FAT (2026-12-24; ahead of cdexp's second-fat-entry-note, 39af93dc on review-fixes; test only).** cdexp's entry details now have entry_note on FAT where the entry's cluster chain was read
+  from the second FAT. cdexp_stat already gives entry_note and its help says what it is, so nothing changed here: tests/test_1224_second_fat.py checks it on the real case. Not done: hashset's `note`, which says the same and is
+  shown as cdexp gives it (a test needs a registered set).
