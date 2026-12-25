@@ -1,0 +1,89 @@
+"""The evaluation round after mcp-stable-20261224c: the match_hashes call pairs jobs that have rows, and a prefetch name
+that can match no executable says so."""
+
+import pytest
+
+import clouddiskexplorer_mcp.server as srv
+from test_round26 import _job as _rows_job
+
+
+def _done(analysis: str, rows: int) -> dict:
+    return {"id": "1-1", "kind": "analysis", "status": "done", "analysis": analysis, "disk": "pc", "volume": "2",
+            "result": {"rows": rows}}
+
+
+def _runs(monkeypatch, jobs) -> list:
+    """This server's udf-history runs 1-2 and 1-3, both finished, with cdexp's job list giving `jobs`."""
+    known = [(j, "pc", "3", "udf-history", {}, "done") for j in ("1-2", "1-3")]
+    asked = []
+    _rows_job(monkeypatch, [{"path": "/a.doc"}], "fat-orphans", ["fat-orphans"])
+    page = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments == ("jobs",):
+            asked.append(1)
+            if isinstance(jobs, Exception):
+                raise jobs
+            return jobs, {}
+        return await page(*segments, params=params)
+
+    async def runs_known():
+        return known
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_runs", {r[0]: r[1:5] for r in known})
+    monkeypatch.setattr(srv, "_runs_known", runs_known)
+    return asked
+
+
+def _listed(two, three) -> list:
+    return [{"id": 2, "result": {"rows": two}}, {"id": 3, "result": {"rows": three}}]
+
+
+@pytest.mark.parametrize("jobs, other", [
+    (_listed(5, 7), "1-3"),  # the later one
+    (_listed(5, 0), "1-2"),  # the later one has no rows
+    (_listed(0, 0), None),
+    (_listed(5, False), "1-3"),  # a boolean is no count: not known to be empty
+    ([{"id": 2, "result": {"rows": 5}}, {"id": 3}], "1-3"),  # no count given
+    ([None, {"id": 3, "result": None}], "1-3"),
+    ({"odd": 1}, "1-3"),
+    (None, "1-3"),
+    (RuntimeError("no list"), "1-3"),  # a pointer never fails a call, and unknown is not empty
+])
+async def test_the_pair_is_a_job_with_rows(monkeypatch, jobs, other):
+    _runs(monkeypatch, jobs)
+    out = await srv._finished(_done("fat-orphans", 1))
+    if other is None:
+        assert "match_hashes_call" not in out and "match_hashes_note" not in out
+    else:
+        assert out["match_hashes_call"]["arguments"] == {"job_ids": ["1-1", other]}
+
+
+async def test_a_job_of_no_rows_is_not_paired(monkeypatch):
+    asked = _runs(monkeypatch, _listed(5, 7))
+    _rows_job(monkeypatch, [], "fat-orphans", ["fat-orphans"])
+    out = await srv._finished(_done("fat-orphans", 0))
+    assert "match_hashes_call" not in out and not asked
+
+
+@pytest.mark.parametrize("analysis, name, rows, said", [
+    ("prefetch", "SDELETE", [], True),
+    ("prefetch", ["CMD.EXE", "SDELETE"], [], True),
+    ("prefetch", "SDELETE.EXE", [], False),
+    ("prefetch", "SDELETE*", [], False),
+    ("prefetch", None, [], False),
+    ("prefetch", "SDELETE", [{"executable": "X"}], False),
+    ("evtx", "SDELETE", [], False),
+])
+async def test_a_prefetch_name_without_its_ending(monkeypatch, analysis, name, rows, said):
+    _rows_job(monkeypatch, rows, analysis, [analysis], summary={"no_rows": "left out"})
+    monkeypatch.setattr(srv, "_job_options", {"1-1": {"name": name} if name else {}})
+    out = await srv._finished(_done(analysis, len(rows)))
+    assert out.get("name_note") == (srv.PREFETCH_NAME_NOTE if said else None)
+    if said:  # right after why there are no rows, before the job's own fields
+        assert list(out)[:3] == ["no_rows", "no_rows_note", "name_note"]
+
+
+def test_the_note_is_fixed_words():
+    assert "SDELETE" not in srv.PREFETCH_NAME_NOTE and "NAME.EXE" in srv.PREFETCH_NAME_NOTE

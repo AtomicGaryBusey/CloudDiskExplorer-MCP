@@ -24997,6 +24997,18 @@ MATCH_TIME_NOTE = ("match_hashes_call: fat-orphans gives FAT times in the writer
                    "the offset between the two where most matching files share one (an inference)")
 
 
+async def _empty_jobs() -> set[str]:
+    """The tagged IDs of cdexp's jobs whose result is known to have 0 rows; none where the list cannot be read."""
+    try:
+        generation = await client.generation()
+        jobs, _ = await client.get("jobs")
+    except Exception:  # noqa: BLE001 - a pointer never fails a call
+        return set()
+    return {f"{generation}-{job.get('id')}" for job in (jobs if isinstance(jobs, list) else [])
+            if isinstance(job, dict) and isinstance(job.get("result"), dict)
+            and job["result"].get("rows") == 0 and job["result"]["rows"] is not False}
+
+
 async def _match_time_call(job_id: str, analysis: str) -> dict[str, Any]:
     other = MATCH_TIME_KINDS[analysis]
     if not any(run[2] == other for run in _runs.values()):  # this server's memory first: no request otherwise
@@ -25006,6 +25018,8 @@ async def _match_time_call(job_id: str, analysis: str) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - a pointer never fails a call
         return {}
     done = [r[0] for r in runs if r[3] == other and r[5] == "done" and r[4] is not None]
+    empty = await _empty_jobs() if done else set()  # round r1226, item 2: a job of 0 rows was the one offered
+    done = [job for job in done if job not in empty]
     if not done:
         return {}
     return {"match_hashes_call": {"tool": "cdexp_match_hashes", "arguments": {"job_ids": [job_id, done[-1]]}},
@@ -25116,6 +25130,22 @@ def _no_rows_kept(job_id: str, summary: Any, total: Any) -> dict[str, Any]:
         while len(_no_rows_seen) > FLAGGED_MAX:
             del _no_rows_seen[next(iter(_no_rows_seen))]
     return _no_rows(summary, total)
+
+
+# Round r1226, item 3 (W10 r1, r3): name "SDELETE" gave 0 rows, and "wider options" did not say what was wrong with it.
+PREFETCH_NAME_NOTE = ("a name is matched whole, ending included, and one given here has no ending and no *: it matches no "
+                      "NAME.EXE. Run prefetch again with the ending (NAME.EXE) or a * (NAME*) before reporting that the "
+                      "program left no prefetch file")
+
+
+def _prefetch_name(job: dict[str, Any], total: Any) -> dict[str, Any]:
+    """name_note for a prefetch job of 0 rows, one of whose names has neither a dot nor a *."""
+    names = (_job_options.get(str(job.get("id"))) or {}).get("name")
+    names = [names] if isinstance(names, str) else names if isinstance(names, list) else []
+    if job.get("analysis") != "prefetch" or total != 0 \
+            or not any(isinstance(n, str) and "." not in n and "*" not in n for n in names):
+        return {}
+    return {"name_note": PREFETCH_NAME_NOTE}
 
 
 async def _no_rows_text(job: dict[str, Any]) -> dict[str, Any]:
@@ -25256,7 +25286,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
     elif analysis in MATCH_TIME_KINDS:  # round r1216, item 14
-        out.update(await _match_time_call(str(job.get("id")), analysis))
+        if rows:
+            out.update(await _match_time_call(str(job.get("id")), analysis))
         if analysis == "udf-history" and shown:
             out.update(await _listed_join(job))  # round r1224, item 2
     elif analysis == "packages" and "read_with" not in out:  # round r1215, item 4
@@ -25313,7 +25344,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out["login_names_note"] = LOGIN_NAMES_ONCE_NOTE
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
-    out = {**_no_rows_kept(str(job.get("id")), page.get("summary"), page.get("total")), **out}
+    out = {**_no_rows_kept(str(job.get("id")), page.get("summary"), page.get("total")),
+           **_prefetch_name(job, page.get("total")), **out}
     if partial:  # cdexp 2f07dd5: first, before every other note
         out = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE, **out}
     out = {**await _concurrent(str(job.get("id"))), **out}  # backlog item 52: first of all

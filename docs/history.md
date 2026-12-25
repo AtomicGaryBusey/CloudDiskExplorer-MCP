@@ -6794,3 +6794,9 @@ export roots) brought up to date.
 - **A FAT entry's own words on the second FAT (2026-12-24; ahead of cdexp's second-fat-entry-note, 39af93dc on review-fixes; test only).** cdexp's entry details now have entry_note on FAT where the entry's cluster chain was read
   from the second FAT. cdexp_stat already gives entry_note and its help says what it is, so nothing changed here: tests/test_1224_second_fat.py checks it on the real case. Not done: hashset's `note`, which says the same and is
   shown as cdexp gives it (a test needs a registered set).
+- **The evaluation round on mcp-stable-20261224c, two fixes (2026-12-24).** Three sets of six cases: 25.67 of 26 asked rows on average (25.5 the round before). (1) match_hashes_call paired a job with the latest finished run of the
+  other kind, which had 0 rows, and not with the one that held the files: a run that cdexp's job list gives as 0 rows is now passed over, and a job of 0 rows itself gets no call. A count that is missing or odd is not
+  taken for 0. (2) prefetch with a name that has no ending (NAME, not NAME.EXE) matches nothing, and the 0 rows said only "wider options": name_note says to give the ending or a *. Tests: tests/test_1226_round.py (13 mutants, all caught).
+  Told to cdexp's session: cdexp_volume_info's `problems` says "index the volume again to try them again" of folders that are damaged on the volume, where the index job says that would change nothing. Not done, from the same round:
+  cdexp_network gives no address on Windows XP though the event logs hold it; count_only leaves owners out; an evtx page's summary takes the room of the rows a where asked for; cdexp_find has no whole list as a file;
+  a diff has no CSV to save; mail's `date` is empty on sent messages, where `submitted` has it.
