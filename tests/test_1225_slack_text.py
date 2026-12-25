@@ -22,7 +22,7 @@ def _read(data, offset=0, file_end=101, encoding="auto"):
 
 
 def _text_at(offset, encoding):
-    return srv.SLACK_TEXT_NOTE.format(offset=offset, encoding=encoding)
+    return srv.TEXT_LATER_NOTE.format(offset=offset, encoding=encoding)
 
 
 def test_utf16_at_an_odd_end_says_where_its_characters_start():
@@ -100,3 +100,33 @@ async def test_a_real_files_slack(call, cdexp_env, tmp_path):
     assert out["slack"]["file_end"] == 5001 and out["text_note"] == _text_at(119, "utf-16le")
     assert (await call("cdexp_read_file", disk="odd-slack", volume="0", path="/slack.bin", variant="slack",
                        offset=119))["data"] == CHINESE
+
+
+@pytest.mark.parametrize("text, codec", [(RUSSIAN, "utf-16-le"), (CHINESE, "utf-16-le"), (RUSSIAN, "utf-8"),
+                                         ("from the file server\r\n" * 9, "ascii")])
+def test_text_after_zeros_is_named_in_any_read(text, codec):
+    data = bytes(512) + text.encode(codec)
+    out = srv._fit_bytes({}, data, "auto", 1024, 4)
+    assert out["encoding"] == "base64" and out["text_note"].startswith("not read as text from here, but from offset 1536 ")
+    assert srv._fit_bytes({}, data[512:], "auto", 1536, 4)["data"] == text
+    odd = srv._fit_bytes({}, data[1:], "auto", 1025, 4)
+    assert odd["text_note"] == out["text_note"] and "utf16_note" not in odd
+    joined = srv._fit_bytes({}, data, "auto", 0, 4, joined=True)["text_note"]
+    assert joined.startswith("not read as text from the first run's start, but from 512 bytes in ")
+
+
+def test_a_read_that_starts_with_no_zero_is_left_as_it_was():
+    noise = b"\x01" + random.Random(25).randbytes(600)
+    assert "text_note" not in srv._fit_bytes({}, noise, "auto", 0, 4)
+    assert "text_note" not in srv._fit_bytes({}, bytes(512) + noise, "auto", 0, 4)
+    assert "text_note" not in srv._fit_bytes({}, b"\x81" + b"from the file server\r\n" * 9 + b"\x81", "auto", 0, 4)
+    assert "text_note" not in srv._fit_bytes({}, bytes(512) + b"from the file server\r\n" * 9, "base64", 0, 4)
+
+
+async def test_joined_runs_do_not_name_an_offset(call, cdexp_env, tmp_path):
+    (tmp_path / "raw.img").write_bytes(b"\xeb" * 512 + bytes(512) + b"x" * 512 + b"from the file server\r\n" * 24)
+    subprocess.run([str(CDEXP), "add", "raw-runs", str(tmp_path / "raw.img")], env=cdexp_env, check=True, capture_output=True)
+    out = await call("cdexp_read_bytes", disk="raw-runs", runs="512+512;1536+504", encoding="auto")
+    assert out["encoding"] == "base64" and out["text_note"] == srv.RUNS_TEXT_LATER_NOTE.format(offset=512, encoding="utf-8")
+    later = await call("cdexp_read_bytes", disk="raw-runs", offset="512", length=512 + 512, encoding="auto")
+    assert later["text_note"] == _text_at(1024, "utf-8")
