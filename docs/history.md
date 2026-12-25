@@ -6802,3 +6802,7 @@ export roots) brought up to date.
   (cdexp_export_results saves only CSV, the owner's decision; a diff in CSV was asked of cdexp).
 - **Mail whose `date` is null (2026-12-24, the same round).** `date` is from the transport headers, and two agents found it empty on every sent message and asked again for `submitted`. A finished mail job with such a
   row now has date_note, which names both columns; none where a row has no time at all. Tests: tests/test_1226_round.py (5 mutants, all caught).
+- **Deleted NTFS files that name the same clusters (2026-12-24; ahead of cdexp's ntfs-clusters-shared, 895f939f, not in a stable yet).** cdexp now gives X-Cdexp-Recovery as unknown where the clusters are free and another
+  deleted file names some of them, and `clusters_shared_with` in the entry's details. cdexp_stat passes the entry whole, so it shows; the recovery note said only "not known" of a null and now gives this cause and where the other
+  file is named. Checked at the same time: cdexp's new words for a folder damaged on the disk (03df82ce) end its note otherwise than UNREAD_TAIL, which is read only where a cdexp does not declare unread-flag, so no current
+  cdexp reaches it. Tests: tests/test_1226_round.py (words, and the field through cdexp_stat). Not done: a check on a real pair of such files, until a pinned cdexp has the feature.

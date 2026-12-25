@@ -8608,7 +8608,9 @@ RECOVERY_VALUE = re.compile(r"([0-9]{1,15}) ([0-9]{1,15})")
 RECOVERY_NOTE = ("recovery: this is a deleted file, read from the clusters (blocks, on UDF and QNX6) it had. in_use_now counts those that another file "
                  "uses now: what is read there, with any hash, match or type taken from it, is that file's, never this one's. 0: all are free now, so "
                  "the contents are most likely still its own, not proven: a cluster can have been used again and freed. null: "
-                 "not known. Say so with anything you report from its contents")
+                 "not known; one cause is that another deleted file names some of the same clusters, so that the contents can be that one's: "
+                 "cdexp_stat names it, where it is so (clusters_shared_with on NTFS, shared_with on FAT and exFAT). Say so with "
+                 "anything you report from its contents")
 
 
 def _recovery(told: dict[str, str]) -> dict[str, Any]:

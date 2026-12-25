@@ -104,3 +104,22 @@ async def test_mail_without_a_date(monkeypatch, analysis, row, said):
     _rows_job(monkeypatch, [{"date": T, "submitted": T}, row], analysis, [analysis])
     out = await srv._finished(_done(analysis, 2))
     assert out.get("date_note") == (srv.MAIL_DATE_NOTE if said else None)
+
+
+# -- cdexp 2b8c8616 (ntfs-clusters-shared): free clusters that another deleted file names too are "unknown" --------------
+
+def test_the_recovery_note_says_what_unknown_can_be():
+    assert srv._recovery({"X-Cdexp-Recovery": "unknown"}) == {"recovery": {"clusters": None, "in_use_now": None}}
+    assert "another deleted file" in srv.RECOVERY_NOTE and "clusters_shared_with" in srv.RECOVERY_NOTE
+
+
+async def test_stat_gives_the_other_file(call, monkeypatch):
+    entry = {"path": "/a", "deleted": True, "clusters_shared_with": {"": "/b"}, "ntfs_recovery": {"contents": "free now"}}
+    get = srv.client.get
+
+    async def answer(*segments, params=None):
+        return (dict(entry), {}) if segments[-1:] == ("entry",) else await get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", answer)
+    out = await call("cdexp_stat", disk="pc", volume="0", path="/a")
+    assert out["entry"]["clusters_shared_with"] == {"": "/b"}
