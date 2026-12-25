@@ -6840,3 +6840,5 @@ export roots) brought up to date.
 - **A page of entries takes the last few where they cost no more than saying they are left out (round r1226, item 8; 2026-12-24).** Two runs' cdexp_find pages stopped one entry short of the end, and round r1225's note then took some 500
   bytes to say so. A cdexp_find or cdexp_ls page whose rest fits in 500 bytes more (`PAGE_END_ROOM`, no more than the stop fields it saves) now holds it. Tests: tests/test_1226_round.py (6 mutants, all caught). Not done: the
   same for a job's rows, whose page is fitted by its whole size, and a find's whole list as a file.
+- **A test's follower ends with its test (2026-12-24).** A suite failed in tests/test_r1110.py (cdexp_clear_jobs refused: "still following an export or a carve"): the tests share one event loop, and the follower of a job that tests/test_carve.py made up
+  went on looking for it. Which files share a process decides whether that shows. conftest's _per_test_memory now cancels and forgets the followers of exports and carves after each test. The server is not changed.

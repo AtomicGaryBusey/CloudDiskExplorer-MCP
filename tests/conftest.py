@@ -529,6 +529,13 @@ def _per_test_memory(monkeypatch):
         return srv._cdexp_root(given) if isinstance(given, str) and given else "/"
 
     monkeypatch.setattr(srv, "_tm_root", no_tm_root)
+    yield
+    # The tests share one event loop, so the follower of a mocked export or carve went on past its test, and a later
+    # test that clears the jobs was refused for it (2026-12-24, by which files shared a process).
+    for followers in (srv._exports, srv._carves):
+        for task in followers.values():
+            task.cancel()
+        followers.clear()
 
 
 @pytest.fixture(scope="session")
