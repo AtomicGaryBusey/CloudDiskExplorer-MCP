@@ -87,3 +87,20 @@ async def test_a_prefetch_name_without_its_ending(monkeypatch, analysis, name, r
 
 def test_the_note_is_fixed_words():
     assert "SDELETE" not in srv.PREFETCH_NAME_NOTE and "NAME.EXE" in srv.PREFETCH_NAME_NOTE
+
+
+T = "2015-01-01T00:00:00Z"
+
+
+@pytest.mark.parametrize("analysis, row, said", [
+    ("mail", {"date": None, "submitted": T, "delivered": None}, True),
+    ("mail", {"date": None, "submitted": None, "delivered": T}, True),
+    ("mail", {"date": T, "submitted": T, "delivered": T}, False),
+    ("mail", {"date": None, "submitted": None, "delivered": None}, False),  # the note would promise a time
+    ("mail", {"submitted": T}, False),  # no such column
+    ("evtx", {"date": None, "submitted": T}, False),
+])
+async def test_mail_without_a_date(monkeypatch, analysis, row, said):
+    _rows_job(monkeypatch, [{"date": T, "submitted": T}, row], analysis, [analysis])
+    out = await srv._finished(_done(analysis, 2))
+    assert out.get("date_note") == (srv.MAIL_DATE_NOTE if said else None)

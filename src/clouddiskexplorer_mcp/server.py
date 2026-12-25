@@ -25180,6 +25180,19 @@ def _read_since(flagged: list[dict[str, Any]], jobs: Any, generation: Any) -> li
         {"id": str(f.get("job_id")).partition("-")[2]}, listed, generation, read=False) is None]
 
 
+# Round r1226, item 10 (DL PC r1, r3): every sent message's date was null, and its time was in submitted.
+MAIL_DATE_NOTE = ("date is from a message's transport headers, and is null on one that has none (a sent message often has "
+                  "none): ask for the columns submitted and delivered too, which give such a message's time")
+
+
+def _mail_undated(rows: Any) -> dict[str, Any]:
+    """date_note where a row has no date, and has a submitted or a delivered time."""
+    if any(isinstance(r, dict) and "date" in r and r["date"] is None and (r.get("submitted") or r.get("delivered"))
+           for r in (rows if isinstance(rows, list) else [])):
+        return {"date_note": MAIL_DATE_NOTE}
+    return {}
+
+
 async def _finished(job: Any, shown: bool = True) -> Any:
     """A finished analysis with its result's column keys (`columns`, from a read of its first rows), so that a
     where or columns is written with the real keys; for mail whose rows hold no bodies, the note saying how; the
@@ -25235,6 +25248,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(await _address_pointer(page.get("summary")))
     if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE
+    if analysis == "mail":
+        out.update(_mail_undated(rows))  # round r1226, item 10
     if analysis == "mail" and _outlook_rows(rows):
         out.update(await _search_index_note())
     if analysis == "mail" and not rows and page.get("total", 0) == 0:
