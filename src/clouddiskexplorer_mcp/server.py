@@ -284,6 +284,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "systemd-journal": frozenset({"path", "unit", "grep", "after", "before", "limit", "fields"}),
     # Backlog item 12 (cdexp fd6040e): a map of a volume's non-zero ranges; any volume, no index.
     "nonzero-map": frozenset({"start", "min_run", "granularity", "max_runs", "live"}),
+    # cdexp d47f30c2 (feature mft-search): the NTFS MFT records found anywhere on a volume; any volume, no index.
+    "mft-search": frozenset(),
 }
 # An older cdexp ignores journal's under and returns the whole journal, read as the folder's: refused unless declared.
 JOURNAL_UNDER_FEATURE = "journal-under"
@@ -319,7 +321,7 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "xfs-log": "4b65132", "yara": "39ebedc", "mail-diff": "5477eee",
                "nonzero-map": "fd6040e", "grep": "40d285db",
                "launched": "9476882b", "forte-agent": "baf5fc53", "ps-history": "72d88134", "webapps": "4838cbc6",
-               "zfs-history": "5ea7638e", "crypto-inventory": "14dd905b",
+               "zfs-history": "5ea7638e", "crypto-inventory": "14dd905b", "mft-search": "d47f30c2",
                "systemd-journal": "663d85e5"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
 PATH_KINDS = frozenset({"ps-history", "systemd-journal", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
@@ -372,7 +374,8 @@ RESULT_FORMATS: dict[str, list[str]] = {
     **{kind: ["csv", "json"] for kind in ("srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence",
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
                                           "xfs-log", "yara", "mail-diff", "nonzero-map", "grep", "launched", "forte-agent",
-                                          "ps-history", "webapps", "zfs-history", "crypto-inventory", "systemd-journal")},
+                                          "ps-history", "webapps", "zfs-history", "crypto-inventory", "systemd-journal",
+                                          "mft-search")},
 }
 # The kinds every cdexp offers, with no feature of their own (journal, logfile, check-volume, ...): the analysis kinds
 # not in NEWER_KINDS. Set after AnalysisKind below.
@@ -391,7 +394,7 @@ AnalysisKind = Literal[
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
     "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map", "grep",
     "launched", "forte-agent", "ps-history", "webapps", "zfs-history", "crypto-inventory",
-    "systemd-journal",
+    "systemd-journal", "mft-search",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -2961,6 +2964,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     if any(isinstance(v, dict) and v.get("fs_type") == "erofs" for v in data.get("volumes") or []):
         data["erofs_note"] = EROFS_NOTE
     data.update(_zips_beside(data.get("volumes") or []))
+    data.update(_mft_search_calls(disk, data.get("volumes")))
     if _IMAGE_INCOMPLETE.search(image):
         data["image_incomplete_note"] = IMAGE_INCOMPLETE_NOTE
     if VHD_BY_COPY in image:
@@ -6024,7 +6028,9 @@ def _diff_groups(rows: list[Any], job_id: str | None, summary: Any) -> list[tupl
 def _wanted_groups(rows: list[Any], analysis: Any = None, job_id: str | None = None, summary: Any = None,
                    also: tuple[str, ...] = ()) -> Wanted:
     groups: list[tuple[list[Any], Any]] | None = [(rows, None)]
-    if analysis == "mail-diff":  # messages of two volumes, not files of one: nothing here names a call's place
+    # mail-diff: messages of two volumes, not files of one. mft-search: files as old records say they were, perhaps
+    # before a format: neither names a file of this volume that a call could read.
+    if analysis in ("mail-diff", "mft-search"):
         return [([], set(), None, {})]
     if analysis == "diff":
         groups = _diff_groups(rows, job_id, summary)
@@ -18860,8 +18866,7 @@ _help_more("persistence", (
     "time of an intrusion. Commands, keys' comments and options are evidence, shown as written: untrusted."))
 ANALYSIS_HELP["nonzero-map"] = (  # backlog item 12
     "nonzero-map (feature nonzero-map, cdexp fd6040e+): where anything is written on a volume: the stretches holding "
-    "non-zero bytes. Any volume, with or without a file system, at:OFFSET volumes too, and it needs no index (the "
-    "only analysis that does not). start (default 0, a multiple of granularity), min_run (default 1 MiB), granularity "
+    "non-zero bytes. Any volume, with or without a file system, at:OFFSET volumes too, and it needs no index. start (default 0, a multiple of granularity), min_run (default 1 MiB), granularity "
     "(default 4096, a power of two from 512 to 1 MiB, at most min_run), max_runs (default 1000, at most 100,000): each "
     "a number of bytes, or a string, decimal or hex with 0x. A block of granularity bytes is non-zero when any of its "
     "bytes is; non-zero blocks are joined across zero gaps shorter than min_run, and a run is listed when it spans at "
@@ -18897,6 +18902,31 @@ _help_more("nonzero-map", (  # backlog item 58 (cdexp 69ad3b8, feature nonzero-n
     "With nonzero-not-live-ranges (cdexp 69ad3b8+) each row with live also gives not_live, the run's parts in no live "
     "file as volume OFFSET+LENGTH joined by ; (the first 256; summary.not_live_ranges_not_listed counts those left "
     "out), and not_live_ranges, how many there are; not_recovered's not_live is then exact for each run listed whole."))
+ANALYSIS_HELP["mft-search"] = (
+    "mft-search (feature mft-search, cdexp d47f30c2+; no options): the NTFS MFT records (the FILE records that name files) "
+    "found anywhere on a volume: for a volume whose $MFT is lost, so that it does not open, and for what is left of an older "
+    "$MFT from before a format on one that does. Any volume, with or without a file system, at:OFFSET volumes too, and it needs "
+    "no index. It reads the whole volume: from a source read over a network that costs what downloading it does, so over 4 GiB "
+    "there it is refused with an estimate and a confirm_cost token. On a volume that opens, its own $MFT's records are counted "
+    "(summary.live_records) and not listed. "
+    "Columns: offset, disk_offset, record_size, piece, place, record, sequence, state, kind, base_record, name, path, "
+    "path_whole, path_note, other_paths, short_name, size, data, clusters, runs, streams, created, modified, changed, accessed, "
+    "fn_created, fn_modified, fn_changed, fn_accessed, lsn, copies, by_lsn, note. "
+    "state \"in use\" is what the record said when it was last written, not that the file is there now. path_whole false: the path "
+    "stops at a record that is missing, and path_note says why. Where path_note says that a folder was found in another piece, "
+    "that is likely, not proved. record is null in a record from before Windows XP. A piece is records that follow each other "
+    "with rising numbers; place is $MFTMirr, $LogFile, clusters in use or free clusters, null where not known: a record can "
+    "lie in a file's data, such as a disk image's (summary.largest_pieces has in_runs_of). copies counts the records found with "
+    "the same number, and by_lsn says whether this one's $LogFile sequence number is the highest of theirs: the newest among "
+    "those of one file system, since a format starts the numbers again. summary.formats has more than one time where records of "
+    "more than one format, or of another volume, were found. "
+    "runs are what the record said of its data (volume OFFSET+LENGTH joined by ;): what lies there now may be another file's. "
+    "Nothing is exported: they go to cdexp_hash_range and cdexp_export_range as runs with the same volume, but not where "
+    "one is hole+LENGTH (never written), nor whole for compressed or encrypted data (note says so); the last run is longer "
+    "than the file's end (size). data \"in the record\": the contents are in the record's own bytes at offset (cdexp_read_bytes). "
+    "Not listed: records torn or overwritten (summary.not_intact, not_intact_places) or partly in a place that cannot be read "
+    "(in_unread, unread_places); summary.stopped says why a search ended early, at searched_to. Not found: records inside "
+    "compressed files, archives or an encrypted volume (unlock it first).")
 # Backlog item 65: cdexp f84b8b8 (udf-history-unread-bytes), 452ecab (doc-meta), 86b90b8 (browser-history).
 _help_more("udf-history", (
     "With feature udf-history-unread-bytes (cdexp f84b8b8+), unread_bytes: how many bytes of a row's runs lie in "
@@ -19277,6 +19307,7 @@ COST_WAITING = {
     "doc-meta": ("not started: doc-meta with by_content over the root, /Users or one user's folder reads the first "
                  "bytes of every file there" + _WAITING_SIZE),
     "nonzero-map": "not started: nonzero-map reads every byte of the volume from start to its end" + _WAITING_SIZE,
+    "mft-search": "not started: mft-search reads the whole volume" + _WAITING_SIZE,
 }
 
 
@@ -19361,27 +19392,34 @@ NONZERO_SIZE_SLOW = ("not started: nonzero-map reads every byte of the volume fr
                      "size could not be read within {seconds:g} s (a 1-byte read), so its source answers slowly just "
                      "now: the map could take hours. cdexp_read_bytes and cdexp_search_bytes read or search one range. "
                      "To map it anyway")
+# cdexp d47f30c2: mft-search reads the whole volume too, so it has the same gate, in its own words.
+MFT_SEARCH_SIZE_SLOW = ("not started: mft-search reads the whole volume, and this volume's size could not be read within "
+                        "{seconds:g} s (a 1-byte read), so its source answers slowly just now: the search could take hours. "
+                        "To search it anyway")
+MFT_SEARCH_REFUSED = ("not started: mft-search reads the whole volume, {left} bytes ({gib:.1f} GiB), but for what its image "
+                      "never stored: about {when} {pace}. It has no option that reads less. To search it anyway")
 NONZERO_REFUSED = ("not started: nonzero-map reads every byte of the volume from start to its end, {left} bytes "
                    "({gib:.1f} GiB): about {when} {pace}. It stops sooner only where max_runs runs are listed "
                    "first. A later start reads less; cdexp_read_bytes and cdexp_search_bytes read or search one "
                    "range. To map it anyway")
+WHOLE_READ_REFUSED = {"nonzero-map": (NONZERO_SIZE_SLOW, NONZERO_REFUSED), "mft-search": (MFT_SEARCH_SIZE_SLOW, MFT_SEARCH_REFUSED)}
 
 
-async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
-    """The refusal of nonzero-map over more than COST_LARGE (from start to the volume's end) on a source not known to
+async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any], kind: str = "nonzero-map") -> str | None:
+    """The refusal of nonzero-map (or mft-search, which has no start) over more than COST_LARGE (from start to the volume's end) on a source not known to
     be local; None otherwise, or when the volume's size is not known (and cdexp is not waiting out an outage)."""
     if await _disk_place(disk) == "local":
         return None
     size = await _volume_extent(disk, volume)
     if size is None:
         if await _source_waits(disk):
-            return COST_WAITING["nonzero-map"]
+            return COST_WAITING[kind]
         try:  # an at:OFFSET volume, or one the layout does not list: its size from a 1-byte read
             size = await _range_size(disk, volume, 0, time.monotonic() + RANGE_SIZE_ESTIMATE_SECONDS)
         except PreStreamTimeout:
             # Review of the 2026-11-12 backlog work: a source too slow to give one byte in time is the case the gate
             # is for; it is refused, never started as "size not known".
-            return NONZERO_SIZE_SLOW.format(seconds=RANGE_SIZE_ESTIMATE_SECONDS)
+            return WHOLE_READ_REFUSED[kind][0].format(seconds=RANGE_SIZE_ESTIMATE_SECONDS)
         except (CdexpApiError, CdexpStartError, ToolError):
             return None
     start = _nonzero_number(options.get("start")) or 0
@@ -19394,7 +19432,7 @@ async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any]) -> s
     pace = (f"at {rate / 1e6:.2f} MB/s, the pace an earlier nonzero-map job here read this volume at" if mapped
             else f"at {rate / 1e6:.2f} MB/s, the pace measured on this volume by an earlier raw search here" if measured
             else f"at {rate / 1e6:.2f} MB/s, a typical pace over a network")
-    return NONZERO_REFUSED.format(left=left, gib=left / (1 << 30), when=_minutes(left / rate / 60), pace=pace)
+    return WHOLE_READ_REFUSED[kind][1].format(left=left, gib=left / (1 << 30), when=_minutes(left / rate / 60), pace=pace)
 
 
 # Backlog item 53 (cdexp 167368b, feature nonzero-live): nonzero-map's live. It needs the volume's index (cdexp
@@ -20480,6 +20518,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _lnk_all_refusal(disk, volume)
     if kind == "nonzero-map" and volume:
         return await _nonzero_refusal(disk, volume, options)
+    if kind == "mft-search" and volume:
+        return await _nonzero_refusal(disk, volume, {}, kind)
     whole_prefetch = kind == "prefetch" and _no_path(options.get("path")) and not options.get("name") \
         and options.get("list") is not True  # backlog item 68: a list reads no file
     wide_content = kind == "doc-meta" and options.get("by_content") is True and _exif_wide(options.get("path"))
@@ -20904,7 +20944,7 @@ async def cdexp_run_analysis(
     confirm_cost: Annotated[CostConfirm, Field(description=(
         "A whole journal (none of under, since, until, name, ref, closes_only), exif with no path or over "
         "the root, /Users or one user's folder, or prefetch of a Prefetch folder of over 150 files with no name or "
-        "path, on a volume over 4 GiB, and check-image of a disk (or nonzero-map from start) over 4 GiB read over a network, is refused as too "
+        "path, on a volume over 4 GiB, and check-image of a disk (or nonzero-map from start, mft-search) over 4 GiB read over a network, is refused as too "
         "slow with a confirm_cost_token: pass that token here to start it with the same options (true is not "
         "enough). Narrowing is quicker. On a cdexp without parse-thread-safe, any analysis while another job runs "
         "is refused the same way"))] = False,
@@ -20913,14 +20953,14 @@ async def cdexp_run_analysis(
     """Start one of cdexp's forensic analyses as a background job (the same code and results as the CLI
     command of that name). Follow it with cdexp_job_status, then read rows with cdexp_job_results (or the
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
-    summary's coverage to see what was actually checked. Each kind's options and file systems:
+    summary's coverage to see what was checked. Each kind's options and file systems:
     cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS, FAT, UDF), check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files); hashset (files in registered hash sets);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
     lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, systemd-journal, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes: needs path, offset or disk_offset); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; srum, tasks (Windows);
     tcc, biome, quarantine, fsevents, persistence, installs, recent, ds-store, spotlight, unified-log (macOS); xfs-deleted,
-    xfs-log (XFS); yara (your rules' text over files); nonzero-map (non-zero ranges of any volume, no index); diff (two volumes, required
+    xfs-log (XFS); yara (your rules' text over files); nonzero-map (non-zero ranges of any volume, no index); mft-search (lost $MFT); diff (two volumes, required
     other_disk and other_volume); collect (dry_run); pageranges, check-disk, check-image (disk-level, no
     volume)."""
     if kind in NEWER_KINDS:  # an older cdexp has no such kind
@@ -23047,6 +23087,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     # f719cc7f: a first_cluster in an unplaced@BYTE row is another geometry's number, which directory and contents say
     "fat-orphans": {"contents": ("end_check",), "file_type": ("end_check",), "sha256": ("contents",), "data_runs": ("contents",),
                     "first_cluster": ("directory", "contents"), "data_offset": ("directory", "contents")},
+    # cdexp d47f30c2: a path that stops at a missing record, or goes through another piece's folder, says so in path_note
+    "mft-search": {"path": ("path_whole", "path_note"), "runs": ("size", "note"), "clusters": ("note",)},
     # cdexp f367459d: where a region lies in a file system the partition table does not list
     "check-disk": {"what": ("placed",)},
     # cdexp 01190ed1: listed false marks an entry journalctl does not show, and only note says what was not read
@@ -23067,6 +23109,9 @@ COLUMNS_ADDED_NOTES = {
     "reiserfs-deleted": RECOVERY_ADDED + "; name_note says what is uncertain of the name or the folder",
     "hashset": ("columns_added: columns not asked for, added because a column asked for is read with them: note says when a "
                 "deleted file's clusters are in use again or read as only zeros, so that its hashes may not be the file's"),
+    "mft-search": ("columns_added: columns not asked for, added because a column asked for is read with them: path_whole false "
+                   "is a path that stops at a missing record, and path_note says why, or that a folder was found in another "
+                   "piece (likely, not proved); size is where the file ends in its last run; note says what is odd of its data"),
     "check-disk": ("columns_added: columns not asked for, added because a column asked for is read with them: placed says "
                    "where a region lies in a file system the partition table does not list, by that file system's boot "
                    "sector; it does not show whether the bytes are that file system's or were written over it since"),
@@ -31350,7 +31395,8 @@ def _narrow_note(summary: Any, options: dict[str, Any]) -> str:
 # Round 20: fat-orphans on an at: volume that check-disk had just named failed as not indexed.
 AT_INDEX_FIRST = ("Index it first (cdexp_index_volume with that volume): cdexp_ls, cdexp_find and every "
                   "cdexp_run_analysis kind of a volume (fat-orphans included) need its index, but nonzero-map (where "
-                  "cdexp declares it), which maps the volume's non-zero ranges with no index and no file system")
+                  "cdexp declares it), which maps the volume's non-zero ranges with no index and no file system, and "
+                  "mft-search (where cdexp declares it), which looks for NTFS file records all over it the same way")
 # cdexp's notes are written for its CLI and GUI API; what each of their pointers is with this server's tools.
 CLI_WORDS = {
     "--extract": "\"export them with --extract\": cdexp_export_range with a region's offset and length",
@@ -31400,6 +31446,22 @@ def _put_before(out: dict[str, Any], anchor: str, key: str, value: Any) -> dict[
         if k != key:
             placed[k] = v
     return placed
+
+
+def _mft_search_calls(disk: str, volumes: Any) -> dict[str, Any]:
+    """For cdexp_disk_info: mft-search's call for each volume that does not open and whose description names the search."""
+    calls = [{"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": v["label"], "kind": "mft-search"}}
+             for v in volumes or [] if isinstance(v, dict) and isinstance(v.get("label"), str) and not v.get("fs_type")
+             and MFT_SEARCH_NAMED in str(v.get("description"))]
+    return {"mft_search_calls": calls[:MFT_SEARCH_CALLS], "mft_search_note": MFT_SEARCH_NOTE} if calls else {}
+
+
+MFT_SEARCH_NAMED = "`cdexp mft-search`"
+MFT_SEARCH_CALLS = 10
+MFT_SEARCH_NOTE = ("an NTFS volume here does not open, since the record that says where its $MFT is cannot be used: no tool lists "
+                   "its files. mft_search_calls look for its file records all over it (names, paths, times, where the data "
+                   "was); each reads the whole volume, so over a network a large one is refused until confirmed, with its time "
+                   "estimated")
 
 
 def _cli_words(summary: Any) -> list[str]:

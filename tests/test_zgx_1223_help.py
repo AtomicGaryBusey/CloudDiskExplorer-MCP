@@ -34,6 +34,8 @@ OFFERED_SINCE["browser-history", "no_ad_hosts"] = "3093ff64"
 OFFERED_SINCE["browser-history", "search_urls"] = "322ec93b"
 CLOCK_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
 OFFERED_SINCE |= {(kind, "clock_corrected"): "f4384b0b" for kind in CLOCK_KINDS} | {("diff", "hash_estimate"): "164023eb"}
+# Whole kinds only a cdexp with this commit has.
+NEWER_KIND = {"mft-search": "d47f30c2"}
 # Names and features a kind's help gives that only a cdexp with this commit has.
 NEWER_NAMES = {("mail", "mime_parts"): "66a77d68",
                **{("explorer", name): "3093ff64" for name in ("used_estimate", "used_not_before", "used_not_after",
@@ -58,6 +60,7 @@ NEWER_FEATURES.update({
 })
 NEWER_FEATURES.update({(kind, "registry-clock-corrected"): "f4384b0b" for kind in CLOCK_KINDS})
 NEWER_FEATURES["diff", "diff-hash-estimate"] = "164023eb"
+NEWER_FEATURES.update({(kind, kind): commit for kind, commit in NEWER_KIND.items()})
 NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"
 NEWER_FEATURES.update({(kind, "only-zeros"): "f37183e2" for kind in srv.ONLY_ZEROS_COLUMNS})
 NEWER_NAMES.update({("hashset", "only_zeros"): "f37183e2", ("reiserfs-deleted", "name_note"): "f37183e2"})
@@ -153,6 +156,7 @@ def _options(kind: str) -> set[str]:
 
 
 def _columns(kind: str) -> set[str]:
+    _skip_if_newer(NEWER_KIND.get(kind))
     record = json.loads((CDEXP_SRC / "tests" / "columns.json").read_text(encoding="utf-8"))
     own = {"zipscan": ["zipscan.COLUMNS"], "crypto-inventory": ["cryptoinv.COLUMNS"],
            "check-volume": ["ops.FINDING_COLUMNS"], "check-times": ["ops.FINDING_COLUMNS"],
@@ -167,7 +171,7 @@ def _columns(kind: str) -> set[str]:
 
 
 def test_every_kind_is_cdexps_and_every_kind_of_cdexps_is_offered():
-    theirs = set(_cdexp_options())
+    theirs = set(_cdexp_options()) | {kind for kind, commit in NEWER_KIND.items() if _newer(commit)}
     assert set(KINDS) - theirs == {"pageranges"}  # disk-level, run without options
     assert "run_pageranges" in (CDEXP_SRC / "cdexp" / "gui" / "analysis.py").read_text(encoding="utf-8")
     assert theirs - set(KINDS) == {"carve"}  # the cdexp_carve tool
@@ -260,6 +264,9 @@ def test_this_servers_column_tables_name_only_cdexps_columns():
         named.setdefault(kind, set()).update(table.values())
     for kind, table in srv.COLUMN_HINTS.items():
         named.setdefault(kind, set()).update(*(hint[0] for hint in table.values()))
+    for kind, commit in NEWER_KIND.items():  # its own cases
+        if _newer(commit):
+            named.pop(kind, None)
     for (kind, name), commit in NEWER_NAMES.items():  # its own case
         if _newer(commit):
             named.get(kind, set()).discard(name)

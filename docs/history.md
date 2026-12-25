@@ -6842,3 +6842,8 @@ export roots) brought up to date.
   same for a job's rows, whose page is fitted by its whole size, and a find's whole list as a file.
 - **A test's follower ends with its test (2026-12-24).** A suite failed in tests/test_r1110.py (cdexp_clear_jobs refused: "still following an export or a carve"): the tests share one event loop, and the follower of a job that tests/test_carve.py made up
   went on looking for it. Which files share a process decides whether that shows. conftest's _per_test_memory now cancels and forgets the followers of exports and carves after each test. The server is not changed.
+- **Kind `mft-search` (cdexp d47f30c2, feature mft-search; 2026-12-24).** The NTFS file records found anywhere on a volume: for one whose `$MFT` is lost, and for what is left from before a format. No options, no index, any volume.
+  It reads the whole volume, so it has nonzero-map's cost gate with its own words (`WHOLE_READ_REFUSED`). cdexp_disk_info gives `mft_search_calls` for a volume that does not open and whose description names the search. A `path` brings `path_whole` and
+  `path_note`, and `runs` bring `size` and `note`. Its rows offer no analysis (`_wanted_groups`): they name files as old records say they were, perhaps before a format, not files that a call here could read.
+  Tests: tests/test_1224_mft_search.py, with cdexp's own NTFS image and its first record overwritten (16 mutants, all caught). Against a cdexp without the kind, the live test and the help's column checks skip.
+  Not done: cdexp_search_bytes' and cdexp_hash_range's `recovered` do not take this kind's jobs, and its time is not kept as a pace.
