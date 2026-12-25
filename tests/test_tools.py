@@ -3140,10 +3140,12 @@ async def test_search_bytes_names_the_file_each_hit_falls_in(call):
     assert on_disk["matches"][0]["owner"][0]["path"] == "/README.TXT"
     with pytest.raises(ToolFailed, match="owners must be the volume searched"):
         await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners="0")
-    # Complete-lists runs (2026-11-04), item 11: no longer refused, owners is left aside (tests/test_lists1.py).
+    # Round r1226, item 6: a count places its first matches (tests/test_1226_round.py).
     counted = await call("cdexp_search_bytes", disk="hidden", volume=label, pattern=text, owners=label,
                          count_only=True)
-    assert counted["ignored"] == ["owners"] and "owners" not in counted and counted["count"] >= 1
+    assert counted["count"] >= 1 and counted["owners"]["job"] and "ignored" not in counted
+    assert [m["offset"] for m in counted["first_matches"]] == counted["first_offsets"]
+    assert counted["first_matches"][0]["owner"][0]["path"] == "/README.TXT"
 
 
 RECOVERED_ROWS = [

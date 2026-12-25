@@ -394,12 +394,13 @@ def test_prefix_takes_a_list_any_may_match():
         srv._where_tests({"path": {"prefix": []}})
 
 
-# -- 11: search_bytes count_only leaves owners aside --------------------------------------------------------------------
+# -- 11: search_bytes count_only with owners is not refused --------------------------------------------------------------
 
-async def test_count_only_leaves_owners_aside(monkeypatch):
+async def test_a_count_stands_where_its_owners_cannot_be_named(monkeypatch):
     _sized(monkeypatch, 64)
-    out = await _search(count_only=True, owners="0", volume="0")
+    out = await _search(count_only=True, owners="1", volume="0")
     assert out["count"] == 1 and out["ignored"] == ["owners"] and out["ignored_note"] == srv.SEARCH_COUNT_IGNORED_NOTE
+    assert "owners must be the volume searched" in out["owners_error"] and "first_matches" not in out
     assert "ignored" not in await _search(count_only=True, volume="0")
 
 

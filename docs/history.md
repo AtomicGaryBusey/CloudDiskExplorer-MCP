@@ -6834,3 +6834,6 @@ export roots) brought up to date.
 - **A refused exif over a user's folder offers its picture folders (round r1226, item 9; 2026-12-24).** Two runs were refused over /Users/NAME and looked for the folders by hand. The refusal now lists that folder once (at most 5
   users, 5 s in all) and gives `next_call`, the same call over those of Pictures, Downloads and Desktop that are live there, spelt so: the names are this server's words, never the disk's. It says that pictures kept elsewhere are
   not in it. A folder that cannot be listed gives no offer. Tests: tests/test_1226_round.py (12 mutants, all caught). Not done: the same for doc-meta by_content, and XP's My Documents/My Pictures.
+- **A count names the files of its first matches (round r1226, item 6; 2026-12-24).** cdexp_search_bytes with count_only and owners left owners aside, and three reports made the cdexp_owner call after it. The count knows where
+  its first 20 matches start (first_offsets), so owners now places those: `first_matches`, each with its owner, and `owners` with the job. A lookup that fails (no index, another volume) never loses the count: it gives
+  `ignored`, the note and `owners_error`; one still running gives its job. Tests: tests/test_1226_round.py, tests/test_lists1.py and a real volume in tests/test_tools.py (9 mutants, all caught).

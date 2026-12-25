@@ -309,3 +309,58 @@ async def test_no_folder_found_offers_none_and_still_refuses(monkeypatch, listin
 async def test_nothing_is_listed_for_other_refusals(monkeypatch, kind, options):
     asked = _wide(monkeypatch, {"/Users/u": HOME})
     assert "are not in it" not in await srv._too_costly("pc", "2", kind, options) and asked == []
+
+
+# -- item 6: a count with owners names the files of its first matches ---------------------------------------------------
+
+async def _count(monkeypatch, owners_of, **more):
+    from test_lists1 import _search, _sized
+    _sized(monkeypatch, 64)
+    monkeypatch.setattr(srv, "_owners_of", owners_of)
+    return await _search(count_only=True, volume="0", **more)
+
+
+async def test_a_count_names_the_files_of_its_first_matches(monkeypatch):
+    asked = []
+
+    async def owners_of(disk, volume, owners, matches, room):
+        asked.append((volume, owners, [dict(m) for m in matches], 0 < room < srv.PAGE_BUDGET - srv.COUNT_ROOM))
+        for match in matches:
+            match["owner"] = [{"path": "/a"}]
+        return {"job": "1-9"}
+
+    out = await _count(monkeypatch, owners_of, owners="0")
+    first = out["first_offsets"]
+    assert asked == [("0", "0", [{"offset": at} for at in first], True)] and first
+    assert out["owners"] == {"job": "1-9"} and out["first_matches_note"] == srv.FIRST_MATCHES_NOTE
+    assert out["first_matches"] == [{"offset": at, "owner": [{"path": "/a"}]} for at in first] and "ignored" not in out
+    asked.clear()
+    out = await _count(monkeypatch, owners_of)  # not asked for
+    assert not asked and "owners" not in out and "first_matches" not in out
+    out = await _count(monkeypatch, owners_of, owners="0", pattern="nowhere to be found")
+    assert out["count"] == 0 and not asked and "owners" not in out
+
+
+async def test_an_owner_lookup_still_running_gives_its_job(monkeypatch):
+    async def owners_of(*_a):
+        return {"job": {"id": "1-9", "status": "running"}, "note": "still running"}
+
+    out = await _count(monkeypatch, owners_of, owners="0")
+    assert out["owners"]["note"] == "still running" and out["count"] == 1 and "first_matches" not in out
+
+
+@pytest.mark.parametrize("error", [srv.ToolError("no"), srv.CdexpApiError(409, "not_indexed", "no"), srv.CdexpStartError("no")])
+async def test_a_failed_owner_lookup_keeps_the_count(monkeypatch, error):
+    async def owners_of(*_a):
+        raise error
+
+    out = await _count(monkeypatch, owners_of, owners="0")
+    assert out["count"] == 1 and out["first_offsets"] and out["ignored"] == ["owners"] and "no" in out["owners_error"]
+
+
+async def test_the_words_of_a_failed_owner_lookup_are_scrubbed(monkeypatch):
+    async def owners_of(*_a):
+        raise srv.ToolError("SECRET is not there")
+
+    monkeypatch.setattr(srv, "_scrub", lambda text: text.replace("SECRET", "(hidden)"))
+    assert (await _count(monkeypatch, owners_of, owners="0"))["owners_error"] == "(hidden) is not there"
