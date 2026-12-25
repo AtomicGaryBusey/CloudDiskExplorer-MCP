@@ -83,9 +83,10 @@ def test_which_of_cdexps_words_are_a_warning():
     assert not srv._journal_said(["a file named " + XFS, 5])  # at the start only: a note can name evidence
 
 
-def test_a_later_answer_of_a_clean_journal_takes_the_warning_away():
+def test_a_later_answer_of_a_clean_journal_takes_the_warning_away(monkeypatch):
+    monkeypatch.setattr(srv, "_features_seen", ["journal-not-replayed"])
     for notes, behind in (([OLDER], True), ([IN_PLACE], False), ([ELSEWHERE], True), ([], False)):
-        assert srv._journal_metadata("d", "0", {"fs_type": "ext", "notes": notes}) is behind
+        assert srv._journal_metadata("d", "0", {"fs_type": "ext", "notes": notes, "fields": {}}) is behind
         assert ("journal_warning" in srv._index_warning("d", "0")) is behind
     srv._journal_metadata("d", "0", {"fs_type": "xfs", "notes": [XFS]})
     assert not srv._journal_metadata("d", "0", {"fs_type": "ntfs", "notes": [XFS]})  # not a journal of these
@@ -173,7 +174,7 @@ def test_cdexps_own_verdict_goes_before_its_words(volume, warned):
 async def test_a_listing_asks_the_volume_list_once_and_never_the_volume(monkeypatch):
     asked: list[tuple] = []
     volumes = [{"label": "0", "fs_type": "xfs", "indexed": True, "journal_not_replayed": True},
-               {"label": "1", "fs_type": "ext", "indexed": True},  # an older cdexp's index: nothing to ask again
+               {"label": "1", "fs_type": "ext", "indexed": True},  # an older cdexp's index: not known, so asked again
                {"label": "2", "fs_type": "ntfs"}, {"label": "3", "fs_type": "ext", "journal_not_replayed": False}]
     later = {"label": "4", "fs_type": "ext", "indexed": False}
 
@@ -191,12 +192,13 @@ async def test_a_listing_asks_the_volume_list_once_and_never_the_volume(monkeypa
     declared.append("index-problems")
     for label in ("0", "1", "2", "3", "at:512") * 2:
         await srv._journal_look("d", label)
-    assert asked == [("disks", "d")] * 5 and srv._journal_behind == {("d", "0")} and len(srv._journal_looked) == 5
+    assert asked == [("disks", "d")] * 7 and srv._journal_behind == {("d", "0")} and len(srv._journal_looked) == 3
+    assert srv._journal_unknown == {("d", "1"), ("d", "at:512")}
     await srv._journal_look("d", "4")
     assert ("d", "4") not in srv._journal_looked  # not indexed yet: asked again
     later.update(indexed=True, journal_not_replayed=None)
     await srv._journal_look("d", "4")
-    assert srv._journal_behind == {("d", "0"), ("d", "4")} and len(asked) == 7
+    assert srv._journal_behind == {("d", "0"), ("d", "4")} and len(asked) == 9
     srv._forget_disk_facts("d")
     assert not srv._journal_looked
 
