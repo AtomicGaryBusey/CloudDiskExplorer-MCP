@@ -8906,8 +8906,12 @@ SECOND_COPY_NOTE = ("second_copy_read: some of this file's sectors are damaged i
                     "from the other, whose checksum is right: this mark alone does not put the contents or a hash in doubt")
 SECTORS_UNCHECKED_NOTE = ("sectors_unchecked: the file system should have checksums for some of this file's sectors, and they could not be "
                           "read: whether those sectors are as they were written is not known")
+LATER_DAMAGE_UNKNOWN_NOTE = ("later_damage_unknown: whether damage was met in this file after its first 16 MiB is not known: cdexp has that "
+                             "in the file's entry, and asking for it failed. No other mark here is not the same as no damage: "
+                             "cdexp_stat's entry_note, asked for now, can still say it")
 DAMAGE_NOTES = {"damage_passed": DAMAGE_PASSED_NOTE, "second_copy_read": SECOND_COPY_NOTE,
-                "sectors_unchecked": SECTORS_UNCHECKED_NOTE}
+                "sectors_unchecked": SECTORS_UNCHECKED_NOTE, "later_damage_unknown": LATER_DAMAGE_UNKNOWN_NOTE}
+LATER_UNKNOWN = "later-damage-unknown"  # this server's own key in told, not a header of cdexp's
 _SECTORS_SAID = (r"(?:at least )?[0-9]+ of the sectors read of this file {} "
                  r"\(logical address 0x[0-9a-f]+(?:, 0x[0-9a-f]+)*(?: and [0-9]+ more)?\)")
 # Of one sector, a cdexp after e9a1adac says "is", "was" and "has" (its session's words of 2026-12-25).
@@ -8920,13 +8924,14 @@ SECTORS_SAID = {
 
 def _damage_passed(told: dict[str, str]) -> dict[str, Any]:
     """The marks (DAMAGE_NOTES' keys, true) that a download's header gives; {} where it has none. A part of cdexp's words
-    that is not wholly one of SECTORS_SAID's sentences is damage passed."""
+    that is not wholly one of SECTORS_SAID's sentences is damage passed. And later_damage_unknown, from _damage_later."""
+    unknown = {"later_damage_unknown": True} if LATER_UNKNOWN in told else {}
     value = {str(k).casefold(): v for k, v in told.items()}.get("x-cdexp-damage-passed")
     if value is None:
-        return {}
+        return unknown
     found = {next((mark for mark, form in SECTORS_SAID.items() if form.fullmatch(part)), "damage_passed")
              for part in str(unquote(str(value))).split("; ")}
-    return {mark: True for mark in DAMAGE_NOTES if mark in found}
+    return {**{mark: True for mark in DAMAGE_NOTES if mark in found}, **unknown}
 
 
 DAMAGE_LATER_SECONDS = 30
@@ -8936,7 +8941,7 @@ DAMAGE_READ_AHEAD = 16 << 20  # what cdexp reads of a file before it sends the h
 async def _damage_later(told: dict[str, str], read: int, disk: str, volume: str, body: dict[str, Any]) -> None:
     """Puts into told's header what cdexp found of a file's sectors after the headers went: only the entry, asked for again
     after the download, has it (cdexp 9d5ee9a4 tests it). For a file of which more than DAMAGE_READ_AHEAD was read, and not
-    already said to be damaged. A failed question leaves told as it is: the download itself was good."""
+    already said to be damaged. A failed question is said as such: the download itself was good."""
     if (read <= DAMAGE_READ_AHEAD or body.get("stream") or body.get("variant") or "damage_passed" in _damage_passed(told)
             or not await _declared(BTRFS_CONTENTS_FEATURE)):
         return
@@ -8944,9 +8949,10 @@ async def _damage_later(told: dict[str, str], read: int, disk: str, volume: str,
         async with asyncio.timeout(DAMAGE_LATER_SECONDS):
             entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={
                 "path": body["path"], "ref": body.get("ref"), **({"deleted": "1"} if body.get("deleted") else {})})
-    except (CdexpApiError, ToolError, TimeoutError):
+        note = entry.get("entry_note")
+    except (CdexpApiError, ToolError, TimeoutError, AttributeError):  # AttributeError: an answer that is no entry
+        told[LATER_UNKNOWN] = "1"
         return
-    note = entry.get("entry_note") if isinstance(entry, dict) else None
     # An entry_note can also say other things (a link's target, a resident file): only the sentences of its sectors count.
     if found := [part for part in str(note or "").split("; ") if "sectors read of this file" in part or "fail their checksum" in part]:
         told["X-Cdexp-Damage-Passed"] = quote("; ".join(found))  # last in told, so it is the one _damage_passed reads

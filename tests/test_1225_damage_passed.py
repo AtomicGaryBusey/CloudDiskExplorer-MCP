@@ -101,7 +101,7 @@ async def test_the_room_kept_for_a_file_holds_its_mark_and_the_note(monkeypatch,
     page = next(v for v in kept if isinstance(v, dict) and v.get("note") == "x" * 200)
     assert page["items"][-1].get("damage_passed") == (True if has else None)
     assert page.get("damage_passed_note") == (srv.DAMAGE_PASSED_NOTE if has else None)
-    for mark in ("second_copy_read", "sectors_unchecked"):
+    for mark in ("second_copy_read", "sectors_unchecked", "later_damage_unknown"):
         assert page["items"][-1].get(mark) == (True if has == 2 else None)
         assert page.get(f"{mark}_note") == (srv.DAMAGE_NOTES[mark] if has == 2 else None)
 
@@ -158,8 +158,9 @@ async def test_damage_found_after_the_headers_went_is_asked_for(call, monkeypatc
     assert await marks(WRONG, header=WRONG) == ["damage_passed"] and asked.count("entry") == base
     assert await marks(WRONG, features=HAS) == [] and asked.count("entry") == base
     if not base:  # the file was searched all the same
-        assert await marks(srv.CdexpApiError(500, "internal", "no")) == []
-        assert await marks(TimeoutError()) == []
+        for no in (srv.CdexpApiError(500, "internal", "no"), TimeoutError(), srv.ToolError("no")):
+            assert await marks(no) == ["later_damage_unknown"]
+            assert await marks(no, header=MENDED) == ["second_copy_read", "later_damage_unknown"]
 
 
 async def test_only_the_files_contents_are_asked_about(monkeypatch):
@@ -175,3 +176,22 @@ async def test_only_the_files_contents_are_asked_about(monkeypatch):
         assert not told and not seen
     await srv._damage_later(told := {}, 1 << 30, "pc", "1", {"path": "/a", "ref": 7, "deleted": True})
     assert seen == [{"path": "/a", "ref": 7, "deleted": "1"}] and srv._damage_passed(told) == {"damage_passed": True}
+
+
+async def test_a_hash_whose_later_damage_could_not_be_asked_for_says_so(call, monkeypatch):
+    answers = []
+
+    async def get(*segments, params=None):
+        if segments[-1] == "entry" and (answer := answers.pop(0)) != "fail":
+            return answer, {}
+        raise srv.CdexpApiError(500, "internal", "no")
+
+    for second, marked in (("fail", True), ([], True), ({}, False), ({"entry_note": None}, False)):
+        _recovering(monkeypatch, {}, features=(*HAS, srv.BTRFS_CONTENTS_FEATURE))
+        monkeypatch.setattr(srv.client, "get", get)
+        monkeypatch.setattr(srv, "DAMAGE_READ_AHEAD", 4)
+        answers[:] = [{"size": 5}, second]
+        out = await call("cdexp_hash_files", disk="pc", volume="1", paths=["/a"])
+        item, = out["items"]
+        assert item["sha256"] and item.get("later_damage_unknown") == (True if marked else None)
+        assert out.get("later_damage_unknown_note") == (srv.LATER_DAMAGE_UNKNOWN_NOTE if marked else None)
