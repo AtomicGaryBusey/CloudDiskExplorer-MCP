@@ -24248,7 +24248,8 @@ PARTIAL_NOTE = ("partial_rows: this analysis was cancelled, and these are the ro
 PARTIAL_NONE = "; it was cancelled before it kept any row"
 NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
 PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
-READ_FAILURES_TOP = ("source_failures", "source_failures_note", "read_failures", "read_failures_note")
+READ_FAILURES_TOP = ("source_failures", "source_failures_note", "read_failures", "read_failures_note", "errors_unexpected",
+                     "errors_unexpected_note")
 
 # cdexp 3287c588 (feature source-failures): what a job misses because the disk's source did not answer, however it ended:
 # reads, files, the first paths, the folders its index was built without, and whether the run was ended early. Without
@@ -24610,6 +24611,19 @@ def _image_verified(analysis: Any, summary: Any) -> dict[str, Any]:
         return {}
     return {"image_verified": verified, "image_verified_note": IMAGE_SAMPLE_NOTE if summary.get("sample")
             else IMAGE_VERIFIED_NOTE[verified]}
+
+
+# cdexp bc5b1ed7 (feature search-errors-unexpected): files that a grep or yara job left before their end, by an error
+# cdexp has no words for. Said in its summary alone, where no match in such a file read as none.
+ERRORS_UNEXPECTED_NOTE = ("errors_unexpected: how many files this search did not read to their end, because of an error that cdexp "
+                          "did not expect (damage it does not know, or a fault of its own). No match in one of them is not known "
+                          "to be none. The summary's notes name them, up to 50, with the error: search those another way "
+                          "(cdexp_search_file), and tell the examiner, since cdexp's makers want to hear of it")
+
+
+def _errors_unexpected(summary: Any) -> dict[str, Any]:
+    count = _count(summary.get("errors_unexpected")) if isinstance(summary, dict) else None
+    return {"errors_unexpected": count, "errors_unexpected_note": ERRORS_UNEXPECTED_NOTE} if count else {}
 
 
 def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
@@ -25802,7 +25816,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_read_failures(job, page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -26435,6 +26449,7 @@ FLAG_NOTES = {
                           "the index kept them)"),
     "cdrom_records": CDROM_TYPE_NOTE,
     "read_failures": READ_FAILURES_NOTE,
+    "errors_unexpected": ERRORS_UNEXPECTED_NOTE,
     "source_failures": SOURCE_FAILURES_NOTE + SOURCE_FAILURES_ENDED + SOURCE_FAILURES_RUN + SOURCE_FAILURES_INDEX,
     # Review of 5c4129e: the flag carries missing_readers where cdexp gave it, and notes had no words for that field.
     "stores_not_read": STORES_NOT_READ_NOTE + ". " + MISSING_READERS_NOTE,
@@ -26521,6 +26536,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
                                                     if k in ("reads", "files", "index_folders", "ended_early")}})
     elif _count(out.get("read_failures")):  # repeated runs (2026-11-03), item 4
         flags.append({"flag": "read_failures", "count": out["read_failures"]})
+    if _count(out.get("errors_unexpected")):
+        flags.append({"flag": "errors_unexpected", "count": out["errors_unexpected"]})
     if _count(out.get("stores_not_read")):  # complete-lists runs (2026-11-04), item 1
         flags.append({"flag": "stores_not_read", "count": out["stores_not_read"],
                       **({"missing_readers": out["missing_readers"]} if out.get("missing_readers") else {})})
@@ -29212,7 +29229,7 @@ async def cdexp_job_results(
         raise ToolError(await _why_no_result(job_id, exc)) from None
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
-    failures = {**_no_rows(page.get("summary"), total), **failures}
+    failures = {**_no_rows(page.get("summary"), total), **failures, **_errors_unexpected(page.get("summary"))}
     if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
         failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
