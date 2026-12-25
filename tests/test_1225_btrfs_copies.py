@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import subprocess
 
 import pytest
@@ -38,3 +39,25 @@ async def test_what_a_damaged_tree_block_leaves_known_is_said(call, cdexp_env, t
     assert [e["name"] for e in found["entries"]] == ["jello.txt" if copies == 2 else "hello.txt"]
     assert ("damaged in every copy" in entry.get("entry_note", "")) == (copies == 2)
     assert ("index_warning" in found) == (copies == 2) and found.get("not_read", False) == (copies == 2)
+
+
+async def test_a_hash_sets_row_says_it_too(call, cdexp_env, tmp_path):
+    """hashset's note, shown where only a hash is asked for (the "Not done" of the second FAT's entry)."""
+    if "def damage_said" not in (CDEXP_SRC / "cdexp" / "btrfs.py").read_text(encoding="utf-8"):
+        pytest.skip("this cdexp does not check Btrfs' tree blocks")
+    raw = gzip.open(CDEXP_SRC / "tests" / "fixtures" / "btrfs-plain.img.gz").read()
+    image = tmp_path / "btrfs.img"
+    image.write_bytes(raw.replace(b"hello.txt", b"jello.txt"))  # in both copies
+    listed = tmp_path / "set.txt"
+    listed.write_text(hashlib.sha256(b"nested\n").hexdigest() + "\n")
+    for args in (["add", "btrfs-set", str(image)], ["hashsets", "add", "btrfs-set", str(listed), "--known-good"]):
+        subprocess.run([str(CDEXP), *args], env=cdexp_env, check=True, capture_output=True)
+    try:
+        await call("cdexp_index_volume", disk="btrfs-set", volume="0", wait_seconds=120)
+        job = (await call("cdexp_run_analysis", disk="btrfs-set", volume="0", kind="hashset", wait_seconds=120,
+                          options={"show": "all", "sets": ["btrfs-set"]}))["job"]
+        page = await call("cdexp_job_results", job_id=job["id"], columns=["path", "sha256"])
+        row = next(r for r in page["rows"] if r["path"] == "/dir/nested.txt")
+        assert row["sha256"] == hashlib.sha256(b"nested\n").hexdigest() and "damaged in every copy" in row["note"]
+    finally:
+        subprocess.run([str(CDEXP), "hashsets", "remove", "btrfs-set"], env=cdexp_env, check=True, capture_output=True)
