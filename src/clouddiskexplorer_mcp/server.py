@@ -32026,8 +32026,10 @@ CLI_WORDS = {
                      "each side's image (the disk and volume of A with A's path, then other_disk and other_volume with "
                      "B's), then cdexp_run_analysis diff with the two inner disks",
     # Round r1205, item 3: five runs read clock-changes' "timeline --clock-corrected" as not offered here.
-    "--clock-corrected": "\"timeline --clock-corrected\": cdexp_run_analysis timeline with options clock_corrected: "
+    "timeline --clock-corrected": "\"timeline --clock-corrected\": cdexp_run_analysis timeline with options clock_corrected: "
                          "true (NTFS; times written on a fast clock moved back by its jumps, an estimate)",
+    # cdexp begins a note so on each job that was run with the option: it was sent to timeline too, 2026-12-25.
+    "--clock-corrected: ": "\"--clock-corrected\": the option clock_corrected, which this job was run with",
     # Round r1212, item 10: fat-orphans and check-disk say "`carve` finds them by their contents", which no analysis
     # here is (DL r1 and r3: "the hint leads nowhere").
     "`carve`": "\"`carve` finds them by their contents\": signature carving is not an analysis offered here. "

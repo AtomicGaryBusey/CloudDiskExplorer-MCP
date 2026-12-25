@@ -6309,8 +6309,8 @@ export roots) brought up to date.
 - **Read marks and clears name the cdexp gui they were made in (2026-12-23, review, `tests/test_rtx_1223_mcp-process.py`):**
   cdexp_job_result_text asked for the generation again after its ticket, so with cdexp dead by then the next one's job of that number
   was marked read, and cdexp_flagged's unread list left it out. cdexp_clear_jobs sent its DELETE to the next cdexp gui and called
-  every job of the list "cleared"; it now says that cdexp exited and that nothing was cleared, and lost_jobs keeps them. Not done:
-  cdexp_job_results tags its marks the same way (`{await client.generation()}-{number}`, seven places).
+  every job of the list "cleared"; it now says that cdexp exited and that nothing was cleared, and lost_jobs keeps them.
+  cdexp_job_results tagged its marks the same way, in seven places: `_tagged` goes by the job ID's own cdexp gui since 8185e0f.
 - **lost_jobs: what stays on it and what leaves (2026-12-23, review, `tests/test_rtx_1223_mcp-process.py`):** an index build whose
   end nobody saw stayed for good, since asking for the index again finds it complete and starts no job: that answer takes it off now.
   A cancelled analysis that kept rows (partial_rows, which cdexp_flagged reads) was left out, as if it had none: it is listed. The note
@@ -6448,7 +6448,7 @@ export roots) brought up to date.
   and in each kind's help with the times it judges. Found with it: the default columns of lnk hid time_corrected, time_estimated and
   clock_note from a job run for them, and would have on execution, jumplists and launched. They are shown wherever a row has them.
   - Not done: cdexp_registry's own clock_corrected (check_times judges a key's time). The words notes_here gives for
-    "--clock-corrected" speak of timeline, also on these jobs, whose cdexp notes begin with it: harmless, left.
+    "--clock-corrected" spoke of timeline, also on these jobs, whose cdexp notes begin with it (corrected 2026-12-25, at the end).
 - **diff's hash_estimate (cdexp 164023eb, diff-hash-estimate; same file; 43 mutants, all killed, one of them after a test case was added):**
   - Offered as an option of diff, refused without the feature (an older cdexp would run a whole unhashed diff), not gated, and not
     covering. Its rows are limits, not changes: the sides' text says so, and the into_images offer, this server's own sides_order and
@@ -6698,7 +6698,7 @@ export roots) brought up to date.
   happened, not prevented: macOS offers no hard cap. Tests: tests/test_v1_regex_deadline.py (two new); 4 mutants, all caught.
 - **The provenance log says when an exported range is only zeros (2026-12-24).** cdexp_export_range's `file` record has data_is only_zeros beside the hashes, in both
   logs, as the result has: a log read later, without the result, gave a hash of nothing but zeros as any other. The note stays in the result. Tests:
-  tests/test_1224_range_zeros.py; 2 mutants, both caught. Not done: cdexp_export's records, whose hashes come from cdexp's own manifest.
+  tests/test_1224_range_zeros.py; 2 mutants, both caught. (cdexp_export's records have it too, since the same day.)
 - **Linux volumes as cdexp lists them since 2108a855 (2026-12-24; feature volumes-as-linux): nothing here needed a change.** LVM on a disk with no partition table is
   `lvm:VG/LV`: the slash in the label passes every request, and an export's folder and file names have a dash for it. A RAID1 member opens alone as `0:md`, with
   cdexp's words on whether it is the current one in the volume's description. dissect is cdexp's dependency, not this repository's: uv.lock has none of it.
@@ -6940,3 +6940,5 @@ export roots) brought up to date.
   as UTF-16, `utf16_note` names that offset. In 3,000 blocks of random bytes that never happened. Big-endian Chinese text is not known as text at any offset, so it still has no note. Tests: tests/test_1223_text.py.
 - **A Windows device name with a space before its extension is refused too (2026-12-25; the "Not done" of the refused export folder's entry).** `NUL .txt` and `COM1  .x` passed the check of a file name and of each folder part. Windows 11 takes them as ordinary names, but Python's rule for Windows (ntpath.isreserved) calls them reserved, and an
   export can be copied to an older Windows. Refused on every platform, as the others are. Tests: tests/test_overnight_e.py.
+- **A job run with clock_corrected is no longer pointed at timeline (2026-12-25; the "Not done" of clock_corrected's entry).** cdexp begins its notes on such a job with "--clock-corrected: ", and notes_here answered with the call for kind timeline, whatever the kind. It now says that this is the option the job was run with. clock-changes' own "timeline --clock-corrected"
+  keeps its pointer. Tests: tests/test_r1203.py. Two other "Not done" lines, on read marks and on only-zeros in an export's records, were out of date and are corrected.

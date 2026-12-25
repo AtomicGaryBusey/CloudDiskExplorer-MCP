@@ -1135,9 +1135,14 @@ def test_program_folders_are_their_own_kind():
 def test_clock_corrected_is_translated():
     # round r1205, item 3; the words are cdexp's clock-changes note's
     note = ("in it was written on the fast clock (`timeline --clock-corrected` corrects those)")
-    assert srv._cli_words({"notes": [note]}) == [srv.CLI_WORDS["--clock-corrected"]]
-    assert "clock_corrected: true" in srv.CLI_WORDS["--clock-corrected"]
-    assert "--clock-corrected" in conftest.cdexp_ops_text()
+    assert srv._cli_words({"notes": [note]}) == [srv.CLI_WORDS["timeline --clock-corrected"]]
+    assert "clock_corrected: true" in srv.CLI_WORDS["timeline --clock-corrected"]
+    ops = conftest.cdexp_ops_text()
+    assert "timeline --clock-corrected" in ops and '"--clock-corrected: ' in ops
+    # a job that was run with the option: no pointer to another kind (hunt of the "Not done" notes, 2026-12-25)
+    ran = ["--clock-corrected: 2 stretch(es) Windows wrote on a wrong clock (clock-changes); 5 rows"]
+    assert srv._cli_words({"notes": ran}) == [srv.CLI_WORDS["--clock-corrected: "]]
+    assert "timeline" not in srv.CLI_WORDS["--clock-corrected: "]
 
 
 def test_journal_deleted_as_brings_name_taken_by():

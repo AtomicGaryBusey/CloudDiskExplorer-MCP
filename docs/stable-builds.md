@@ -102,6 +102,7 @@ Since mcp-stable-20261225 (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at e2b0426, cdexp pinned at e9a1adac, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,721 passed, 0 failed, 75 skipped (exit 0) | 6 min 9 s (the longest part) |
 | Windows 11 x64 (an Azure VM, 25H2 build 26200.10251, not an administrator, Python 3.13.14; five parts) | 1 | 10,699 passed, 0 failed, 97 skipped (each part exit 0; the same skips as the pair before) | 8 min 14 s |
+| Windows 11 ARM64 (RTX) | 2 | 10,728 passed, 0 failed, 68 skipped (exit 0; both trees clean after) | 19 min 35 s |
 
 No change of pyproject.toml or uv.lock in either half since the pair before.
 
@@ -111,6 +112,8 @@ Deployed on this Mac (by 08:41 PST): both tags good; no dependency change in eit
 server_info gave cdexp e9a1adac (dirty false) and mcp_server {tag mcp-stable-20261225b, commit e2b0426, dirty false}, carving off, no export root. To go back: mcp-stable-20261225 with stable-20261225.
 Windows 11 x64 (the laptop, reported the same morning): both tags good; no dependency change, reinstalled from the lock files; both trees clean; doctor exit 0 (23 ok, 2 missing: aws, OpenZFS; 0 warnings); server_info gave the same
 pair, dirty false; an export by a separate server process of the same install gave the expected hash (the registered server has no export root).
+Windows 11 ARM64 (RTX, 10:12 PST): both tags good; cdexp's own ci.py passed there first (8,462 passed, 0 failed, 125 skipped); doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform; server_info gave the same pair, dirty false; a volume
+indexed again and a file exported and verified, with the same hash as under the earlier pairs. Linux ARM64: asked.
 
 ### mcp-stable-20261225: 9f15b3e (named 2026-12-25, tag object 39456727)
 
