@@ -3355,7 +3355,7 @@ async def test_a_journals_wipe_renames_lead_its_status_and_every_page(call, monk
 
 @pytest.mark.parametrize("analysis,summary", [
     ("mail", {"wipe_renames": 2}), ("journal", {"wipe_renames": 0}), ("journal", {"wipe_renames": True}),
-    ("journal", {"wipe_renames": "2"}), ("journal", {}), ("journal", None)])
+    ("journal", {"wipe_renames": "2"}), ("journal", {"wipe_renames": None}), ("journal", {}), ("journal", None)])
 def test_no_wipe_renames_where_none_is_counted(analysis, summary):
     assert srv._wipe_renames(analysis, summary) == {} and srv._summary_flags(analysis, summary) == []
 

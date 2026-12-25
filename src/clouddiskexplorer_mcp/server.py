@@ -14597,10 +14597,11 @@ async def cdexp_system(
 # they were; one still running after SYSTEM_INSTALLS_WAIT is named.
 SYSTEM_INSTALLS_WAIT = 10
 SYSTEM_INSTALLS_ROOM = 8000
-SYSTEM_INSTALLS_CUT = {"commandline": 300, "packages": 120}
+SYSTEM_COMMAND_CHARS, SYSTEM_PACKAGES_CHARS = 300, 120
 SYSTEM_INSTALLS_NOTE = ("typed_installs: the package commands run outside the installer (by hand or by a script), in time "
-                        "order, from the packages job this call ran (installs_job); long command lines and package lists "
-                        "are cut, and typed_installs_left_out counts commands left out from the middle. The whole list: "
+                        "order, from the packages job this call ran (installs_job); long command lines are "
+                        "cut, a long package list gives the packages that the command names first and packages_left_out counts the "
+                        "rest, and typed_installs_left_out counts commands left out from the middle. The whole list: "
                         "cdexp_job_status with that job. Report each with its time and command line")
 SYSTEM_INSTALLS_NONE = ("installs_job is the packages job this call ran: it marked no install as typed by hand or by a "
                         "script, which its logs may not reach back to show; its rows list what is installed")
@@ -14609,6 +14610,25 @@ SYSTEM_INSTALLS_UNREAD = ("installs_job is the packages job this call ran: it ma
                           "or read its logs, before saying that nothing was installed")
 SYSTEM_INSTALLS_RUNNING = ("installs_job is the packages job this call started, not finished yet: cdexp_job_status with it "
                            "gives typed_installs, the package commands run by hand or by a script")
+
+
+def _installs_cut(entry: dict[str, Any]) -> dict[str, Any]:
+    """One typed command, its long texts cut. Round r1227 (Linux 3/3): a package list cut in its middle joined the start of one
+    package to the end of another ("build-essent[...cut]ux-libc-dev 3.13.0"): whole packages only, those that the command
+    names first, and at least one."""
+    command, packages = entry.get("commandline"), entry.get("packages")
+    out = {**entry, **({"commandline": _cut_middle(command, SYSTEM_COMMAND_CHARS)} if isinstance(command, str) else {})}
+    if not isinstance(packages, str) or len(packages) <= SYSTEM_PACKAGES_CHARS:
+        return out
+    named = set(command.split()) if isinstance(command, str) else set()
+    every = sorted(packages.split(", "), key=lambda p: p.split(" ")[0].split(":")[0] not in named)
+    kept = [_cut_middle(every[0], SYSTEM_PACKAGES_CHARS)]
+    for package in every[1:]:
+        if len(", ".join([*kept, package])) > SYSTEM_PACKAGES_CHARS:
+            break
+        kept.append(package)
+    left = len(every) - len(kept)
+    return {**out, "packages": ", ".join(kept), **({"packages_left_out": left} if left else {})}
 
 
 async def _system_installs(disk: str, volume: str) -> dict[str, Any]:
@@ -14638,8 +14658,7 @@ async def _system_installs(disk: str, volume: str) -> dict[str, Any]:
             return {**out, "installs_note": SYSTEM_INSTALLS_UNREAD if unread else SYSTEM_INSTALLS_NONE}
     except Exception:  # noqa: BLE001 - never the reason cdexp_system fails
         return {}
-    shown = [{k: _cut_middle(v, SYSTEM_INSTALLS_CUT[k]) if k in SYSTEM_INSTALLS_CUT and isinstance(v, str) else v
-              for k, v in entry.items()} for entry in listed]
+    shown = [_installs_cut(entry) for entry in listed]
     left = started.get("typed_installs_left_out") or 0
     while _size(shown) > SYSTEM_INSTALLS_ROOM:  # the first and the last commands stay
         del shown[len(shown) // 2]

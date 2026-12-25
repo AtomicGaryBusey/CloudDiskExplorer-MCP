@@ -6866,3 +6866,6 @@ export roots) brought up to date.
   on_volume, "live") with {"not_in": [true]}, which left nothing out and said nothing. where_bool_not_columns now names such a column, and where_values_seen gives its words, there and where an eq or in of true or false matched nothing
   (in was silent too). Tests: tests/test_1227_round.py (11 mutants; one showed a condition that did nothing, removed; the others caught). Not done, from the same round: cdexp_search_bytes count_only refuses recovered, and owners does not
   offer it; cdexp_system's typed_installs is cut inside a name; cdexp_flagged counts a run on @replayed apart from its base volume; browser-history's state fills a page unasked; by_folder is one level deep.
+- **cdexp_system's package lists are cut between packages (2026-12-24, r1227, all three Linux runs).** typed_installs' packages were cut in the middle of the text, which joined the start of one package to the end of another ("build-essent[...cut]ux-libc-dev
+  3.13.0"), so a version could be read on the wrong package. A long list now gives whole packages, those that the command names first, and packages_left_out counts the rest. Tests: tests/test_1227_round.py (11 mutants, all caught, one after
+  a case was added). Also a test that a journal's wipe_renames of null, which cdexp will give where nothing was renamed, makes no flag.
