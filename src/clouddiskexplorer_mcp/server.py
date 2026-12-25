@@ -9128,6 +9128,9 @@ PART_NOTE = ("leading_bytes and trailing_bytes: bytes read as part of a characte
 ODD_UTF16_NOTE = ("offset is odd: a file's UTF-16 text normally has its characters at even offsets, so this may be read "
                   "one byte out of step (wrong characters, or utf-16le and utf-16be swapped): compare a read from an "
                   "even offset")
+# Chinese or Japanese UTF-16 one byte out of step is no text at all, so auto gives its base64.
+ODD_UTF16_BYTES_NOTE = ("offset is odd, and from the next byte these bytes read as {encoding} text: read from offset {offset} "
+                        "for the text")
 END_NOTE = ("the last {left} of the bytes read begin a {what} that goes on after them: they are left for the next read, "
             "from next_offset")
 STRING_CUT_NOTE = ("the last string goes on at next_offset, where a rest shorter than strings_min_length is not listed")
@@ -9148,6 +9151,10 @@ def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, of
             found["part_note"] = PART_NOTE
         if offset % 2 and found["encoding"].startswith("utf-16") and "bom" not in found:
             found["utf16_note"] = ODD_UTF16_NOTE
+        elif offset % 2 and encoding == "auto" and found["encoding"] == "base64":
+            behind = _encode(data[1:shown], encoding, offset + 1)["encoding"]
+            if behind.startswith("utf-16"):
+                found["utf16_note"] = ODD_UTF16_BYTES_NOTE.format(encoding=behind, offset=offset + 1)
         return found
 
     encoded = {} if encoding == "strings" else encode(len(data))

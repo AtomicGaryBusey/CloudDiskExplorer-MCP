@@ -6140,8 +6140,7 @@ export roots) brought up to date.
   equivalent (tail's check of the encoding, which only saves decoding base64, hex and strings twice). Survivors found four
   missing tests and four redundant checks, which went.
   **Not done:** a file in a one-byte code page read from an offset whose first byte is 0x80 to 0xBF, with only ASCII after it, is
-  labelled utf-8 with that byte as leading_bytes: the bytes do not tell the two apart, and the hex keeps it. An odd offset into
-  UTF-16 that auto shows as base64 has no note. A slack read's own start (offset 0) is not looked at for half a character.
+  labelled utf-8 with that byte as leading_bytes: the bytes do not tell the two apart, and the hex keeps it. A slack read's own start (offset 0) is not looked at for half a character.
 - **cdexp_decode_time refuses what it read wrong (2026-12-23; hunt 2, items 2 and 5):** format local dropped a zone written in the value
   and applied utc_offset instead (09:30Z at -05:00 gave 14:30Z, "as given"): such a value is now its own error, which says how to
   read it (no format here takes one). Format dos took more than 32 bits, and a negative number, and gave years FAT cannot hold (2147,
@@ -6938,3 +6937,5 @@ export roots) brought up to date.
 - **An export says which files were read past damage (2026-12-25; the "Not done" of the damage marks' entry).** An export of a file with a sector that fails its checksum answered `verified: true` and nothing else: only the manifest's and the log's notes had cdexp's words. Now each such file has `read_past_damage` with those words, in `exported` and in its
   log record, and the count leads the result with a note. All of cdexp's sentences count: an MFT record's damage, Btrfs tree blocks and sectors, a FAT chain read from the second FAT, a floppy's data errors. They are found by their fixed beginnings, as the manifest has no column for them; the words say whether a sound copy was read. Tests:
   tests/test_1225_export_damage.py, one on a real image. **Not done:** cdexp's export route cannot say it in the job's own status; a new sentence of cdexp's needs its beginning added here.
+- **UTF-16 read one byte out of step, given as base64, names the offset that reads it (2026-12-25; the "Not done" of the page-after-page entry).** European text in UTF-16 at an odd offset still reads as UTF-16, and had a note. Chinese and Japanese text came back as base64 with none. Where auto gives base64 at an odd offset, and the same bytes from the next one read
+  as UTF-16, `utf16_note` names that offset. In 3,000 blocks of random bytes that never happened. Big-endian Chinese text is not known as text at any offset, so it still has no note. Tests: tests/test_1223_text.py.

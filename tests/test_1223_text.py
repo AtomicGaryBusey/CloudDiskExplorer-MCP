@@ -417,3 +417,20 @@ async def test_dos_takes_no_more_than_32_bits(call):
     assert last["items"][0]["local"] == "2107-12-31T23:59:58"
     full = await call("cdexp_decode_time", format="dos", values=["0xFFFFFFFF"])  # 32 bits, but no date
     assert "one 32-bit value" not in full["items"][0]["error"]
+
+
+@pytest.mark.parametrize("line", ["\u6570\u636e\u6062\u590d\u4e0e\u53d6\u8bc1\u5206\u6790\u62a5\u544a\u3002\r\n",
+                                  "\u3053\u308c\u306f\u30c6\u30b9\u30c8\u3067\u3059\u3002\u30c7\u30fc\u30bf\r\n"])
+def test_utf16_that_is_no_text_at_an_odd_offset_names_the_offset_that_reads_it(line):
+    data = (line * 40).encode("utf-16-le")
+    odd = srv._fit_bytes({}, data[41:441], "auto", 41, 4)
+    assert odd["encoding"] == "base64"
+    assert odd["utf16_note"] == srv.ODD_UTF16_BYTES_NOTE.format(encoding="utf-16le", offset=42)
+    assert srv._fit_bytes({}, data[42:442], "auto", 42, 4)["data"] == data[42:442].decode("utf-16-le")
+    assert "utf16_note" not in srv._fit_bytes({}, data[41:441], "base64", 41, 4)  # the bytes were asked for
+    assert "utf16_note" not in srv._fit_bytes({}, data[41:441], "auto", 40, 4)  # no odd offset: nothing to compare it with
+    noise = bytes((i * 167 + i * i * 13) % 256 for i in range(400))
+    assert srv._fit_bytes({}, noise, "auto", 41, 4)["encoding"] == "base64"
+    assert "utf16_note" not in srv._fit_bytes({}, noise, "auto", 41, 4)
+    page = srv._fit_bytes({}, (line * 4000).encode("utf-16-le")[1:], "auto", 1, 4)  # cut to a page, the note in its size
+    assert page["utf16_note"].endswith("read from offset 2 for the text") and srv._size(page) <= srv.PAGE_BUDGET
