@@ -330,11 +330,13 @@ def root_log(base: Path) -> Path:
     # read, is made private. The check above is of who can change it.
     from .privateroot import NotPrivate, make_private
     try:
-        changed = [make_private(path) for path in (private, opened) if path is private or path.exists()]
+        for path in (private, opened):
+            # Noted as each is changed: where the next one fails, the export is refused, and the one after it says so (RTX).
+            # A folder made here can take an access list from the root: nobody read a log in it.
+            if (path is private or path.exists()) and make_private(path) and there:
+                _log_was_shared.add(base)
     except NotPrivate as exc:
         raise _not_private(exc) from None
-    if any(changed) and there:  # a folder made here can take an access list from the root: nobody read a log in it
-        _log_was_shared.add(base)
     return log
 
 

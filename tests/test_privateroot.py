@@ -431,3 +431,21 @@ def test_a_folder_made_here_that_takes_a_grant_from_the_root_is_private_and_noth
     log = export.root_log(root)
     assert "everyone" not in subprocess.run(["ls", "-lde", str(log.parent)], capture_output=True, text=True, check=True).stdout
     assert not export.log_was_shared(root)
+
+
+def test_what_was_changed_before_a_failure_is_said_by_the_next_export(root, monkeypatch):
+    log = export.root_log(root)
+    export.append([log], [{"record": "one"}])
+    changed = []
+
+    def once(path):
+        changed.append(path.name)
+        if path.name == log.name and len(changed) == 2:
+            raise pr.NotPrivate(f"{path}: no")
+        return len(changed) == 1
+
+    monkeypatch.setattr(pr, "make_private", once)
+    with pytest.raises(export.ExportError):
+        export.root_log(root)
+    export.root_log(root)
+    assert changed == [export.PRIVATE, log.name] * 2 and export.log_was_shared(root) and not export.log_was_shared(root)
