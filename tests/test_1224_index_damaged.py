@@ -62,6 +62,8 @@ async def test_a_real_damaged_folder_is_not_built_again_where_cdexp_counts_them(
     job = built["job"]
     assert job["status"] == "done" and job["unreadable_paths"] == ["/large"]
     counted = job.get("unanswered_dirs") == 0  # a cdexp whose index job does not have it: not known
-    assert job["incomplete_note"] == (srv.INDEX_DAMAGED_NOTE if counted else srv.INDEX_INCOMPLETE_NOTE)
+    assert job["incomplete_note"] == (srv.INDEX_PART_NOTE if job.get("partial_dirs") else srv.INDEX_DAMAGED_NOTE if counted
+                                      else srv.INDEX_INCOMPLETE_NOTE)
     listed = await call("cdexp_ls", disk="damagedext", volume=volume, path="/")
-    assert listed["index_warning"] == (srv.INDEX_DAMAGED_WARNING if counted else srv.INDEX_WARNING)
+    assert listed["index_warning"] == (srv.INDEX_PART_WARNING if job.get("partial_dirs") else srv.INDEX_DAMAGED_WARNING if counted
+                                       else srv.INDEX_WARNING)

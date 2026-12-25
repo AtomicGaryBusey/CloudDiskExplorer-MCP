@@ -386,6 +386,7 @@ It was last checked against cdexp `8302027`.
 | `errors_unexpected` first on a `grep` or `yara` job, its pages and `cdexp_flagged`: files not searched to their end because of an error cdexp did not expect | `bc5b1ed7` (feature `search-errors-unexpected`; an older build names such files only in the notes) |
 | `check-volume` on XFS version 5: the checksum in each block of the volume's own structures | `f5f5a81d` (feature `check-volume-xfs`; refused without it) |
 | `damage_passed` beside a file's bytes, hash, type and matches: its own record on the volume is damaged (NTFS, Btrfs) | `9c84d85d` (feature `damage-passed`; before, `cdexp_stat`'s `entry_note` alone says it) |
+| `partial_dirs` on an index job and in later warnings: folders read in part, told apart from those not read | `9c84d85d` (feature `partial-dirs`; an older build counts both as not read) |
 | diff's results as CSV: `cdexp_export_results` and `cdexp_job_result_text` format `csv` for a diff | `ba47d8a6` (feature `diff-csv`; an older build refuses it, naming the formats it has) |
 | a job's `source_trying` (a request to the source failed and is tried again), and `cancel_requested` until a cancelled job has ended | `e4f55937` (features `job-source-trying`, `job-cancel-requested`; absent from older builds) |
 | kind `ps-history` (PowerShell's PSReadLine history: one row per command, with its program's Prefetch run times as candidates; the history has no times; `path` or every user's) | `72d88134` (feature `ps-history`) |

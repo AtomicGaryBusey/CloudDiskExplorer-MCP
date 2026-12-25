@@ -1331,6 +1331,17 @@ INDEX_DAMAGED_WARNING = ("this volume's index, as this server last saw it built 
                          "unreadable_dirs directories, which are damaged on the volume itself (none was for want of an answer from the disk's source), and "
                          "what is under them is missing. An empty folder or a missing file may be one of them. Building the index again "
                          "changes nothing: report that they could not be read")
+# cdexp 9c84d85d (partial-dirs): how many of unreadable_dirs were read, but not whole or not surely right. "What is under them is
+# missing" was said of these too, with all their names listed.
+INDEX_PART_NOTE = ("while this index was built, cdexp read unreadable_dirs directories only in part (partial_dirs: all of them; "
+                   "unreadable_paths names some, as read from the evidence): they are damaged on the volume itself. What could be read of them is in the index, "
+                   "but some of their entries can be missing or wrong. Do not build the index again for them: it would change nothing. "
+                   "Report that they were read in part")
+INDEX_PART_WARNING = ("this volume's index, as this server last saw it built (index_job), has unreadable_dirs directories that cdexp read only in "
+                      "part (partial_dirs: all of them): they are damaged on the volume itself, and some of their entries can be missing or wrong. "
+                      "Building the index again changes nothing: report that they were read in part")
+PARTIAL_DIRS_NOTE = ("partial_dirs: how many of unreadable_dirs were read in part. What could be read of those is in the index, and some of "
+                     "their entries can be missing or wrong; only of the others is everything missing")
 INDEX_SEEN_NOTE = ("cdexp's build log named directories it could not read, and this server saw them in the job's "
                    "messages while it followed the job: they are missing from the index. A message shown between two "
                    "of this server's reads of the job is not seen, so there can be more")
@@ -1385,9 +1396,10 @@ NOT_READ_NOTE = ("this directory is one cdexp could not read while it built the 
                  "because it was not read, not because it is empty")
 # cdexp cf7d9d60 (feature fat-damaged-folders): a FAT or exFAT folder damaged in one place lists the rest of itself, and is
 # still among the folders not read: cdexp's why then starts "in part: ".
-UNREAD_IN_PART = f"; this directory{UNREAD_OPEN}in part: "  # after cdexp's note on an exFAT folder, where it gives one
+UNREAD_IN_PART = (f"; this directory{UNREAD_OPEN}in part: ",  # after cdexp's note on an exFAT folder, where it gives one
+                  "; this directory was read in part when the index was built (")  # its words since 9c84d85d (partial-dirs)
 NOT_READ_PART_NOTE = ("a part of this directory could not be read when the index was built (cdexp's note says what was found "
-                      "there): the entries listed are from the rest of it, and those the damaged part held are missing, so a "
+                      "there): the entries listed are what could be read of it, and those the damaged part held can be missing or wrong, so a "
                       "name not listed may have been there. Where the damage is on the volume itself, building the index "
                       "again gives the same")
 _index_jobs: dict[str, dict[str, Any]] = {}  # tagged job ID -> what its messages said (an older cdexp)
@@ -1619,7 +1631,7 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     seen = _index_jobs.setdefault(str(job.get("id")), {"paths": [], "count": 0})
     while len(_index_jobs) > INDEX_JOBS_KEPT:
         _index_jobs.pop(next(iter(_index_jobs)))
-    reported, damaged = job.get("incomplete") is True, False
+    reported, damaged, partial = job.get("incomplete") is True, False, 0
     if reported:
         count = _number(job.get("unreadable_dirs"))
         paths = [_visible(_scrub(p))[:UNREADABLE_PATH_CHARS] for p in job.get("unreadable_paths") or []
@@ -1629,6 +1641,7 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
         # source_failures is no sign of it (a volume listed before the build, its reads failed then).
         damaged = (job.get("status") == "done" and _count_of(job, "unanswered_dirs") == 0
                    and job.get("source_failures") is None)
+        partial = min(_count_of(job, "partial_dirs") or 0, problems)
     else:
         message = job.get("message")
         if isinstance(message, str):
@@ -1660,7 +1673,8 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
             _index_newest[key] = finished
             if problems:
                 _incomplete[key] = {"index_job": job["id"], "unreadable_dirs": problems, "paths": paths,
-                                    **({"damaged": True} if damaged else {})}
+                                    **({"damaged": True} if damaged else {}),
+                                    **({"partial_dirs": partial} if partial else {})}
             else:
                 _incomplete.pop(key, None)  # built again since, cleanly
             _prefetch_cleared.discard(key)
@@ -1674,7 +1688,9 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     if not problems:
         return stopped
     return {"incomplete": True, "unreadable_dirs": problems, "unreadable_paths": paths,
-            "incomplete_note": INDEX_DAMAGED_NOTE if damaged else INDEX_INCOMPLETE_NOTE, **({} if reported else {"seen_note": INDEX_SEEN_NOTE}),
+            "incomplete_note": (INDEX_PART_NOTE if damaged and partial == problems else INDEX_DAMAGED_NOTE if damaged
+                                else INDEX_INCOMPLETE_NOTE),
+            **({"partial_dirs_note": PARTIAL_DIRS_NOTE} if partial else {}), **({} if reported else {"seen_note": INDEX_SEEN_NOTE}),
             **stopped}
 
 
@@ -1684,12 +1700,12 @@ ETC_DOUBT_NOTE = ("this index may not have read /etc ({why}): an absence here ca
 
 
 ETC_UNREAD_WHY = "/etc lies in a folder the build could not read, so it is missing from the index"
-FIND_NOT_READ_NOTE = ("cdexp says a folder its index build could not read could hold matches (not_read; cdexp's note "
-                      "names the folders): what it holds is missing from the index, so this list may not be all of "
+FIND_NOT_READ_NOTE = ("cdexp says a folder its index build could not read, or read only in part, could hold matches (not_read; cdexp's "
+                      "note names the folders): what it holds, or some of it, is missing from the index, so this list may not be all of "
                       "them. Rebuild the index with cdexp_index_volume rebuild: true before taking it as whole"
                       + REBUILD_AGAIN)
-FIND_NOT_READ_NONE = ("cdexp says a folder its index build could not read could hold matches (not_read; cdexp's note "
-                      "names the folders): what it holds is missing from the index, so no match here is not an "
+FIND_NOT_READ_NONE = ("cdexp says a folder its index build could not read, or read only in part, could hold matches (not_read; cdexp's "
+                      "note names the folders): what it holds, or some of it, is missing from the index, so no match here is not an "
                       "absence from the volume. Rebuild the index with cdexp_index_volume rebuild: true before taking "
                       "it as one"
                       + REBUILD_AGAIN)
@@ -1877,7 +1893,9 @@ SYSTEM_UNREAD_NOTE = ("not_read: a folder this answer needs ({what}) is, or may 
                       + REBUILD_AGAIN)
 UNREAD_WHAT = {"windows": "Windows' System32\\config, which holds the registry hives",
                "macos": "one of the macOS system's own folders"}
-_UNREAD_FOLDERS = re.compile(r"([0-9]{1,9}) folder\(s\) under the volume could not be read when the index was built")
+# Since cdexp 9c84d85d "A folder(s) ... could not be read and B were read in part when", or "B folder(s) ... were read in part when".
+_UNREAD_FOLDERS = re.compile(r"([0-9]{1,9}) folder\(s\) under the volume (?:could not be read(?: and ([0-9]{1,9}) were read in part)?"
+                             r"|were read in part) when the index was built")
 
 
 def _unread_count(disk: str, volume: str, headers: Any) -> int | None:
@@ -1887,7 +1905,7 @@ def _unread_count(disk: str, volume: str, headers: Any) -> int | None:
     if known is not None:
         return known["unreadable_dirs"]
     said = _UNREAD_FOLDERS.match(unquote(str(headers.get("X-Cdexp-Note") or ""))) if headers is not None else None
-    return int(said[1]) if said else None
+    return int(said[1]) + int(said[2] or 0) if said else None
 
 
 def _current_system(finding: Any) -> bool:
@@ -1958,8 +1976,12 @@ def _index_gaps_warning(disk: str, volume: str, path: str | None = None) -> dict
             return {}
         return {"index_warning": PREFETCH_STOPPED_CLEARED if (disk, volume) in _prefetch_cleared
                 else PREFETCH_STOPPED_WARNING, "index_job": stopped}
-    out: dict[str, Any] = {"index_warning": INDEX_DAMAGED_WARNING if known.get("damaged") else INDEX_WARNING_CLEARED if known.get("index_job_cleared") else INDEX_WARNING,
-                           "index_job": known["index_job"], "unreadable_dirs": known["unreadable_dirs"]}
+    partial = known.get("partial_dirs")
+    whole = partial == known["unreadable_dirs"]  # none of them was left out whole
+    out: dict[str, Any] = {"index_warning": (INDEX_PART_WARNING if known.get("damaged") and whole else INDEX_DAMAGED_WARNING if known.get("damaged")
+                                             else INDEX_WARNING_CLEARED if known.get("index_job_cleared") else INDEX_WARNING),
+                           "index_job": known["index_job"], "unreadable_dirs": known["unreadable_dirs"],
+                           **({"partial_dirs": partial, "partial_dirs_note": PARTIAL_DIRS_NOTE} if partial else {})}
     if path is not None and any(_same_path(path, p) for p in known["paths"]):
         out["not_read"], out["not_read_note"] = True, NOT_READ_NOTE
     return out
@@ -3788,7 +3810,7 @@ async def cdexp_ls(
         out["not_read"] = True
     elif unread is None and not out.get("not_read"):  # backlog item 49: a cut note, no flag
         out["not_read"], out["not_read_note"] = None, NOTE_CUT_UNREAD
-    if out.get("not_read") and note and UNREAD_IN_PART in f"; {unquote(note)}":
+    if out.get("not_read") and note and any(words in f"; {unquote(note)}" for words in UNREAD_IN_PART):
         out["not_read_note"] = NOT_READ_PART_NOTE
     # Review of the 2026-11-12 backlog work: deleted "only" counts the deleted rows it found, which are short of all of
     # them where cdexp capped the slack names or could not read them; and a folder the index build could not read

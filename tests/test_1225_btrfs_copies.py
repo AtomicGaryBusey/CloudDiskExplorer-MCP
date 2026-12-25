@@ -34,6 +34,11 @@ async def test_what_a_damaged_tree_block_leaves_known_is_said(call, cdexp_env, t
     built = await call("cdexp_index_volume", disk=name, volume="0", wait_seconds=120)
     notes = (await call("cdexp_volume_info", disk=name, volume="0")).get("notes") or []
     found = await call("cdexp_find", disk=name, volume="0", pattern="*ello.txt")
+    if copies == 2 and "partial_dirs" in built["job"]:
+        assert built["job"]["partial_dirs"] == 3 and built["job"]["incomplete_note"] == srv.INDEX_PART_NOTE
+        assert found["index_warning"] == srv.INDEX_PART_WARNING and found["partial_dirs"] == 3
+        root = await call("cdexp_ls", disk=name, volume="0", path="/")
+        assert root["not_read_note"] == srv.NOT_READ_PART_NOTE and len(root["entries"]) == 5
     entry = (await call("cdexp_stat", disk=name, volume="0", path="/dir/nested.txt"))["entry"]
     said = "damaged in the first copy and read from another" if copies == 1 else "damaged in every copy"
     for lines in (built.get("problems") or [], notes):

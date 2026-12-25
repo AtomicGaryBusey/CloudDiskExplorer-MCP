@@ -24,9 +24,9 @@ async def test_a_folder_read_in_part_says_so(call, cdexp_env, tmp_path):
     path.write_bytes(image)
     subprocess.run([str(CDEXP), "add", "fatpart", str(path)], env=cdexp_env, check=True, capture_output=True)
     built = await call("cdexp_index_volume", disk="fatpart", volume="0", wait_seconds=60)
-    assert built["job"]["unreadable_paths"] == ["/"] and "one read in part" in built["job"]["incomplete_note"]
+    assert built["job"]["unreadable_paths"] == ["/"] and "read in part" in built["job"]["incomplete_note"]
     out = await call("cdexp_ls", disk="fatpart", volume="0", path="/")
-    assert "README.TXT" in [e["name"] for e in out["entries"]] and "(in part: " in out["note"]
+    assert "README.TXT" in [e["name"] for e in out["entries"]] and "in part" in out["note"]
     assert out["not_read"] is True and out["not_read_note"] == srv.NOT_READ_PART_NOTE and out["total_at_least"] is True
     srv._incomplete.clear()  # a server that did not see the build
     assert (await call("cdexp_ls", disk="fatpart", volume="0", path="/"))["not_read_note"] == srv.NOT_READ_PART_NOTE
@@ -38,6 +38,11 @@ async def test_a_folder_read_in_part_says_so(call, cdexp_env, tmp_path):
     ("another note; this directory could not be read when the index was built (in part: x): y", "1", True),
     ("this directory could not be read when the index was built (timeout; in part: x): y", "1", False),
     ("/this directory could not be read when the index was built (in part: x): y", "1", False),  # a folder's own name
+    # its words since cdexp 9c84d85d (partial-dirs)
+    ("this directory was read in part when the index was built (x): some of its entries can be missing", "1", True),
+    ("another note; this directory was read in part when the index was built (x): y", "1", True),
+    ("this directory was read in part when the index was built (x): y", "0", False),
+    ("/this directory was read in part when the index was built (x): y", "1", False),
     (None, "1", False)])
 async def test_only_cdexps_own_words_on_this_folder_count(call, monkeypatch, note, flag, said):
     async def get(*segments, **kwargs):
