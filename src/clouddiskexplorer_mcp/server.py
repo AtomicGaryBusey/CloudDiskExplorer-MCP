@@ -8910,10 +8910,12 @@ DAMAGE_NOTES = {"damage_passed": DAMAGE_PASSED_NOTE, "second_copy_read": SECOND_
                 "sectors_unchecked": SECTORS_UNCHECKED_NOTE}
 _SECTORS_SAID = (r"(?:at least )?[0-9]+ of the sectors read of this file {} "
                  r"\(logical address 0x[0-9a-f]+(?:, 0x[0-9a-f]+)*(?: and [0-9]+ more)?\)")
+# Of one sector, a cdexp after e9a1adac says "is", "was" and "has" (its session's words of 2026-12-25).
 SECTORS_SAID = {
     "second_copy_read": re.compile(_SECTORS_SAID.format(
-        "are damaged in the first copy and were read from another, which is sound")),
-    "sectors_unchecked": re.compile(_SECTORS_SAID.format("have no checksum that could be read, so they were not checked"))}
+        "(?:are damaged in the first copy and were|is damaged in the first copy and was) read from another, which is sound")),
+    "sectors_unchecked": re.compile(_SECTORS_SAID.format(
+        "(?:have no checksum that could be read, so they were|has no checksum that could be read, so it was) not checked"))}
 
 
 def _damage_passed(told: dict[str, str]) -> dict[str, Any]:

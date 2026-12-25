@@ -27,12 +27,18 @@ def _sectors(what, count="3", places="0xd05000, 0xd06000 and 1 more"):
 MENDED = _sectors("are damaged in the first copy and were read from another, which is sound")
 UNCHECKED = _sectors("have no checksum that could be read, so they were not checked", "at least 1", "0xd05000")
 WRONG = _sectors("fail their checksum in every copy there is: the bytes there are damaged or were changed outside the file system")
+# and what a later cdexp says of one sector
+MENDED_1 = _sectors("is damaged in the first copy and was read from another, which is sound", "1", "0xd05000")
+UNCHECKED_1 = _sectors("has no checksum that could be read, so it was not checked", "1", "0xd05000")
+WRONG_1 = _sectors("fails its checksum in every copy there is: the bytes there are damaged or were changed outside the file system",
+                   "1", "0xd05000")
 LED = ("2 of the tree blocks that say what this file holds and where are damaged in every copy (logical address 0x1, 0x2): its "
        "size and contents can be wrong")
 
 
 @pytest.mark.parametrize("words, marks", [
     (MENDED, ["second_copy_read"]), (UNCHECKED, ["sectors_unchecked"]), (WRONG, ["damage_passed"]),
+    (MENDED_1, ["second_copy_read"]), (UNCHECKED_1, ["sectors_unchecked"]), (WRONG_1, ["damage_passed"]),
     (f"{MENDED}; {UNCHECKED}", ["second_copy_read", "sectors_unchecked"]),
     (f"{WRONG}; {MENDED}", ["damage_passed", "second_copy_read"]), (f"{LED}; {MENDED}", ["damage_passed", "second_copy_read"]),
     (MENDED + "; something else is wrong", ["damage_passed", "second_copy_read"]),
@@ -142,6 +148,7 @@ async def test_damage_found_after_the_headers_went_is_asked_for(call, monkeypatc
     base = 1 if tool == "cdexp_hash_files" else 0  # its own question before the download
     assert await marks(WRONG) == ["damage_passed"] and asked.count("entry") == base + 1
     assert await marks(f"another thing; {MENDED}") == ["second_copy_read"]
+    assert await marks(WRONG_1) == ["damage_passed"] and await marks(MENDED_1) == ["second_copy_read"]
     assert await marks(f"{WRONG}; {MENDED}", header=MENDED) == ["damage_passed", "second_copy_read"]  # more than the header said
     assert await marks("sectors of more than 9 files fail their checksum: whether this file has any is no longer known; read it again") \
         == ["damage_passed"]
