@@ -15438,19 +15438,24 @@ def _protected(name: Any, key_parts: list[str] | None) -> bool:
 
 
 REG_VALUE_CHARS = 2048  # characters of a value's data or decoded text shown where other values share the page
+# Round r1228 (W10, three runs of three): a certificate kept twice, as stored and as Java text, was cut only after it had
+# filled its subkey's share, and 6 of the subkey's 160 values were shown. Long values are cut first, and shorter where
+# the subkey's values still do not all fit.
+REG_VALUE_CHARS_TIGHT = 256
 REG_VALUE_CUT_NOTE = ("this value's long data or text was cut where other values share the page (data_cut names which); "
                       "data_bytes is the data's size, and read_call reads it with more room: whole where it fits "
                       "there, else its first part and how to read on")
 
 
-def _cut_registry_value(value: Any, arguments: dict[str, Any]) -> Any:
+def _cut_registry_value(value: Any, arguments: dict[str, Any], chars: int = REG_VALUE_CHARS) -> Any:
     if not isinstance(value, dict):
         return value
-    cut = [k for k in ("data", "utf16_text", "text") if isinstance(value.get(k), str) and len(value[k]) > REG_VALUE_CHARS]
+    cut = [k for k in ("data", "java_data", "utf16_text", "text")
+           if isinstance(value.get(k), str) and len(value[k]) > chars]
     if not cut:
         return value
     size = {"data_bytes": _registry_data(value)[2]} if "data" in cut else {}
-    return {**value, **{k: value[k][:REG_VALUE_CHARS] + CELL_CUT_MARK for k in cut}, **size, "data_cut": cut,
+    return {**value, **{k: value[k][:chars] + CELL_CUT_MARK for k in cut}, **size, "data_cut": cut,
             "data_cut_note": REG_VALUE_CUT_NOTE, "read_call": {"tool": "cdexp_registry", "arguments": arguments}}
 
 
@@ -15502,10 +15507,10 @@ def _text_room(text: str, room: int) -> str:
 
 
 def _registry_part(value: dict[str, Any], offset: int, room: int, call: dict[str, Any] | None, place: int,
-                   short: bool = False, unordered: bool = False) -> dict[str, Any]:
+                   short: int = 0, unordered: bool = False) -> dict[str, Any]:
     """The part of a value's data from byte `offset` that fits `room`, with how to read on: call, the arguments that
     read this value alone, or None for a subkey's value, whose key is evidence (read_on then: its place). short: the
-    value shares the page, so at most REG_VALUE_CHARS of it. What is read from the data's start (utf16_text, a time)
+    value shares the page, so at most that many characters of it (0: it does not). What is read from the data's start (utf16_text, a time)
     comes with the first part only."""
     out = {k: v for k, v in value.items() if k != "data" and (not offset or k in ("name", "type", "java_name",
                                                                                   "case_duplicate"))}
@@ -15513,7 +15518,7 @@ def _registry_part(value: dict[str, Any], offset: int, room: int, call: dict[str
     for key, text in out.items():
         if isinstance(text, str):
             kept = _text_room(text, REG_NAME_ROOM if key in ("name", "java_name") else
-                              REG_VALUE_CHARS - len(CELL_CUT_MARK))
+                              (short or REG_VALUE_CHARS) - len(CELL_CUT_MARK))
             if kept != text:
                 out[key] = kept + CELL_CUT_MARK
                 cut.append(key)
@@ -15532,7 +15537,7 @@ def _registry_part(value: dict[str, Any], offset: int, room: int, call: dict[str
                data_part_note=REG_PART_NOTE + REG_PART_HOW["subkey"] + (REG_PART_TEXT if form == "text" else ""))
     left = max(REG_PART_MIN, room - _size(_with_display(out)))
     if short:
-        left = min(left, REG_VALUE_CHARS)
+        left = min(left, short)
     if form == "hex":
         out["data"] = body[2 * offset:2 * (offset + left // 2)]
         shown = len(out["data"]) // 2
@@ -15560,7 +15565,7 @@ def _registry_part(value: dict[str, Any], offset: int, room: int, call: dict[str
 
 
 def _fit_values(shown: list[Any], values: list[Any], room: int, places: list[int],
-                call: Callable[[int], dict[str, Any]] | None, short: bool, unordered: bool = False) -> list[Any]:
+                call: Callable[[int], dict[str, Any]] | None, short: int, unordered: bool = False) -> list[Any]:
     """The leading values that fit the page (shown: as cut for it; values: whole), one too large for it alone as its
     first part. places: each value's place in its key; call: _registry_part's for the value there."""
     out: list[Any] = []
@@ -15726,12 +15731,13 @@ REG_CASE_FEATURE = "registry-case-duplicates"  # cdexp a826212: exact names firs
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
                          names: set[str] | None, folded: Counter[str],
                          base: list[str] | None = None, unordered: bool = False,
-                         exact: bool = False, share: int = PAGE_BUDGET // 8, alone: bool = False) -> dict[str, Any]:
+                         exact: bool = False, share: int = PAGE_BUDGET // 8,
+                         alone: dict[str, Any] | None = None) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
     page. A subkey that cannot be read gets its own values_error; cdexp's own failures (FATAL) end the call.
     `folded` counts the key's subkey names in each of their case foldings (_name_folds). `base`: the key's names
     from the root, with cdexp declaring registry-segments, so that a subkey is named exactly, / or \\ in it too.
-    alone: no other subkey shares the page."""
+    alone: the arguments that read this subkey alone, or None where no other subkey shares the page."""
     name = str(subkey.get("name", ""))
     if base is None and ("/" in name or "\\" in name):
         return {**subkey, "values_error": REG_SUBKEY_NOTES["slash"]}
@@ -15752,7 +15758,16 @@ async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: di
     placed = [(i, _registry_value(v, parts)) for i, v in enumerate(data.get("values", []))
               if names is None or str(v.get("name", "")).casefold() in names]
     values = [v for _, v in placed]
-    shown = _fit_values(values, values, share, [i for i, _ in placed], None, not alone or len(values) > 1, unordered)
+    # Round r1219, item 3 (W10 r1: a subkey's certificate filled a 15 KB page): a long value is cut where other subkeys
+    # share the page, its read_call reading this subkey alone. One too large for the share comes as its first part, with
+    # its place (_fit_values).
+    for chars in (REG_VALUE_CHARS, REG_VALUE_CHARS_TIGHT):
+        fitted = values if alone is None else [
+            v if _size(v) > share else _cut_registry_value(v, alone, chars) for v in values]
+        shown = _fit_values(fitted, values, share, [i for i, _ in placed], None,
+                            chars if alone is not None or len(values) > 1 else 0, unordered)
+        if len(shown) == len(values):
+            break
     out = {**subkey, "values_total": len(values), "values": shown}
     if len(shown) < len(values) or any(v.get("next_data_offset") is not None for v in shown):
         out["values_note"] = REG_SUBKEY_NOTES["cut"]
@@ -15855,34 +15870,31 @@ async def cdexp_registry(
         # alone (its read_call, below) has the subkeys' whole room (two thirds of the page).
         # (Four fifths of it: nested one level deeper, the values' indentation adds to their size in the page.)
         share = max(PAGE_BUDGET // 8, PAGE_BUDGET * 2 // 3 // max(1, len(listed[:REG_SUBKEY_VALUES_MAX])) * 4 // 5)
-        for subkey in listed[:REG_SUBKEY_VALUES_MAX]:
+        # Round r1216, item 12: two runs met a cut subkey with no ready call. Each gets one: this call's own
+        # arguments with the subkey's place (never its name, which is evidence) and limit 1.
+        def alone(at: int) -> dict[str, Any] | None:
+            return None if len(listed) == 1 else {
+                "disk": disk, "volume": volume, "hive": hive,
+                **({"segments": list(segments)} if segments is not None else {"key": key}),
+                "subkey_values": True, "subkey_offset": subkey_offset + at, "limit": 1,
+                **({"value_names": list(value_names)} if value_names is not None else {}),
+                **({"out_of_sequence": True} if out_of_sequence else {})}
+        for at, subkey in enumerate(listed[:REG_SUBKEY_VALUES_MAX]):
             if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
                 stopped = "max_seconds"
                 break
             try:
                 read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base,
-                                                 out_of_sequence, exact, share, len(listed) == 1))
+                                                 out_of_sequence, exact, share, alone(at)))
             except CdexpApiError as exc:
                 if exc.code != SOURCE_WAITING or not read:  # none read: the call's error, with its note
                     raise
                 stopped = SOURCE_WAITING  # backlog items 18 and 22: the page ends at the last subkey read
                 waited.refused(exc)
                 break
-        # Round r1216, item 12: two runs met a cut subkey with no ready call. Each gets one: this call's own
-        # arguments with the subkey's place (never its name, which is evidence) and limit 1.
-        if len(listed) > 1:
-            for at, entry in enumerate(read):
-                alone = {"disk": disk, "volume": volume, "hive": hive,
-                         **({"segments": list(segments)} if segments is not None else {"key": key}),
-                         "subkey_values": True, "subkey_offset": subkey_offset + at, "limit": 1,
-                         **({"value_names": list(value_names)} if value_names is not None else {}),
-                         **({"out_of_sequence": True} if out_of_sequence else {})}
-                if entry.get("values_note") == REG_SUBKEY_NOTES["cut"]:
-                    entry["read_call"] = {"tool": "cdexp_registry", "arguments": alone}
-                # Round r1219, item 3 (W10 r1: a subkey's certificate filled a 15 KB page): a subkey's long value is
-                # cut where other subkeys share the page, its read_call reading that subkey alone.
-                if isinstance(entry.get("values"), list):
-                    entry["values"] = [_cut_registry_value(v, alone) for v in entry["values"]]
+        for at, entry in enumerate(read):
+            if len(listed) > 1 and entry.get("values_note") == REG_SUBKEY_NOTES["cut"]:
+                entry["read_call"] = {"tool": "cdexp_registry", "arguments": alone(at)}
         listed = read
     # With each subkey's values, the subkeys take most of the page and the key's own values less.
     page_subkeys = _fit(listed, PAGE_BUDGET * 2 // 3 if subkey_values else PAGE_BUDGET // 3)
@@ -15901,7 +15913,7 @@ async def cdexp_registry(
     else:
         page_values = _fit_values(shown_values, whole_values, PAGE_BUDGET // 6 if subkey_values else PAGE_BUDGET // 2,
                                   list(range(value_offset, value_offset + len(whole_values))), value_call,
-                                  len(whole_values) > 1)
+                                  REG_VALUE_CHARS if len(whole_values) > 1 else 0)
     end_s, end_v = subkey_offset + len(page_subkeys), value_offset + len(page_values)
     out = {"_untrusted": UNTRUSTED, **{k: v for k, v in data.items() if k not in ("subkeys", "values")},
            "subkeys_total": len(subkeys),
