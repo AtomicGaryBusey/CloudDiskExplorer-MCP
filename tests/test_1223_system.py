@@ -617,7 +617,7 @@ def _fill(monkeypatch):
 
     filled = {
         **{n: pair(lambda d: (d, "0")) for n in (
-            "_search_pace", "_nonzero_pace", "_probed_pace", "_file_seconds", "_files_run", "_files_probed", "_lnk_pace",
+            "_search_pace", "_nonzero_pace", "_mft_pace", "_probed_pace", "_file_seconds", "_files_run", "_files_probed", "_lnk_pace",
             "_journal_pace", "_unpaired_seen", "_index_newest")},
         **{n: pair(lambda d: (1, d, "0")) for n in ("_exfat_bitmap", "_ranges", "_clock_affected", "_typed_documents",
                                                     "_probe_failed")},

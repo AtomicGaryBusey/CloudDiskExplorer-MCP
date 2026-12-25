@@ -438,6 +438,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_journal_looked", set())
     monkeypatch.setattr(srv, "_replayed_views", {})
     monkeypatch.setattr(srv, "_nonzero_pace", {})
+    monkeypatch.setattr(srv, "_mft_pace", {})
     monkeypatch.setattr(srv, "_paces_seen", set())
     monkeypatch.setattr(srv, "_raw_messages", {})
     monkeypatch.setattr(srv, "_lnk_wide_default", [])  # cdexp f837fded seen (round r1203 asks)  # the raw message _time_left parses (backlog item 72)

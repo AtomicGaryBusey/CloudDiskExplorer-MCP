@@ -11756,6 +11756,29 @@ def _keep_nonzero_pace(job: dict[str, Any], summary: Any, bytes_known: bool = Fa
         del _nonzero_pace[next(iter(_nonzero_pace))]
 
 
+# The same for a finished mft-search, which reads the whole volume and does more with each block: only for its own refusal.
+_mft_pace: dict[tuple[str, str], tuple[float, float]] = {}  # (disk, volume) -> (bytes a second, finished)
+
+
+def _keep_mft_pace(job: dict[str, Any], summary: Any, waits_known: bool = False) -> None:
+    """A finished mft-search's pace: its summary's bytes_read (what its image never stored is not in it) over its time.
+    None from one that stopped short, was cancelled, was too short to measure, or whose reads failed or waited long."""
+    started, finished = _number(job.get("started")), _number(job.get("finished"))
+    disk, volume = job.get("disk"), job.get("volume")
+    if not (job.get("status") == "done" and isinstance(disk, str) and isinstance(volume, str) and volume
+            and isinstance(summary, dict) and started is not None and finished is not None):
+        return
+    read, spent = summary.get("bytes_read"), finished - started
+    if (not isinstance(read, int) or read < PACE_MIN_BYTES or spent < PACE_MIN_SECONDS
+            or summary.get("stopped", "") is not None or _pace_spoiled(job, summary, spent, waits_known)):
+        return
+    kept = _mft_pace.get((disk, volume))
+    if kept is None or finished > kept[1]:
+        _mft_pace[(disk, volume)] = (read / spent, finished)
+        while len(_mft_pace) > NONZERO_PACE_KEPT:
+            del _mft_pace[next(iter(_mft_pace))]
+
+
 def _nonzero_read_pace(disk: str, volume: str | None) -> float | None:
     """A finished nonzero-map job's pace on this volume as a raw search may use it (backlog item 33): only where at
     least PACE_NONZERO_MIN of what it read was not zero, held to SEARCH_SCAN_RATE; None otherwise."""
@@ -19862,10 +19885,11 @@ async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any], kind
     if size is None or size - start <= COST_LARGE:
         return None
     left = size - start
-    mapped = _nonzero_pace.get((disk, volume))  # backlog item 33: its own pace first, whatever share was zero
+    own = _mft_pace.get((disk, volume)) if kind == "mft-search" else None
+    mapped = own or _nonzero_pace.get((disk, volume))  # backlog item 33: its own pace first, whatever share was zero
     measured = _pace(disk, volume)
     rate = mapped[0] if mapped else measured or SEARCH_NETWORK_RATE
-    pace = (f"at {rate / 1e6:.2f} MB/s, the pace an earlier nonzero-map job here read this volume at" if mapped
+    pace = (f"at {rate / 1e6:.2f} MB/s, the pace an earlier {'mft-search' if own else 'nonzero-map'} job here read this volume at" if mapped
             else f"at {rate / 1e6:.2f} MB/s, the pace measured on this volume by an earlier raw search here" if measured
             else f"at {rate / 1e6:.2f} MB/s, a typical pace over a network")
     return WHOLE_READ_REFUSED[kind][1].format(left=left, gib=left / (1 << 30), when=_minutes(left / rate / 60), pace=pace)
@@ -25252,7 +25276,7 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
     gui are kept: they are the new disk's (see _know_disk). The record of runs and offers is _retire_runs'."""
     _forget_index_facts(disk)
     _forget_places((_exfat_bitmap, _ranges, _clock_affected, _typed_documents), 1, disk)
-    _forget_places((_search_pace, _nonzero_pace, _probed_pace, _file_seconds, _files_run, _files_probed, _lnk_pace,
+    _forget_places((_search_pace, _nonzero_pace, _mft_pace, _probed_pace, _file_seconds, _files_run, _files_probed, _lnk_pace,
                     _journal_pace), 0, disk)
     _forget_places((_probe_failed, _entry_pages), 1, disk)
     _prefetch_pace.pop(disk, None)
@@ -25482,16 +25506,18 @@ async def _index_refusal(disk: str, volume: str, rebuild: bool) -> str | None:
     return refused + INDEX_BESIDE_REFUSED if refused else None
 
 
-PACED_KINDS = frozenset({"nonzero-map", "prefetch", "lnk", "journal"})  # the kinds whose finished job's time is kept as a pace
+PACED_KINDS = frozenset({"nonzero-map", "mft-search", "prefetch", "lnk", "journal"})  # the kinds whose finished job's time is kept as a pace
 
 
 async def _keep_paces(job: dict[str, Any], page: dict[str, Any], partial: bool) -> None:
-    """A finished job's own pace (nonzero-map, prefetch, lnk), kept under each pace's rules, from its status (job) and
+    """A finished job's own pace (PACED_KINDS), kept under each pace's rules, from its status (job) and
     a page of its result (page: its summary and total)."""
     analysis = job.get("analysis")
     if analysis == "nonzero-map":
         _keep_nonzero_pace(job, page.get("summary"), await _declared(NONZERO_BYTES_READ_FEATURE),
                            await _declared(OUTAGE_WAITED_FEATURE))  # items 33, 44: a map done only, never cancelled
+    elif analysis == "mft-search":
+        _keep_mft_pace(job, page.get("summary"), await _declared(OUTAGE_WAITED_FEATURE))
     elif analysis == "prefetch" and not partial:  # a cancelled job's time a file is not the whole run's
         _keep_prefetch_pace(job, page.get("total"), page.get("summary"),  # repeated runs (2026-11-03), item 2
                             await _declared(OUTAGE_WAITED_FEATURE))  # backlog item 44
@@ -28657,7 +28683,7 @@ def _forget_offers_covered(generation: str, known: list[KnownRun]) -> None:
 def _forget_jobs(tagged: set[str]) -> None:
     """Drop what this server keeps of cleared jobs (tagged IDs), in every per-job memory.
 
-    Backlog item 43: the paces kept from finished jobs (_prefetch_pace, _lnk_pace, _nonzero_pace, and the search paces)
+    Backlog item 43: the paces kept from finished jobs (_prefetch_pace, _lnk_pace, _nonzero_pace, _mft_pace and the search paces)
     are kept. Each is a fact about the disk and volume (how fast this source reads), not about the job: it stays as
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
     for memory in (_index_jobs, _runs, _jobs_started, _job_options, _no_rows_seen, _flag_checked, _results_read, _typed_given, _rows_here_given, _rows_here_picked,
