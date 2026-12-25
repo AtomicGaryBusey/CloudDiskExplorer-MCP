@@ -81,6 +81,42 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261224d: e8ade9f (named 2026-12-24, tag object f0749224)
+
+cdexp: `stable-20261224d` (46a4f212, tag object 911b47f4).
+
+Since mcp-stable-20261224c (each with its reasons and tests in docs/history.md):
+- **A file partly on sectors that the image's acquisition could not read says so** (never_read), beside its bytes, hash, type and search matches; a diff calls such a file undetermined. The help names what cannot be marked.
+- An index build that cdexp did not use keeps what is known of the one in use.
+- A deleted NTFS file whose clusters another deleted file names says that they can be the other's.
+- Each carved file is hashed again and logged, where carving is on.
+- cdexp_search_bytes with count_only and owners names the files of the first matches.
+- exif refused over one user's folder offers that user's picture folders.
+- Mail with no `date` says where its time is; a filter for no linked_logon says what it left out; a match with a job of 0 rows is not offered.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at e8ade9f, cdexp pinned at 46a4f212, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,476 passed, 0 failed, 75 skipped (exit 0) | 6 min 47 s (the longest part) |
+| Windows 11 x64 (an Azure VM, 25H2 build 26200.10251, not an administrator, Python 3.13.14; five parts) | 1 | 10,450 passed, 0 failed, 101 skipped (each part exit 0) | 7 min 52 s |
+| Windows 11 ARM64 (RTX; the whole suite) | 2 | 10,479 passed, 0 failed, 72 skipped (exit 0) | 17 min 37 s |
+| Linux ARM64 (ZGX; the whole suite) | 2 | 10,468 passed, 0 failed, 83 skipped | 13 min 45 s |
+
+Known in this build: tests/test_r1110.py::test_clearing_the_index_job_marks_its_prefetch_warning can fail where tests/test_carve.py ran earlier in the same process. The fault is in the tests (fixed in 6bc00f4), not in the server.
+Four live tests skip on Windows, since the wrapper they start is a shell script. For users: NTFS volumes with deleted files are indexed again at their first use, and hashset and bookmarks give no hash for a file on sectors nobody
+read; a remote image in many parts keeps up to 256 MiB in memory for each part (cdexp has it fixed for its next build).
+
+Deployed on this Mac (21:29 PST): both tags good; no change of pyproject.toml or uv.lock; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0
+(23 ok, 2 missing, 0 warnings); server_info gave cdexp 46a4f212 (dirty false) and mcp_server {tag mcp-stable-20261224d, commit e8ade9f, dirty false}, carving off, no export root. To go back: mcp-stable-20261224c with
+stable-20261224c.
+Windows 11 x64 (the laptop, the same evening): both tags good; no lock change; both trees clean; doctor exit 0 (23 ok, 2 missing: aws, OpenZFS; 0 warnings); server_info gave the same pair, dirty false, carving off, no
+export root; an export with a settings folder of its own gave the same hash as with 20261224c.
+Linux ARM64 (ZGX, the same evening): both tags good; doctor 25 ok, 0 missing, 0 warnings; server_info gave the same pair, dirty false, carving off, export root set; an export verified, 2 of 2, with the hashes known for
+that image. The test named above as known did not fail there. cdexp's own whole ci.py passed there at 46a4f212.
+Windows 11 ARM64 (RTX, 23:37 PST): both tags good; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform; server_info gave the same pair, dirty false, carving off, export root set, missing readers lzfse and
+indexed_gzip; an export verified, with the same hash as with the earlier pairs. The test named above did not fail there. cdexp's own suite there: 8,237 passed, 0 failed, 118 skipped; its Python 3.11 and 3.12 steps passed at a
+second try, after pypi.org could not be resolved. All four machines have this pair.
+
 ### mcp-stable-20261224c: c0a401a (named 2026-12-24, tag object 51b9837d)
 
 cdexp: `stable-20261224c` (c7f5d05e, tag object 5eacef18).
