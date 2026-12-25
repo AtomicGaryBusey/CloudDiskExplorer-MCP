@@ -44,7 +44,7 @@ MAP_ID = "1-1"
 @pytest.fixture
 def mapped(monkeypatch):
     """A finished nonzero-map (1-1) of 45 runs and a recovery job (1-2) that places nothing, over a fake cdexp."""
-    for name in ("_not_recovered_kept", "_not_recovered_lists", "_not_recovered_shown"):
+    for name in ("_not_recovered_kept", "_not_recovered_lists"):
         monkeypatch.setattr(srv, name, {})
     runs = [{"offset": 4096 * i, "length": 100 + i % 7, "first_bytes_type": "PNG image", "live_bytes": 0}
             for i in range(45)]
@@ -80,7 +80,8 @@ JOB = {"id": MAP_ID, "disk": "d", "volume": "0"}
 async def test_not_recovered_pages_give_every_run_once(mapped):
     first = await srv._not_recovered(JOB, {})
     assert first["not_recovered"]["next_runs_offset"] == 20
-    assert first["next_runs_call"] == {"tool": "cdexp_job_results", "arguments": {"job_id": MAP_ID, "runs_offset": 20}}
+    assert first["next_runs_call"] == {"tool": "cdexp_job_results", "arguments": {"job_id": MAP_ID, "runs_offset": 20,
+                                                                                     "runs_list": srv._list_id(("1-2",))}}
     seen = list(first["not_recovered"]["runs"])
     offset = 20
     for _ in range(2):
@@ -106,45 +107,78 @@ async def test_not_recovered_of_twenty_runs_offers_no_next(mapped):
     assert len((await srv._not_recovered_page(JOB, {}, 5))["not_recovered"]["runs"]) == 20
 
 
-async def test_not_recovered_pages_stay_in_one_list(mapped, monkeypatch):
-    await srv._not_recovered(JOB, {})
+async def test_not_recovered_pages_stay_in_the_list_their_call_names(mapped, monkeypatch):
+    first = await srv._not_recovered(JOB, {})
+    named = first["next_runs_call"]["arguments"]["runs_list"]
     mapped["jobs"] = [*mapped["jobs"], ("1-3", "d", "0", "fat-orphans", None, "done")]
-    page = await srv._not_recovered_page(JOB, {}, 20)
+    page = await srv._not_recovered_page(JOB, {}, 20)  # the only list kept
     assert page["runs_newer_note"] == srv.NOT_RECOVERED_NEWER
-    assert [j["job_id"] for j in page["not_recovered"]["compared"]["jobs"]] == ["1-2"]
-    again = await srv._not_recovered(JOB, {})  # a first page of the new list: the pages that follow are its
-    page = await srv._not_recovered_page(JOB, {}, 20)
-    assert "runs_newer_note" not in page and len(page["not_recovered"]["compared"]["jobs"]) == 2
-    mapped["jobs"] = mapped["jobs"][:1]
-    await srv._not_recovered(JOB, {})  # the first list, kept, shown again: its pages follow it
-    assert len((await srv._not_recovered_page(JOB, {}, 20))["not_recovered"]["compared"]["jobs"]) == 1
+    again = await srv._not_recovered(JOB, {})  # another caller, or a status read, sees the new list's first page
+    newer = again["next_runs_call"]["arguments"]["runs_list"]
+    assert newer != named
+    for listed, jobs, noted in ((named, ["1-2"], True), (newer, ["1-2", "1-3"], False)):
+        page = await srv._not_recovered_page(JOB, {}, 20, listed)
+        assert [j["job_id"] for j in page["not_recovered"]["compared"]["jobs"]] == jobs and ("runs_newer_note" in page) is noted
+        assert page["next_runs_call"]["arguments"] == {"job_id": MAP_ID, "runs_offset": 40, "runs_list": listed}
+    with pytest.raises(srv.ToolError, match="more than one list"):
+        await srv._not_recovered_page(JOB, {}, 20)
 
 
-async def test_not_recovered_list_no_longer_kept_is_compared_again(mapped, monkeypatch):
+async def test_not_recovered_list_no_longer_kept_is_compared_again_or_refused(mapped, monkeypatch):
     monkeypatch.setattr(srv, "NOT_RECOVERED_LISTS_KEPT", 1)
-    await srv._not_recovered(JOB, {})
+    named = (await srv._not_recovered(JOB, {}))["next_runs_call"]["arguments"]["runs_list"]
     await srv._not_recovered({"id": "1-9", "disk": "d", "volume": "0"}, {})
     assert [k[0] for k in srv._not_recovered_lists] == ["1-9"]
-    page = await srv._not_recovered_page(JOB, {}, 40)
+    page = await srv._not_recovered_page(JOB, {}, 40, named)  # the same jobs: the same list, made again
     assert len(page["not_recovered"]["runs"]) == 5
-    srv._not_recovered_lists.clear()  # no longer kept, and another job has finished since: the current list
+    srv._not_recovered_kept.pop((MAP_ID, ("1-2",)))  # half of what a page needs has gone
     mapped["jobs"] = [*mapped["jobs"], ("1-3", "d", "0", "fat-orphans", None, "done")]
+    with pytest.raises(srv.ToolError, match="no longer kept"):
+        await srv._not_recovered_page(JOB, {}, 20, named)
     page = await srv._not_recovered_page(JOB, {}, 20)
     assert page["not_recovered"]["runs_offset"] == 20 and len(page["not_recovered"]["compared"]["jobs"]) == 2
 
 
+async def test_a_named_list_that_changes_while_it_is_made_again_is_refused(mapped, monkeypatch):
+    named = (await srv._not_recovered(JOB, {}))["next_runs_call"]["arguments"]["runs_list"]
+    srv._not_recovered_lists.clear()
+
+    async def other(job, summary):
+        return {"not_recovered": {"runs": []}}
+
+    monkeypatch.setattr(srv, "_not_recovered", other)
+    with pytest.raises(srv.ToolError, match="no longer kept"):
+        await srv._not_recovered_page(JOB, {}, 20, named)
+
+
+async def test_ten_recovery_jobs_have_one_order_for_a_list_and_its_pages(mapped):
+    mapped["jobs"] = [(f"1-{n}", "d", "0", "udf-history", None, "done") for n in range(2, 13)]
+    await srv._not_recovered(JOB, {})
+    assert "runs_newer_note" not in await srv._not_recovered_page(JOB, {}, 20)
+
+
 async def test_runs_offset_reads_a_real_map(call, indexed_ntfs, monkeypatch):
-    for name in ("_not_recovered_kept", "_not_recovered_lists", "_not_recovered_shown"):
+    for name in ("_not_recovered_kept", "_not_recovered_lists"):
         monkeypatch.setattr(srv, name, {})
     started = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="nonzero-map", wait_seconds=60)
     job_id = (await call("cdexp_job_status", job_id=started["job"]["id"], wait_seconds=60))["id"]
     out = await call("cdexp_job_results", job_id=job_id, runs_offset=20, limit=5, columns=["offset"])
     assert out["analysis"] == "nonzero-map" and "rows" not in out
     assert "note" in out or "not_recovered" in out
+    asked = []
+
+    async def page(job, summary, offset, listed=""):
+        asked.append((job["id"], offset, listed))
+        return {}
+
+    with monkeypatch.context() as patched:
+        patched.setattr(srv, "_not_recovered_page", page)
+        await call("cdexp_job_results", job_id=job_id, runs_offset=20, runs_list="abc")
+    assert asked == [(job_id, 20, "abc")]
     other = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="timeline", wait_seconds=60)
     with pytest.raises(ToolFailed, match="nonzero-map job's not_recovered only"):
         await call("cdexp_job_results", job_id=other["job"]["id"], runs_offset=20)
-    assert (await call("cdexp_job_results", job_id=job_id, runs_offset=20, offset=3))["ignored"] == ["offset"]
+    assert (await call("cdexp_job_results", job_id=job_id, runs_offset=20, runs_list="", offset=3))["ignored"] == ["offset"]
 
 
 # -- check-archive's encrypted members ----------------------------------------------------------------------------

@@ -2271,7 +2271,9 @@ HIDDEN_SOURCE = "(source hidden by this server's configuration)"
 # such a disk drops only the URL's query: a capability token in the path, or user:pass@, would reach the agent
 # through cdexp_list_disks, cdexp_disk_info and the export logs (security scan F2).
 _secret_disks: dict[str, str] = {}
-SECRET_SOURCE = "(a secret held in memory, from {ref}: its URL is not shown)"
+# No placeholder has a comma, a quote or a line break: put in a CSV cell that is not quoted, one would move the row's columns
+# (security review of 2026-12-25, acf_c5848ad1).
+SECRET_SOURCE = "(a secret held in memory from {ref}: its URL is not shown)"
 # Review of 3e74e67: an image cdexp_open_inner opened inside a secret disk (open-inner-nested) is described by cdexp as
 # "inner:URL on HOST (its path is not shown)#...", naming the secret URL's host. Each one this server opens there, and
 # each opened inside one of those, is kept here with the parent's 1Password reference and the cdexp gui generation it
@@ -2724,6 +2726,21 @@ class _ScrubPattern:
         pattern = self.for_text(text)
         return iter(()) if pattern is None else pattern.finditer(text)
 
+    def in_cells(self, text: str, quoted: bool) -> Iterator[tuple[re.Match[str], int]]:
+        """Each match in a CSV's text and where it ends: with its cell, where that is not quoted. quoted: whether text starts
+        inside a quoted cell."""
+        pattern, at = self.for_text(text), 0
+        while pattern is not None and (m := pattern.search(text, at)) is not None:
+            quoted ^= text.count('"', at, m.start()) % 2 == 1
+            cell = None if quoted else _CELL_END.search(text, m.start() + 1, m.end())
+            end = cell.start() if cell else m.end()
+            yield m, end
+            quoted ^= text.count('"', m.start(), end) % 2 == 1
+            at = max(end, m.start() + 1)
+
+
+_CELL_END = re.compile(r"[,\r\n]")
+
 
 def _scrub(text: str) -> str:
     """cdexp's text (an error, a job's message, a summary's notes) with every form of a hidden or secret source
@@ -2817,12 +2834,14 @@ def _cell_scrubber(cells: bool = True) -> Callable[..., str] | None:
     return scrub
 
 
-def _window_scrubber() -> tuple[Callable[[bytes, bytes, bytes], bytes], int] | None:
+def _window_scrubber() -> tuple[Callable[..., bytes], int] | None:
     """For a piece of a longer text (cdexp_job_result_text's window): a function scrubbing the piece, given the bytes
     before and after it, and how many bytes of each it needs; None when nothing is hidden. Review of 9ea2e5c (1): each
     window was scrubbed alone, so a form cut by the window's start or end passed in part. The context is scrubbed with
     the piece, and a form that crosses an edge is replaced by its placeholder on the piece's side (decimal and hex
-    tokens are text here, so nothing is exempt). A failed check gives SCRUB_FAILED for the piece."""
+    tokens are text here, so nothing is exempt). A failed check gives SCRUB_FAILED for the piece. With `quoted` (for a CSV:
+    whether the piece starts inside a quoted cell) a match in a cell that is not quoted ends with the cell: a URL's
+    pattern takes commas, and took the row's next columns with it (security review of 2026-12-25, acf_c5848ad1)."""
     try:
         secrets = _secrets_now()
         if not (secrets or _hide_sources()):
@@ -2835,19 +2854,20 @@ def _window_scrubber() -> tuple[Callable[[bytes, bytes, bytes], bytes], int] | N
     if pattern is None:
         return None
 
-    def scrub(before: bytes, data: bytes, after: bytes) -> bytes:
+    def scrub(before: bytes, data: bytes, after: bytes, quoted: bool | None = None) -> bytes:
         try:
             whole = before + data + after
             text = whole.decode("utf-8", "surrogateescape")
             start, end = len(before), len(before) + len(data)
             out, copied, char, byte = bytearray(), start, 0, 0
-            for m in pattern.finditer(text):
+            odd = quoted is not None and quoted != bool(before.count(b'"') % 2)  # whether `before` starts inside quotes
+            for m, last in ((m, m.end()) for m in pattern.finditer(text)) if quoted is None else pattern.in_cells(text, odd):
                 byte += len(text[char:m.start()].encode("utf-8", "surrogateescape"))
                 char = m.start()
                 if byte >= end:
                     break
                 found = places[int(m.lastgroup[1:])]  # type: ignore[index]
-                stop = byte + len(m[0].encode("utf-8", "surrogateescape"))
+                stop = byte + len(text[m.start():last].encode("utf-8", "surrogateescape"))
                 if found is None or stop <= start:
                     continue
                 out += whole[copied:max(byte, start)] + found.encode()
@@ -21240,8 +21260,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return COST_REFUSED[kind] + launched \
             + _prefetch_estimate(disk, count, volume, await _declared(PREFETCH_LIST_FEATURE)) + PREFETCH_ANYWAY
     if kind in ("exif", "doc-meta"):
-        folders = await _picture_folders(disk, volume, options.get("path"), kind)
-        return _wide_paths_words(disk, volume, kind, options, COST_REFUSED[kind], folders)
+        folders, partial = await _picture_folders(disk, volume, options.get("path"), kind)
+        return _wide_paths_words(disk, volume, kind, options, COST_REFUSED[kind], folders, partial)
     return COST_REFUSED[kind]
 
 
@@ -21268,6 +21288,9 @@ PICTURE_FOLDERS = {"exif": ("Pictures", "Downloads", "Desktop", f"{XP_DOCUMENTS}
                    "doc-meta": ("Documents", "Downloads", "Desktop", XP_DOCUMENTS)}
 PICTURE_USERS = 5  # users' folders looked at for it, one ls each (two on Windows XP)
 PICTURE_FOLDERS_SECONDS = 5.0
+PICTURE_ENTRIES = 1000  # entries read of each
+PICTURE_FOLDERS_PARTIAL = (" Not every folder given was looked in to its end, so next_call is PARTIAL: it can lack folders of the names "
+                           "it goes by too (cdexp_ls on each folder given shows them).")
 PICTURE_FOLDERS_WORDS = {
     "exif": (" next_call starts at once and reads only the folders there named Pictures, Downloads or Desktop (on Windows XP "
              "those named My Pictures or Downloads in My Documents, and Desktop), so pictures kept anywhere else (a synced "
@@ -21276,34 +21299,39 @@ PICTURE_FOLDERS_WORDS = {
                  "Desktop, so documents kept anywhere else (a synced folder, an app's own) are not in it: {call}.")}
 
 
-async def _picture_folders(disk: str, volume: str, paths: Any, kind: str) -> list[str]:
-    """The live PICTURE_FOLDERS of this kind in the users' folders among these paths; none of one that cannot be listed."""
+async def _picture_folders(disk: str, volume: str, paths: Any, kind: str) -> tuple[list[str], bool]:
+    """The live PICTURE_FOLDERS of this kind in the users' folders among these paths, and whether there can be more: a
+    folder not listed, or not to its end (security review of 2026-12-25, acf_f5d90632)."""
     paths = [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []
     paths = [p for p in paths if isinstance(p, str)]
     if not all(_exif_wide([p]) for p in paths):
-        return []  # the narrower ones among them are the call offered
+        return [], False  # the narrower ones among them are the call offered
     users = [p for p in paths if "/" in p.strip().strip("/")]
-    found = []
+    found, partial = [], len(users) > PICTURE_USERS
     try:
         async with asyncio.timeout(PICTURE_FOLDERS_SECONDS):
             for user in users[:PICTURE_USERS]:
-                names = await _live_folders(disk, volume, user)
+                names, cut = await _live_folders(disk, volume, user)
+                partial |= cut
                 if kind == "exif" and XP_DOCUMENTS in names:
-                    inside = await _live_folders(disk, volume, f"{user.strip().rstrip('/')}/{XP_DOCUMENTS}")
+                    inside, cut = await _live_folders(disk, volume, f"{user.strip().rstrip('/')}/{XP_DOCUMENTS}")
+                    partial |= cut
                     names |= {f"{XP_DOCUMENTS}/{name}" for name in inside}
                 found += [f"{user.strip().rstrip('/')}/{name}" for name in PICTURE_FOLDERS[kind] if name in names]
     except (CdexpApiError, ToolError, TimeoutError):
-        pass  # a pointer never makes a call fail: what was found until then
-    return found
+        partial = True  # a pointer never makes a call fail: what was found until then
+    return found, partial
 
 
-async def _live_folders(disk: str, volume: str, path: str) -> set[Any]:
-    rows, _ = await client.get("disks", disk, "volumes", volume, "ls", params={"path": path, "limit": 1000})
-    return {r.get("name") for r in rows if isinstance(r, dict) and r.get("kind") == "dir" and not r.get("deleted")}
+async def _live_folders(disk: str, volume: str, path: str) -> tuple[set[Any], bool]:
+    """The live folders in a folder, and whether its listing was cut."""
+    rows, _ = await client.get("disks", disk, "volumes", volume, "ls", params={"path": path, "limit": PICTURE_ENTRIES})
+    return ({r.get("name") for r in rows if isinstance(r, dict) and r.get("kind") == "dir" and not r.get("deleted")},
+            len(rows) >= PICTURE_ENTRIES)
 
 
 def _wide_paths_words(disk: str, volume: str, kind: str, options: dict[str, Any], refusal: str,
-                      folders: list[str] | None = None) -> str:
+                      folders: list[str] | None = None, partial: bool = False) -> str:
     paths = options.get("path")
     paths = [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []
     wide = [p for p in paths if isinstance(p, str) and _exif_wide([p])]
@@ -21318,7 +21346,7 @@ def _wide_paths_words(disk: str, volume: str, kind: str, options: dict[str, Any]
     elif folders:
         call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": kind,
                                                             "options": {**options, "path": folders}}}
-        words += PICTURE_FOLDERS_WORDS[kind].format(call=json.dumps(call))
+        words += (PICTURE_FOLDERS_PARTIAL if partial else "") + PICTURE_FOLDERS_WORDS[kind].format(call=json.dumps(call))
     if kind == "exif" and not rest:  # round r1215, item 10
         call = {"tool": "cdexp_find", "arguments": {"disk": disk, "volume": volume, "pattern": "*.jpg",
                                                      "under": wide[0], "deleted": "exclude", "limit": 1000,
@@ -23164,15 +23192,16 @@ async def _write_results(number: str, ticket: str, fd: int, progress: dict[str, 
     in cdexp's own bytes. TimeoutError past deadline; a download cut off raises, so the file is never taken for whole."""
     digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()]
     counter, margin = _CsvRows(), window[1] if window is not None else 0
-    before, held = b"", bytearray()
+    before, held, quoted = b"", bytearray(), False
 
     async def flush(size: int) -> None:
-        nonlocal before
+        nonlocal before, quoted
         data, after = bytes(held[:size]), bytes(held[size:size + margin])
         del held[:size]
         text = data
         if window is not None:
-            text = await asyncio.to_thread(window[0], before, data, after)
+            text = await asyncio.to_thread(window[0], before, data, after, quoted)
+            quoted ^= data.count(b'"') % 2 == 1
             if text == SCRUB_FAILED.encode():
                 raise ToolError(RESULTS_SCRUB_FAILED)
             before = (before + data)[-margin:] if margin else b""
@@ -25172,6 +25201,9 @@ def _pace_spoiled(job: Any, summary: Any, spent: float, waits_known: bool = Fals
     said = _read_failures(job, summary)
     if "read_failures" in said:
         return True
+    source = said.get("source_failures")  # security review of 2026-12-25 (acf_9a173e42): a run that did not do all its work
+    if source is not None and (source["reads"] != 0 or source["files"] != 0 or "ended_early" in source):
+        return True  # (folders missing from the index alone: the run was whole)
     if not waits_known:
         return bool(said)  # reads_recovered: waits of unknown length are in its time
     waited: Any = 0
@@ -26473,7 +26505,12 @@ _not_recovered_kept: dict[tuple[str, tuple[str, ...]], dict[str, Any]] = {}
 # pages that follow are of that one list even where another recovery job has finished since.
 NOT_RECOVERED_LISTS_KEPT = 4
 _not_recovered_lists: dict[tuple[str, tuple[str, ...]], list[dict[str, Any]]] = {}
-_not_recovered_shown: dict[str, tuple[str, ...]] = {}
+# Security review of 2026-12-25 (acf_2c430125): a page followed the list shown last for its map, so with two callers, or a status read
+# between pages, page 2 could be of another list, with bytes missing or given twice. The next call names its list (runs_list).
+RUNS_LIST_GONE = ("the list that runs_list names is no longer kept: cdexp_job_results on this job without runs_offset compares again; "
+                  "page from its next_runs_call")
+RUNS_LIST_WHICH = ("more than one list of this map's runs is kept (a recovery job finished between them), so a page needs its runs_list, "
+                   "as in next_runs_call")
 NOT_RECOVERED_NEWER = ("runs_newer_note: a recovery job of this volume has finished, or gone, since this list was "
                        "compared. This page goes on in the earlier list; cdexp_job_results without runs_offset compares "
                        "again, from the first page")
@@ -26684,7 +26721,6 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
             return {}
         kept = _not_recovered_kept.get((map_id, jobs))
         if kept is not None:
-            _shown_list(map_id, jobs)
             await _type_pieces(disk, volume, (kept.get("not_recovered") or {}).get("runs") or [])
             return {**kept, **_signature_search(disk, volume, (kept.get("not_recovered") or {}).get("runs"))}
         deadline = time.monotonic() + NOT_RECOVERED_SECONDS
@@ -26742,41 +26778,45 @@ async def _not_recovered(job: dict[str, Any], summary: Any) -> dict[str, Any]:
                     compared[key] = _number(summary.get(key))
         out = {"not_recovered": {**found, "compared": compared}, "not_recovered_note": NOT_RECOVERED_NOTE}
         if "next_runs_offset" in found:
-            out["next_runs_call"] = _runs_call(map_id, NOT_RECOVERED_SHOWN)
+            out["next_runs_call"] = _runs_call(map_id, NOT_RECOVERED_SHOWN, jobs)
         if "not_live" in found:
             out["not_live_note"] = NOT_LIVE_NOTE.format(
                 folders=NOT_LIVE_FOLDERS[await _declared(FAT_FOLDERS_FEATURE)])
         _keep_not_recovered((map_id, jobs), out)
-        _shown_list(map_id, jobs)
         return {**out, **_signature_search(disk, volume, found["runs"])}
     except Exception:  # noqa: BLE001 - a pointer only
         return {}
 
 
-def _runs_call(map_id: str, offset: int) -> dict[str, Any]:
-    return {"tool": "cdexp_job_results", "arguments": {"job_id": map_id, "runs_offset": offset}}
+def _runs_call(map_id: str, offset: int, jobs: tuple[str, ...]) -> dict[str, Any]:
+    return {"tool": "cdexp_job_results", "arguments": {"job_id": map_id, "runs_offset": offset, "runs_list": _list_id(jobs)}}
 
 
-def _shown_list(map_id: str, jobs: tuple[str, ...]) -> None:
-    _not_recovered_shown.pop(map_id, None)
-    _not_recovered_shown[map_id] = jobs
-    while len(_not_recovered_shown) > NOT_RECOVERED_KEPT:
-        del _not_recovered_shown[next(iter(_not_recovered_shown))]
+def _list_id(value: Any) -> str:
+    """A name for a list, from what it holds: the same list has the same one."""
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
-async def _not_recovered_page(job: dict[str, Any], summary: Any, offset: int) -> dict[str, Any]:
-    """not_recovered's runs from `offset` (NOT_RECOVERED_SHOWN of them), of the list the map's first page showed; a list
-    no longer kept is compared again. Where there is no list to page, what _not_recovered says instead."""
+async def _not_recovered_page(job: dict[str, Any], summary: Any, offset: int, listed: str = "") -> dict[str, Any]:
+    """not_recovered's runs from `offset` (NOT_RECOVERED_SHOWN of them), of the list `listed` names, else of the only one
+    kept for this map; one no longer kept is compared again, and refused where it is not the same. Where there is no list to page, what _not_recovered says instead."""
     disk, volume, map_id = job.get("disk"), job.get("volume"), str(job.get("id"))
     known = await _runs_known()
-    jobs = tuple(sorted(run[0] for run in known if run[5] == "done" and run[1] == disk and run[2] == volume
-                        and run[3] in NOT_RECOVERED_KINDS))
-    key = (map_id, _not_recovered_shown.get(map_id, jobs))
+    jobs = tuple(sorted((run[0] for run in known if run[5] == "done" and run[1] == disk and run[2] == volume
+                         and run[3] in NOT_RECOVERED_KINDS), key=_job_order))
+    kept = [k for k in _not_recovered_lists if k[0] == map_id and k in _not_recovered_kept and (not listed or _list_id(k[1]) == listed)]
+    if not listed and len(kept) > 1:
+        raise ToolError(RUNS_LIST_WHICH)
+    if listed and not kept and _list_id(jobs) != listed:
+        raise ToolError(RUNS_LIST_GONE)
+    key = kept[0] if kept else (map_id, jobs)
     if key not in _not_recovered_lists or key not in _not_recovered_kept:
         _not_recovered_kept.pop((map_id, jobs), None)  # its list has gone: compared again
         out = await _not_recovered(job, summary)
         key = (map_id, jobs)
         if key not in _not_recovered_lists:
+            if listed:
+                raise ToolError(RUNS_LIST_GONE)
             return out  # fewer runs than one page, or not compared: said there
     every, first = _not_recovered_lists[key], _not_recovered_kept[key]
     page = every[offset:offset + NOT_RECOVERED_SHOWN]
@@ -26787,7 +26827,7 @@ async def _not_recovered_page(job: dict[str, Any], summary: Any, offset: int) ->
     out = {"not_recovered": found,
            **{k: first[k] for k in ("not_recovered_note", "not_live_note") if k in first}}
     if found["next_runs_offset"] is not None:
-        out["next_runs_call"] = _runs_call(map_id, end)
+        out["next_runs_call"] = _runs_call(map_id, end, key[1])
     if key[1] != jobs:
         out["runs_newer_note"] = NOT_RECOVERED_NEWER
     return out
@@ -28685,8 +28725,9 @@ async def cdexp_list_jobs() -> dict[str, Any]:
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
-        "The first flag to list: a previous call's next_offset (flags stay listed once read)"))] = 0
-                        ) -> dict[str, Any]:
+        "The first flag to list: a previous call's next_offset (flags stay listed once read)"))] = 0,
+        flags_list: Annotated[str, Field(max_length=64, description=(
+            "With offset: that call's flags_list, so the pages are of one list"))] = "") -> dict[str, Any]:
     """Before writing a report: the findings this server flagged on the analyses it started in this cdexp gui, one
     item per flag, with the job's ID, kind, disk and volume and a count where it has one: sticky notes with text,
     Windows' burning working files in a journal, what only a shadow copy's or only the live volume's google-drive job
@@ -28753,12 +28794,13 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         flagged += [{**place, **flag} for flag in _flag_checked[job_id]]
     flagged = _read_since(flagged, jobs, generation)
     flagged = _journal_flags() + flagged + _tool_flags_now(generation)  # round 37, item 1
-    total = len(flagged)
+    flagged, newer = _flags_paged(flagged, offset, flags_list, str(generation))
+    every, total = flagged, len(flagged)
     flagged = flagged[offset:]
     out: dict[str, Any] = {**_lost_jobs(generation), "flagged": flagged, "jobs_checked": checked, "flagged_note": FLAGGED_NOTE,
                            "notes": {f: FLAG_NOTES[f] for f in dict.fromkeys(i["flag"] for i in flagged)}}
     if offset:
-        out.update(offset=offset, flagged_total=total)
+        out.update(offset=offset, flagged_total=total, **({"flags_newer_note": FLAGS_NEWER_NOTE} if newer else {}))
     if unread:
         out.update(unread=unread, unread_note=UNREAD_NOTE)
         if any(item.get("compared_by") for item in unread):
@@ -28802,8 +28844,40 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     if not_checked and (offset or out.get("flagged_left_out")):
         out["paging_note"] = FLAGGED_PAGING_NOTE
     elif out.get("flagged_left_out"):  # review of 16db817 (6): flags stay listed, so the rest is paged by offset
-        out["next_offset"] = offset + len(out["flagged"])
+        out["next_offset"], out["flags_list"] = offset + len(out["flagged"]), _list_id(every)
+        key = (str(generation), out["flags_list"])
+        _flag_lists.pop(key, None)
+        _flag_lists[key] = every
+        while len(_flag_lists) > FLAG_LISTS_KEPT:
+            del _flag_lists[next(iter(_flag_lists))]
     return out
+
+
+# Security review of 2026-12-25 (acf_2384075c): a flag can leave the list between two pages (a journal replayed, a later run that read
+# what one could not), and next_offset then skipped as many of the flags after it. Each page names the list it is of.
+FLAG_LISTS_KEPT = 8
+_flag_lists: dict[tuple[str, str], list[dict[str, Any]]] = {}  # (generation, _list_id) -> every flag, as when a page of it was given
+FLAGS_NEWER_NOTE = ("the flags have changed since this list was made; its pages go on in it as it was. Once at its end, call again "
+                    "with no offset for the flags as they are now")
+FLAGS_LIST_GONE = "the list that flags_list names is no longer kept, and the flags have changed since: call again with no offset"
+FLAGS_LIST_NEEDED = ("the flags have changed since a page of them was given, so an offset alone could skip some: give that page's "
+                     "flags_list with its next_offset, or call again with no offset")
+
+
+def _flags_paged(now: list[dict[str, Any]], offset: int, listed: str, generation: str) -> tuple[list[dict[str, Any]], bool]:
+    """The list a page is of, and whether the flags have changed since it was made. At offset 0, always the flags as they are."""
+    if not offset:
+        return now, False
+    current = _list_id(now)
+    if not listed:
+        if any(g == generation and kept != current for g, kept in _flag_lists):
+            raise ToolError(FLAGS_LIST_NEEDED)
+        return now, False
+    if listed == current:
+        return now, False
+    if (generation, listed) not in _flag_lists:
+        raise ToolError(FLAGS_LIST_GONE)
+    return _flag_lists[generation, listed], True
 
 
 # Review of c035a91 (D3): a job whose check failed or ran out of time stayed in not_checked for good, and with it no
@@ -28821,12 +28895,13 @@ FLAGGED_PAGING_NOTE = ("while not_checked lists jobs, their flags are not in fla
 FLAGGED_LEFT_OUT_NOTE = ("this page holds as many items as fit (about 40 KB): flagged_left_out, unread_left_out, "
                          "superseded_left_out, not_finished_left_out, offered_not_run_left_out, not_checked_left_out and "
                          "unreadable_left_out count those left out from the end of each "
-                         "list. Flags stay listed: call again with offset: next_offset for the flags after these. "
+                         "list. Flags stay listed: call again with offset: next_offset, and flags_list, for "
+                         "the flags after these. "
                          "Unread jobs leave their list once read, offers once run, and checked jobs leave "
                          "not_checked: read or run those listed, then call again for the rest of those")
 
 
-FLAGGED_AFTER_ROOM = len(FLAGGED_PAGING_NOTE) + 64  # paging_note or next_offset, with their keys
+FLAGGED_AFTER_ROOM = len(FLAGGED_PAGING_NOTE) + 64  # paging_note, or next_offset and flags_list, with their keys
 
 
 def _flagged_fitted(out: dict[str, Any]) -> dict[str, Any]:
@@ -29814,7 +29889,7 @@ CellChars = Annotated[int, Field(ge=16, le=100_000)]
 CELL_CHARS_COLUMNS_MAX = 64
 
 
-async def _runs_page(job_id: str, offset: int, left: list[str]) -> dict[str, Any]:
+async def _runs_page(job_id: str, offset: int, left: list[str], listed: str = "") -> dict[str, Any]:
     """cdexp_job_results with runs_offset: a nonzero-map's not_recovered from that run on (backlog of 2026-12-23)."""
     number = await _job_in(job_id)
     try:
@@ -29825,7 +29900,7 @@ async def _runs_page(job_id: str, offset: int, left: list[str]) -> dict[str, Any
         raise ToolError("runs_offset pages a nonzero-map job's not_recovered only")
     tagged = await _tagged(number)
     place = _runs.get(tagged) or await _job_place(job_id)
-    out = await _not_recovered_page({"id": tagged, "disk": place[0], "volume": place[1]}, page.get("summary"), offset)
+    out = await _not_recovered_page({"id": tagged, "disk": place[0], "volume": place[1]}, page.get("summary"), offset, listed)
     return {**({"ignored": left} if left else {}), "analysis": "nonzero-map", **out,
             **({} if out else {"note": "not_recovered is given once a recovery job of this map's volume has finished"})}
 
@@ -29900,6 +29975,8 @@ async def cdexp_job_results(
     runs_offset: Annotated[int, Field(ge=0, description=(
         "nonzero-map only: instead of rows, not_recovered's runs from this one on (its next_runs_offset), 20 a call"))
     ] = 0,
+    runs_list: Annotated[str, Field(max_length=64, description=(
+        "With runs_offset: which list it pages, as next_runs_call gives it"))] = "",
 ) -> dict[str, Any]:
     """A page of a finished analysis's rows (or of a cancelled one's kept rows, partial_rows first), with its
     columns, total row count and summary (coverage,
@@ -29917,7 +29994,7 @@ async def cdexp_job_results(
         left = [n for n, v in (("offset", offset), ("columns", columns), ("where", where), ("distinct", distinct),
                                ("rows_from", rows_from), ("count_only", count_only), ("columns_only", columns_only),
                                ("items", items)) if v]
-        return await _runs_page(job_id, runs_offset, left)
+        return await _runs_page(job_id, runs_offset, left, runs_list)
     item_tests = _where_tests(items) if items else None  # checked as where's tests are
     if refused := sorted({key for key, _, _ in _where_regex_tests(item_tests or {})}):
         raise ToolError(ITEMS_REGEX_REFUSED.format(column=refused[0]))

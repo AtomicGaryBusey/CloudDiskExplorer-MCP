@@ -195,7 +195,7 @@ async def test_hidden_text_is_replaced_wherever_the_pieces_are_cut(call, indexed
     monkeypatch.setattr(srv, "RANGE_BLOCK", size)
     _served(monkeypatch, [whole[i:i + 5] for i in range(0, len(whole), 5)])
 
-    def window(before, data, after):
+    def window(before, data, after, _quoted):
         text, at = before + data + after, len(before)
         shown = bytearray()
         i = 0
@@ -220,7 +220,7 @@ async def test_hidden_text_is_replaced_wherever_the_pieces_are_cut(call, indexed
 
 async def test_a_failed_check_writes_nothing_more(call, indexed_ntfs, root, monkeypatch):
     job = (await _job(call, indexed_ntfs))["id"]
-    monkeypatch.setattr(srv, "_window_scrubber", lambda: ((lambda _b, _d, _a: srv.SCRUB_FAILED.encode()), 0))
+    monkeypatch.setattr(srv, "_window_scrubber", lambda: ((lambda _b, _d, _a, _q: srv.SCRUB_FAILED.encode()), 0))
     with pytest.raises(ToolFailed, match="must not be shown failed.*0 bytes"):
         await call("cdexp_export_results", job_id=job, purpose="test", folder="unchecked")
 

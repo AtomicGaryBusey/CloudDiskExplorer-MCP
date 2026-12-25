@@ -81,7 +81,8 @@ async def test_no_next_offset_while_jobs_are_not_checked_and_no_flag_is_lost(cal
     assert first["not_checked"][:1] == ["1-10"] and len(first["not_checked"]) + first.get("not_checked_left_out", 0) == 3
     assert first["flagged_left_out"]
     assert "next_offset" not in first and first["paging_note"] == srv.FLAGGED_PAGING_NOTE
-    assert "next_offset" not in await call("cdexp_flagged", offset=5)  # an offset taken then is no cursor either
+    with pytest.raises(ToolFailed, match="an offset alone could skip"):  # an offset taken then is no cursor either
+        await call("cdexp_flagged", offset=5)
     monkeypatch.setattr(srv, "FLAGGED_SECONDS", 60.0)
     seen, offset = [], 0
     while True:
