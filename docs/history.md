@@ -6814,3 +6814,11 @@ export roots) brought up to date.
   session list was sorted by the boots' own times, so a session could have another's end; it is now in the logs' order, and until can be earlier than boot. Nothing here reads sessions or takes them as sorted (they pass
   through), so only words changed: the help says what the order is with and without the feature, and to ask check_times rather than work it out. The other was this server's note too: it asked for "the window and the shift", as if
   clock_moved_seconds were the error of the window's times. Test: tests/test_1226_round.py.
+- **Files on sectors that the acquisition could not read (2026-12-24; ahead of cdexp's never-read, 790f9f72 on review-fixes, not in a stable yet).** An E01, AFF or AFF4 records the sectors its acquisition could not read, and has
+  something else there, mostly zeros, that reads and hashes like any other byte. cdexp now says so in a download's header, and cdexp_read_file, cdexp_read_files, cdexp_hash_files, cdexp_file_types, cdexp_search_file and
+  cdexp_search_files give `never_read` (bytes; at_most where whole blocks were counted; null where it is not known) with one note, as they do for the second FAT. Only the count is given: cdexp's sentence can be long, and can
+  hold an image file's name. cdexp_stat has the sentence with the places, scrubbed; in a blind examination the name of an image under the disk is hidden there. An empty list is left out of cdexp_stat, as cdexp gives it also
+  for an image that keeps no record, and it would read as "all was read". cdexp_read_file reads one byte past its window to see whether the file goes on, and that byte alone could raise the mark: it is taken off where
+  cdexp's places end with it. From offset 0, and in cdexp_read_files, the count is the whole file's, and the note says so. diff's `undetermined` and hashset's files without hashes are in the help; `only: ["undetermined"]` is
+  refused without the feature. An export's row has it in not_whole, which was read already. Tests: tests/test_1226_never_read.py, with a real E01 that cdexp's own test helper gives an error table (26 mutants, all caught after four got a case; a check that nothing could reach was removed).
+  Ranges read raw already had it (unread_bytes and unread_ranges, from cdexp's unread route).

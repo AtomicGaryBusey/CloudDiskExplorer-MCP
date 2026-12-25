@@ -2810,6 +2810,9 @@ _IMAGE_SNAPSHOTS = re.compile(r"\b([0-9]+ internal snapshot\(s\)) \(" + _QUOTED 
 # cdexp vmdk.py and cli.py's texts for an extent file a VMDK's descriptor names, and for a VHD Set's current file.
 _IMAGE_EXTENT = re.compile(r"\b(the (?:sparse )?extent|[A-Z0-9]+ extents) (?:" + _QUOTED + r"|\(" + _QUOTED + r"\))")
 _IMAGE_CURRENT = re.compile(r"\b(VHD Set(?:, |: its )current file) [^/\\]+?(?=: |, (?:[0-9]+ snapshots?|snapshots unreadable); )")
+# cdexp 790f9f72 (neverread.Gap.said): a place in an image under the disk, "bytes 512-1023 of base.vmdk"; the name has no
+# comma or semicolon in it.
+_NEVER_READ_IN = re.compile(r"\b(bytes [0-9]+-[0-9]+ of) [^,;]+")
 PARENT_HIDDEN = "(its parent's name hidden by this server's configuration)"
 SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
 PARTS_HIDDEN = "(part names hidden by this server's configuration)"
@@ -2868,6 +2871,7 @@ def _blind_parts(text: str) -> str:
     text = _IMAGE_PARTS.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
     text = _IMAGE_INCOMPLETE.sub(f"INCOMPLETE: a part is missing and a later one is here {PARTS_HIDDEN}, so only the ", text)
     text = _IMAGE_EXTENT.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
+    text = _NEVER_READ_IN.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
     return _IMAGE_CURRENT.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
 
 
@@ -7419,6 +7423,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
         "path": path, "ref": _ref(ref), **({"deleted": "1"} if deleted else {})})
     if isinstance(entry, dict) and isinstance(entry.get("dedup"), dict):  # round r1104, item 1: its error is cdexp's
         entry = {**entry, "dedup": _scrub_cells(entry["dedup"])}
+    entry = _stat_never_read(entry)
     gaps = {"details_may_be_gaps": True, "details_gaps_note": STAT_GAPS_NOTE} \
         if await _stat_gaps(disk, began) else {}  # backlog item 50
     exfat = await _exfat_unchecked([entry], disk, volume)  # backlog item 88
@@ -8502,6 +8507,7 @@ async def cdexp_read_file(
     link_cut = kinds and await _declared(LINK_CUT_FEATURE)  # backlog item 58
     recovers = await _declared(RECOVERY_FEATURE)
     kept = bytearray()  # the window's bytes as they come (backlog item 46)
+    start_read = offset
     timed_out: str | None = None
     # Backlog item 41: the entry, the ticket and the download are bounded together by max_seconds, as _bytes_within
     # bounds a bytes read: a cdexp before a8fe9d0 queues the download behind a raw read that waits out an outage.
@@ -8517,6 +8523,7 @@ async def cdexp_read_file(
             # Backlog item 42: a download cut off after bytes is read on from the first byte not received
             # (download-range, no variant), with the end rule of _download_resumed; still cut, the bytes before the
             # cut come back marked partial (backlog item 45), or the error where none of the window came.
+            start_read = offset
             chunks = _download_resumed(
                 disk, volume, body, ticket, time.monotonic() + max_seconds, cut, _resumable_for(body),
                 # one byte past max_bytes says whether the file goes on
@@ -8563,6 +8570,8 @@ async def cdexp_read_file(
         out.update(recovery, recovery_note=RECOVERY_NOTE)
     if second := _second_fat(told):
         out.update(second, second_fat_note=SECOND_FAT_NOTE)
+    if never := _never_read(told, start_read + max_bytes if ranged else None):
+        out.update(never, never_read_note=NEVER_READ_NOTE)
     if variant == "slack":
         layout = _slack_layout(next((v for k, v in told.items() if k.casefold() == "x-cdexp-slack"), None))
         if layout:
@@ -8644,6 +8653,45 @@ def _second_fat(told: dict[str, str]) -> dict[str, Any]:
     if match and not 0 < used <= links:
         used = links = None
     return {"second_fat": {"links_from_second": used, "links": links}}
+
+
+# cdexp 790f9f72 (never-read): a file partly on sectors the image's acquisition could not read, as the image records them.
+# What the image has there (zeros, mostly) is sent like any other byte, so its hash, its type or no match can rest on
+# them. cdexp's sentence has the places, up to 8 of them; here only the count, so a batch's page holds, and an image's file
+# name in it does not pass. A header of another form is not known, never left out.
+NEVER_READ_FEATURE = "never-read"
+NEVER_READ_COUNT = re.compile(r"(up to )?([0-9]{1,15}) of ")
+NEVER_READ_PLACE = re.compile(r"\bfile bytes [0-9]{1,20}-([0-9]{1,20}) at ")
+NEVER_READ_NOTE = ("never_read: some of this file (of the range read, where cdexp_read_file had an offset or tail) lies on sectors that the image's acquisition could "
+                   "not read, as the image itself records. The image has something else there, mostly zeros, that is not the evidence's: a hash of it is not "
+                   "the file's, and equal or different hashes, a type, or no match prove nothing for those bytes. Reading again "
+                   "gives the same. bytes: how many (at_most: true where whole blocks were counted); null: it may be so, not "
+                   "known. cdexp_stat's never_read has the places, so whether bytes shown here are among them. Say so with what you report from the file. A file without "
+                   "never_read is no proof of the contrary: many image formats keep no such record")
+
+
+def _never_read(told: dict[str, str], past: int | None = None) -> dict[str, Any]:
+    """{"never_read": {bytes, at_most}} from a download's headers; {} where cdexp sent none. past: the file's byte read only to
+    see whether it goes on, which is not given: taken off where cdexp's places end with it."""
+    value = {str(k).casefold(): v for k, v in told.items()}.get("x-cdexp-never-read")
+    if value is None:
+        return {}
+    match = NEVER_READ_COUNT.match(unquote(value)) if isinstance(value, str) else None
+    if match and past is not None:  # (an "up to" names no file bytes)
+        places = NEVER_READ_PLACE.findall(unquote(value))
+        if places and int(places[-1]) == past:
+            return {"never_read": {"bytes": int(match[2]) - 1}} if int(match[2]) > 1 else {}
+    return {"never_read": {"bytes": int(match[2]) if match else None, **({"at_most": True} if match and match[1] else {})}}
+
+
+def _stat_never_read(entry: Any) -> dict[str, Any]:
+    """An entry's never_read, its sentences scrubbed; without the key where it is empty: cdexp gives an empty list also
+    for an image that keeps no record, which would read as "all of it was read"."""
+    if not isinstance(entry, dict) or "never_read" not in entry:
+        return entry
+    if not entry["never_read"]:
+        return {k: v for k, v in entry.items() if k != "never_read"}
+    return {**entry, "never_read": _scrub_all(entry["never_read"])}
 
 
 def _download_kind(told: dict[str, str], short: bool = False, link_cut: bool = False) -> dict[str, Any]:
@@ -10133,6 +10181,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
             result["recovery_note"] = RECOVERY_NOTE  # once, for every item with one
         if any("second_fat" in item for item in items):
             result["second_fat_note"] = SECOND_FAT_NOTE
+        if any("never_read" in item for item in items):
+            result["never_read_note"] = NEVER_READ_NOTE
         if any("data_is" in item for item in items):
             result["data_is_note"] = HASHED_NOTHING_NOTE
         if timed_out is not None:
@@ -10241,7 +10291,7 @@ async def cdexp_read_files(
                 item["truncated_by"] = "max_bytes_each"
             if kinds:
                 item.update(_download_kind(told, short=True, link_cut=link_cut))
-            item.update({**_recovery(told), **_second_fat(told)})
+            item.update({**_recovery(told), **_second_fat(told), **_never_read(told)})
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
             item.update(_cut_fields(cut, note=False))
             # Cut to its share rather than left out: the start is what a batch is for.
@@ -10426,7 +10476,7 @@ async def cdexp_file_types(
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
             entry.update(linked)
             entry.update(_cut_fields(cut, note=False))
-            entry.update({**_recovery(told), **_second_fat(told)})  # a deleted file's type can be a later file's, as its bytes can
+            entry.update({**_recovery(told), **_second_fat(told), **_never_read(told)})  # a deleted file's type can be a later file's, as its bytes can
         except CdexpApiError as exc:
             entry = {**given, "error": await _item_error(exc, disk, volume, item.path, links)}
         except ToolError as exc:
@@ -11053,6 +11103,8 @@ async def cdexp_search_file(
         result.update(recovery, recovery_note=RECOVERY_NOTE)
     if second := _second_fat(told):
         result.update(second, second_fat_note=SECOND_FAT_NOTE)
+    if never := _never_read(told):
+        result.update(never, never_read_note=NEVER_READ_NOTE)
     result.update(_cut_fields(more, note=stopped != CUT_SHORT))
     if "read_error" in more and re.fullmatch(r"[a-z_]{1,32}", str(more["read_error"])):
         result["read_error"] = more["read_error"]  # cdexp's code only: its message can name the source
@@ -12355,6 +12407,8 @@ async def cdexp_search_files(
             notes.append(RECOVERY_NOTE)
         if any("second_fat" in f for f in files):
             notes.append(SECOND_FAT_NOTE)
+        if any("never_read" in f for f in files):
+            notes.append(NEVER_READ_NOTE)
         out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
                "incomplete": incomplete, "offset": offset, "files_scanned": scanned_files,
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
@@ -12466,7 +12520,7 @@ async def cdexp_search_files(
                 # the next file; after the last one the selection is done (stopped None), the file's stopped says it.
                 if matches or why:
                     item, into = {**head, "scanned_bytes": read, "reached_end": reached_end, "stopped": why,
-                                  **_recovery(told), **_second_fat(told), **_cut_fields(more, note=False), "matches": matches}, files
+                                  **_recovery(told), **_second_fat(told), **_never_read(told), **_cut_fields(more, note=False), "matches": matches}, files
                     if why == "read_error":  # cdexp's code only: its message can name the source
                         item["read_error"] = (more["read_error"] if re.fullmatch(r"[a-z_]{1,32}",
                                                                                  str(more.get("read_error")))
@@ -12756,6 +12810,7 @@ async def cdexp_hash_files(
     timed_out = False
     recovers = await _declared(RECOVERY_FEATURE)
     seconds = await _declared(SECOND_FAT_FEATURE)
+    nevers = await _declared(NEVER_READ_FEATURE)
     for path in paths:
         # Stop before reading a file whose result would not fit, so nothing is hashed and then dropped.
         placeholder = {"path": path, "bytes": 0, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64,
@@ -12763,7 +12818,8 @@ async def cdexp_hash_files(
         if items and _size({"_untrusted": UNTRUSTED, "items": [*items, placeholder], "next_index": 0,
                             "not_hashed": paths[len(items) + 1:], "note": "x" * 200, "stopped": "max_seconds",
                             **({"recovery_note": RECOVERY_NOTE} if recovers else {}),
-                            **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {})}) \
+                            **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {}),
+                            **({"never_read_note": NEVER_READ_NOTE} if nevers else {})}) \
                 > PAGE_BUDGET:
             break
         left = deadline - time.monotonic()
@@ -12811,7 +12867,7 @@ async def cdexp_hash_files(
                 raise cut["error"]
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
                                     "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
-                                    **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told),
+                                    **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told), **_never_read(told),
                                     **({"data_is": "only_zeros" if size else "empty"} if zeros else {})}
             if crc32:
                 item["crc32"] = f"{crc:08x}"
@@ -18882,6 +18938,10 @@ _help_more("diff", (  # cdexp 7b6f0d1d (r1220 USB r1 item 3, r1221 4b item 5)
     "From cdexp 7b6f0d1d each row gives created and modified (side B's, side A's for a removed file) and modified_a "
     "(A's modified time where A had the file: modified, moved, or deleted in B; else null); FAT's are local clock with "
     "no zone, as elsewhere."))
+_help_more("diff", (  # cdexp 790f9f72 (never-read)
+    "With never-read, change undetermined (only takes it too): with hash, nothing else of the file differs, and one side "
+    "lies partly on sectors its image's acquisition could not read, so whether the contents are the same cannot be told: "
+    "report it neither as modified nor as unchanged. summary.never_read counts the files not hashed for this."))
 _help_more("diff", (  # cdexp 164023eb
     "hash_estimate: true (feature diff-hash-estimate, cdexp 164023eb+, refused without it), with the options the hashed run will "
     "have: reads no file's contents and compares nothing. Its rows, one for each maximum size, give where ((volumes), an image's path, or "
@@ -20933,6 +20993,8 @@ async def cdexp_run_analysis(
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
                            or {"moved", "deleted"} & set(options.get("only") or [])):
         await _require(DIFF_FEATURE, "350fb7d")  # an older cdexp ignores them: a whole diff, read as filtered
+    if kind == "diff" and "undetermined" in (options.get("only") or []):
+        await _require(NEVER_READ_FEATURE, "790f9f72")
     refused = await _too_costly(disk, volume, kind, options)
     binding = ("analysis", disk, volume, kind, json.dumps(options, sort_keys=True, default=str))
     confirmed = isinstance(confirm_cost, str) and _cost_tokens.get(confirm_cost) == binding
@@ -31989,6 +32051,9 @@ _help_more("ext-deleted", (
 _help_more("hashset", (
     "clusters_in_use: of a deleted file's clusters, how many are in use again now, so the hash may be of a later file's "
     "bytes (empty where that cannot be told)."))
+_help_more("hashset", (  # cdexp 790f9f72 (never-read)
+    "With never-read, a file partly on sectors the image's acquisition could not read has no hashes and is in no set, and "
+    "its note says so: that is not known, never \"in no known set\"."))
 _help_more("mail", (
     "filled_from_index: the fields of the row taken from Windows Search's index, not from the store."))
 _help_more("nonzero-map", (
