@@ -2676,9 +2676,10 @@ async def test_every_tool_description_is_read_whole():
 
 
 async def test_analysis_help_gives_each_kinds_options(call):
+    newer = {"diff": ["csv"]} if await srv._declared(srv.DIFF_CSV_FEATURE) else {}  # test_1224_candidate.py has both cases
     for kind in srv.ANALYSIS_HELP:
         out = await call("cdexp_analysis_help", kind=kind)
-        assert kind in out["help"] and out["formats"] == srv.RESULT_FORMATS.get(kind, [])
+        assert kind in out["help"] and out["formats"] == [*srv.RESULT_FORMATS.get(kind, []), *newer.get(kind, [])], kind
     diff = await call("cdexp_analysis_help", kind="diff")
     assert "other_disk" in diff["help"] and "under" in diff["options"] and not diff["disk_level"]
     assert (await call("cdexp_analysis_help", kind="check-disk"))["disk_level"]
