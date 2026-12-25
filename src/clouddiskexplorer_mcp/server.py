@@ -21821,7 +21821,8 @@ def _absolute_output(row: dict[str, str], target: Path) -> dict[str, str]:
     return {**row, "output": str(target.joinpath(*output.split("/")))}
 
 
-async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str], target: Path) -> dict[str, Any]:
+async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str], target: Path,
+                       ask: bool = True) -> dict[str, Any]:
     row = _absolute_output(row, target)
     source_path = row.get("path", "")
     check = await asyncio.to_thread(export.verify, row, target)
@@ -21842,7 +21843,7 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
         **_row_recovery(row),
         "notes": row.get("notes") or None,
         "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")},
-        **await _entry_for(disk, volume, row),
+        **(await _entry_for(disk, volume, row) if ask else {"metadata": None, "metadata_error": METADATA_NOT_ASKED}),
     }
 
 
@@ -21980,6 +21981,11 @@ FOLDER_CHANGED = ("the export folder is no longer the one this server made and c
                   "removed meanwhile): custody of what cdexp wrote is unproven")
 
 
+# 2026-12-25: with cdexp dead, the files copied since the last look were in its manifest alone, with no check and no record.
+EXPORT_LOST = ("cdexp stopped answering for this export ({error}), most often because it exited: the export is not known to be complete. "
+               "Each file that cdexp-manifest.csv listed by then was checked and is in this log; the folder can hold one more, "
+               "possibly cut short, and cdexp's manifest lists any copied later")
+METADATA_NOT_ASKED = "not asked for: cdexp had stopped answering for this export"
 EXPORT_INTERRUPTED = ("the MCP server stopped while the export ran, and cdexp with it: the export is not complete. The "
                       "folder can hold files with no record here, the last one possibly cut short; cdexp-manifest.csv "
                       "lists the files it finished")
@@ -22005,22 +22011,30 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
     failed: list[dict[str, Any]] = []  # overnight item c0: rows cdexp marked NOT EXPORTED
     status, message, errors = "interrupted", "", []
     short: dict[str, Any] = {}  # what the disk's source did not give, for the end record
+    lost = False  # cdexp did not answer for the job, so the folder's manifest is looked at once more
+
+    async def take(ask: bool = True) -> None:
+        """Log the manifest's new rows, and count them."""
+        rows = await asyncio.to_thread(manifest.new_rows)
+        records = [_not_exported_record(disk, volume, job_id, row) if _not_exported(row)
+                   else await _file_record(disk, volume, job_id, row, target, ask) for row in rows]
+        await _to_end(export.append, logs, records)
+        files.extend({"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
+                      "verified": r["check"]["verified"], **({"cut_short": True} if "cut_short" in r else {}),
+                      **({"data_is": r["data_is"]} if "data_is" in r else {}),
+                      **{k: _scrub(_visible(r[k])) for k in ("not_whole", "read_past_damage") if k in r},
+                      **({"recovery": r["recovery"]} if "recovery" in r else {})}
+                     for r in records if r["record"] == "file")
+        failed.extend({"path": r["source"]["path"], "reason": _scrub(_visible(str(r["reason"])))}
+                      for r in records if r["record"] == "not_exported")  # as cdexp's other error text
+
     try:  # _to_end: a cancelled append finishes first, so the end record is never written before it
         await _to_end(export.append, logs, [header])
         while True:
+            lost = True
             job = await _job(job_id)  # first the status, then the rows: a finished job's rows are all there
-            rows = await asyncio.to_thread(manifest.new_rows)
-            records = [_not_exported_record(disk, volume, job_id, row) if _not_exported(row)
-                       else await _file_record(disk, volume, job_id, row, target) for row in rows]
-            await _to_end(export.append, logs, records)
-            files += [{"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
-                       "verified": r["check"]["verified"], **({"cut_short": True} if "cut_short" in r else {}),
-                       **({"data_is": r["data_is"]} if "data_is" in r else {}),
-                       **{k: _scrub(_visible(r[k])) for k in ("not_whole", "read_past_damage") if k in r},
-                       **({"recovery": r["recovery"]} if "recovery" in r else {})}
-                      for r in records if r["record"] == "file"]
-            failed += [{"path": r["source"]["path"], "reason": _scrub(_visible(str(r["reason"])))}
-                       for r in records if r["record"] == "not_exported"]  # as cdexp's other error text
+            lost = False
+            await take()
             if identity is not None and await asyncio.to_thread(_folder_identity, target) != identity:
                 status, message = "custody_unproven", FOLDER_CHANGED
                 return _export_summary(status, message, errors, files, logs, failed)
@@ -22041,6 +22055,10 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                                               "may be missing from this log; cdexp's manifest still lists them"
         if getattr(client.server, "closing", False):  # the stop itself, seen by this look at the job
             status, message = "interrupted", EXPORT_INTERRUPTED
+        elif lost and (identity is None or await asyncio.to_thread(_folder_identity, target) == identity):
+            with contextlib.suppress(Exception):  # the message above holds then
+                await take(ask=False)
+                message = EXPORT_LOST.format(error=type(exc).__name__)
         if identity is not None and await asyncio.to_thread(_folder_identity, target) != identity:
             status, message = "custody_unproven", FOLDER_CHANGED
         return _export_summary(status, message, errors, files, logs, failed)
@@ -22372,6 +22390,14 @@ async def _follow_carve(job_id: str, target: Path, everything: Path, identity: t
     manifest = export.Manifest(target / export.MANIFEST_NAME)
     checked: dict[str, Any] = {"files_checked": 0, "verified": 0}
     bad: list[str] = []
+
+    async def check() -> None:
+        if "check_failed" not in checked:
+            try:
+                await _check_carved(job_id, manifest, target, everything, identity, checked, bad)
+            except Exception as exc:  # noqa: BLE001 - whatever it was, the logs say how far the check came
+                checked["check_failed"] = type(exc).__name__
+
     try:
         while True:
             await asyncio.sleep(EXPORT_POLL)
@@ -22379,6 +22405,7 @@ async def _follow_carve(job_id: str, target: Path, everything: Path, identity: t
                 break
             if not client.server.running or str(client.server.generation) != generation:
                 end = {"status": "unknown", "reason": "cdexp_exited"}
+                await check()  # what it had carved since the last look
                 break
             try:
                 job = await _job(job_id)
@@ -22386,14 +22413,11 @@ async def _follow_carve(job_id: str, target: Path, everything: Path, identity: t
                 lost += 1
                 if lost >= CARVE_LOOKS_LOST:
                     end = {"status": "unknown", "reason": "job_not_answered"}
+                    await check()
                     break
                 continue
             lost = 0
-            if "check_failed" not in checked:  # after the job's look: a finished job's rows are all there
-                try:
-                    await _check_carved(job_id, manifest, target, everything, identity, checked, bad)
-                except Exception as exc:  # noqa: BLE001 - whatever it was, the logs say how far the check came
-                    checked["check_failed"] = type(exc).__name__
+            await check()  # after the job's look: a finished job's rows are all there
             if job.get("status") != "running":
                 status = job.get("status")
                 rows = _count_of(job.get("result"), "rows") if status == "done" else _count_of(job, "partial_rows")
