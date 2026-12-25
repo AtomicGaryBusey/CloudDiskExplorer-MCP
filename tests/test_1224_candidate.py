@@ -85,3 +85,15 @@ async def test_the_help_says_what_changed(call):
     assert "floppy-never-read" in str((await call("cdexp_analysis_help", kind="hashset"))["help"])
     mft = str((await call("cdexp_analysis_help", kind="mft-search"))["help"])
     assert "names taken from record N at byte M" in mft and "short (8.3)" in mft and "47747122" in mft
+    for kind in ("xfs-log", "xfs-deleted", "ext-deleted"):
+        said = str((await call("cdexp_analysis_help", kind=kind))["help"])
+        assert "used again since" in said and "no match does not show" in said, kind
+
+
+@pytest.mark.parametrize("words, zeros", [
+    ("free now (they may still have been overwritten while free, and the file may have been changed after this copy)", False),
+    ("free now, but used again since: 2 of 3 blocks are an extended attribute's value of inode 77 (the first)", False),
+    ("free now (they may still have been overwritten while free, and the file may have been changed after this copy); only zeros: "
+     "its blocks were discarded (TRIM) or never written, or the file held zeros", True)])
+def test_the_longer_words_of_free_blocks_are_read_as_before(words, zeros):
+    assert srv._ONLY_ZEROS.search(words) is not None if zeros else srv._ONLY_ZEROS.search(words) is None

@@ -19071,6 +19071,13 @@ ANALYSIS_HELP["mft-search"] = (
     "(in_unread, unread_places); summary.stopped says why a search ended early, at searched_to. Not found: records inside "
     "compressed files, archives or an encrypted volume (unlock it first).")
 # Backlog item 65: cdexp f84b8b8 (udf-history-unread-bytes), 452ecab (doc-meta), 86b90b8 (browser-history).
+for _kind in ("xfs-log", "xfs-deleted", "ext-deleted"):  # cdexp's xfs-log fix after 6c9c5baf (2026-12-25)
+    _help_more(_kind, (
+        "\"free now\" and \"recoverable\" are of this moment: the blocks may have been overwritten while free, and the file "
+        "changed after the copy that names them, so a sha256 is of what the blocks hold now. A match with a known file shows "
+        "that they hold that file's contents; no match does not show that the deleted file was unknown. Where a row says "
+        "\"used again since\", a block's own header names another inode: it has no sha256 for that. \"modified again after this "
+        "copy\" says that the file's last contents may be others."))
 _help_more("mft-search", (  # cdexp 47747122
     "From cdexp 47747122 a file's name, size, data and runs are also taken from the records that continue it, which note says "
     "(\"names taken from record N at byte M\", \"main data taken from ...\"), with \"in another piece, taken to be of the same "
