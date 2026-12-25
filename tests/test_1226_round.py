@@ -152,3 +152,53 @@ async def test_a_real_pair_of_deleted_files(call, cdexp_env, tmp_path):
     assert "another deleted file" in entry["ntfs_recovery"]["contents"]
     read = await call("cdexp_read_file", **where, path=one, ref=ref, max_bytes=16)
     assert read["recovery"] == {"clusters": None, "in_use_now": None} and read["recovery_note"] == srv.RECOVERY_NOTE
+
+
+# -- an evtx page's room: the logs that gave no row are counted, not listed, beside a where ------------------------------
+
+def _logs(count: int, shown=0) -> list[dict]:
+    return [{"file": f"/Windows/System32/winevt/Logs/{n:03} {'x' * 60}.evtx", "records": 5, "shown": shown} for n in range(count)]
+
+
+HIT = {"file": "/Windows/System32/winevt/Logs/System.evtx", "records": 9, "shown": 40}
+
+
+def _events(monkeypatch, files, analysis="evtx"):
+    rows = [{"event_id": 7045 if n % 2 else 1, "data": "d" * 700} for n in range(80)]
+    _rows_job(monkeypatch, rows, analysis, [analysis], summary={"files": len(files), "per_file": files})
+
+
+async def test_a_where_page_lists_the_logs_with_rows(call, monkeypatch):
+    _events(monkeypatch, [*_logs(150), HIT])
+    where = {"event_id": {"in": [7045]}}
+    out = await call("cdexp_job_results", job_id="1-1", where=where)
+    assert out["summary"]["per_file"] == [HIT] and out["summary"]["files"] == 151
+    assert out["per_file_left_out"] == 150 and out["per_file_note"] == srv.EVTX_FILES_NOTE
+    assert out["matched"] == 40 and len(out["rows"]) > 30  # some 20 with every log listed
+
+
+async def test_only_the_first_plain_page_lists_every_log(call, monkeypatch):
+    _events(monkeypatch, [*_logs(150), HIT])
+    first = await call("cdexp_job_results", job_id="1-1", limit=5)
+    assert len(first["summary"]["per_file"]) == 151 and "per_file_left_out" not in first
+    later = await call("cdexp_job_results", job_id="1-1", limit=5, offset=5)
+    assert later["summary"]["per_file"] == [HIT] and later["per_file_left_out"] == 150
+
+
+@pytest.mark.parametrize("files, kept", [
+    (_logs(20), 20),  # a short list is whole
+    (_logs(21), 0),
+    (_logs(21, shown=3), 21),
+    (_logs(21, shown=False), 21),  # no count
+    (_logs(21, shown=None), 21),
+    ([*_logs(20), "odd"], 1),
+])
+def test_which_logs_are_left_out(files, kept):
+    summary, said = srv._evtx_files_cut("evtx", {"per_file": files}, True)
+    assert len(summary["per_file"]) == kept
+    assert said == ({"per_file_left_out": len(files) - kept, "per_file_note": srv.EVTX_FILES_NOTE} if kept < len(files) else {})
+
+
+@pytest.mark.parametrize("analysis, summary", [("pcap", {"per_file": _logs(30)}), ("evtx", None), ("evtx", {}), ("evtx", {"per_file": 3})])
+def test_nothing_else_is_cut(analysis, summary):
+    assert srv._evtx_files_cut(analysis, summary, True) == (summary, {})

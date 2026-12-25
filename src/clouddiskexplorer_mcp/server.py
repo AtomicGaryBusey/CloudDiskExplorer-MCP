@@ -29249,6 +29249,8 @@ async def cdexp_job_results(
         extra.update(_save_all(page.get("analysis"), total))
     summary, journal_files = _journal_files_cut(page.get("analysis"), summary, offset)
     extra.update(journal_files)
+    summary, evtx_files = _evtx_files_cut(page.get("analysis"), summary, bool(where or offset))
+    extra.update(evtx_files)
     page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
@@ -29655,6 +29657,24 @@ def _journal_files_cut(analysis: Any, summary: Any, offset: int) -> tuple[Any, d
     return ({**summary, "journal_files": files[:JOURNAL_FILES_SHOWN]},
             {"journal_files_total": len(files),
              "journal_files_note": JOURNAL_FILES_NOTE.format(shown=JOURNAL_FILES_SHOWN, total=len(files))})
+
+
+# Round r1226, item 7 (W10 r2): 147 logs took 17.8 KB of a 40 KB page of a where, which then held 8 of its 29 rows; a
+# later page gave them all again. Only the first page without a where gives every log.
+EVTX_FILES_KEPT = 20
+EVTX_FILES_NOTE = ("summary.per_file leaves out per_file_left_out logs that were read and gave this job no row (shown 0), so that "
+                   "the page holds more rows: the page at offset 0 without where lists every log with its records")
+
+
+def _evtx_files_cut(analysis: Any, summary: Any, cut: bool) -> tuple[Any, dict[str, Any]]:
+    """evtx's per_file without the logs that gave no row, on a page with a where or an offset; a short list whole."""
+    files = summary.get("per_file") if cut and analysis == "evtx" and isinstance(summary, dict) else None
+    if not isinstance(files, list) or len(files) <= EVTX_FILES_KEPT:
+        return summary, {}
+    kept = [f for f in files if not (isinstance(f, dict) and f.get("shown") == 0 and f["shown"] is not False)]
+    if len(kept) == len(files):
+        return summary, {}
+    return {**summary, "per_file": kept}, {"per_file_left_out": len(files) - len(kept), "per_file_note": EVTX_FILES_NOTE}
 
 
 def _deleted_again_cut(summary: dict[str, Any], offset: int) -> dict[str, Any]:

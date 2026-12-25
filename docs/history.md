@@ -6798,7 +6798,7 @@ export roots) brought up to date.
   other kind, which had 0 rows, and not with the one that held the files: a run that cdexp's job list gives as 0 rows is now passed over, and a job of 0 rows itself gets no call. A count that is missing or odd is not
   taken for 0. (2) prefetch with a name that has no ending (NAME, not NAME.EXE) matches nothing, and the 0 rows said only "wider options": name_note says to give the ending or a *. Tests: tests/test_1226_round.py (13 mutants, all caught).
   Told to cdexp's session: cdexp_volume_info's `problems` says "index the volume again to try them again" of folders that are damaged on the volume, where the index job says that would change nothing. Not done, from the same round:
-  cdexp_network gives no address on Windows XP though the event logs hold it; count_only leaves owners out; an evtx page's summary takes the room of the rows a where asked for; cdexp_find has no whole list as a file; a diff has no CSV to save
+  cdexp_network gives no address on Windows XP though the event logs hold it; count_only leaves owners out; cdexp_find has no whole list as a file; a diff has no CSV to save
   (cdexp_export_results saves only CSV, the owner's decision; a diff in CSV was asked of cdexp).
 - **Mail whose `date` is null (2026-12-24, the same round).** `date` is from the transport headers, and two agents found it empty on every sent message and asked again for `submitted`. A finished mail job with such a
   row now has date_note, which names both columns; none where a row has no time at all. Tests: tests/test_1226_round.py (5 mutants, all caught).
@@ -6807,3 +6807,6 @@ export roots) brought up to date.
   file is named. Checked at the same time: cdexp's new words for a folder damaged on the disk (03df82ce) end its note otherwise than UNREAD_TAIL, which is read only where a cdexp does not declare unread-flag, so no current
   cdexp reaches it. Tests: tests/test_1226_round.py (the words, the field through cdexp_stat, and, at cdexp cc5f0fb6, a real
   pair that cdexp's own test helper makes: each names the other, and what is read of one says not known).
+- **An evtx page's room (2026-12-24, the same round).** summary.per_file named 147 logs in 17.8 KB of a 40 KB page of a where, which then held 8 of its 29 rows; every later page gave the list again. A page with a where or
+  an offset now leaves out the logs that gave the job no row (`shown` 0; cdexp's entry has the file, its records and shown, nothing else), counts them (per_file_left_out) and says that the first page without a where has
+  all. Up to 20 logs are always listed. Tests: tests/test_1226_round.py (11 mutants, all caught).
