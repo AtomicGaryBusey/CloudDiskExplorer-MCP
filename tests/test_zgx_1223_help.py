@@ -63,6 +63,7 @@ NEWER_FEATURES["diff", "diff-hash-estimate"] = "164023eb"
 NEWER_FEATURES.update({(kind, kind): commit for kind, commit in NEWER_KIND.items()})
 NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"
 NEWER_FEATURES["hashset", "floppy-never-read"] = "ba47d8a6"
+NEWER_FEATURES["check-volume", "check-volume-xfs"] = "f5f5a81d"
 NEWER_FEATURES.update({(kind, "only-zeros"): "f37183e2" for kind in srv.ONLY_ZEROS_COLUMNS})
 NEWER_NAMES.update({("hashset", "only_zeros"): "f37183e2", ("reiserfs-deleted", "name_note"): "f37183e2"})
 NEWER_NAMES.update({("browser-history", name): "322ec93b" for name in ("search_urls", "search_url_count", "search_copies")})

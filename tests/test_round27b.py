@@ -164,7 +164,7 @@ async def test_a_scan_that_got_further_is_still_kept(monkeypatch):
 
 # -- 5: check-volume on FAT and UDF takes false options -----------------------------------------------------------------
 
-@pytest.mark.parametrize("fs_type", ["fat", "udf", "exfat"])
+@pytest.mark.parametrize("fs_type", ["fat", "udf", "exfat", "xfs"])
 async def test_check_volume_on_fat_or_udf_drops_false_options(call, monkeypatch, fs_type):
     sent: list = []
 
@@ -181,7 +181,7 @@ async def test_check_volume_on_fat_or_udf_drops_false_options(call, monkeypatch,
     await call("cdexp_run_analysis", disk="x", volume="0", kind="check-volume",
                options={"ram_slack": False, "integrity": False})
     assert sent == [{}]
-    with pytest.raises(ToolFailed, match="check-volume on FAT, exFAT or UDF takes no options"):
+    with pytest.raises(ToolFailed, match="check-volume on FAT, exFAT, UDF or XFS takes no options"):
         await call("cdexp_run_analysis", disk="x", volume="0", kind="check-volume",
                    options={"ram_slack": False, "integrity": True})
     assert sent == [{}]

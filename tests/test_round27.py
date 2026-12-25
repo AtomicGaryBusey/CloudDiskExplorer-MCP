@@ -824,7 +824,7 @@ def test_evtx_free_is_never_a_next_call_and_is_in_the_help():
 
 # -- check-volume on FAT (cdexp 691f1ce, feature check-volume-fat) ----------------------------------------------------
 
-@pytest.mark.parametrize("fs_type", ["fat", "udf", "exfat", "ntfs"])  # exfat: round 33, cdexp 2c31569
+@pytest.mark.parametrize("fs_type", ["fat", "udf", "exfat", "xfs", "ntfs"])  # exfat: round 33, cdexp 2c31569
 async def test_check_volume_on_fat_needs_its_feature_and_takes_no_options(call, monkeypatch, fs_type):
     sent: list = []
 
@@ -844,7 +844,7 @@ async def test_check_volume_on_fat_needs_its_feature_and_takes_no_options(call, 
             await call("cdexp_run_analysis", disk="x", volume="0", kind="check-volume")
         assert not sent
         _features(monkeypatch, [feature])
-        with pytest.raises(ToolFailed, match="check-volume on FAT, exFAT or UDF takes no options"):
+        with pytest.raises(ToolFailed, match="check-volume on FAT, exFAT, UDF or XFS takes no options"):
             await call("cdexp_run_analysis", disk="x", volume="0", kind="check-volume", options={"ram_slack": True})
     await call("cdexp_run_analysis", disk="x", volume="0", kind="check-volume")
     assert sent == [{}]

@@ -265,7 +265,9 @@ async def test_macos_and_xfs_triage_name_their_kinds_where_declared(call, monkey
     out = await call("cdexp_triage", disk="linux", volume="0")
     every = [line for lines in srv.TRIAGE_PARITY.values() for _, line in lines]
     shown = [line for line in out["suggested_analyses"] if line in every]
-    assert shown == ([line for _, line in srv.TRIAGE_PARITY[family]] if family and declared else [])
+    # by what this cdexp declares: check-volume-xfs came after PARITY's kinds, and an older cdexp has none
+    assert shown == ([line for kind, line in srv.TRIAGE_PARITY[family] if kind in features] if family else [])
+    assert not family or not declared or len(shown) >= 2
 
 
 # -- A1 and A6: collect's targets and max_size --------------------------------------------------------------------

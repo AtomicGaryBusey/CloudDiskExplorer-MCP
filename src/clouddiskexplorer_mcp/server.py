@@ -16324,9 +16324,12 @@ CHECK_VOLUME_UDF_FEATURE = "check-volume-udf"
 # cdexp 2c31569 (feature check-volume-exfat): on exFAT, the boot region's checksums, entry sets, chains against the
 # allocation bitmap (exfatcheck.py), repairing nothing.
 CHECK_VOLUME_EXFAT_FEATURE = "check-volume-exfat"
+# cdexp f5f5a81d (feature check-volume-xfs): on XFS version 5, the checksum in every block of the volume's own structures.
+CHECK_VOLUME_XFS_FEATURE = "check-volume-xfs"
 CHECK_VOLUME_FS = {"fat": (CHECK_VOLUME_FAT_FEATURE, "691f1ce, declared in 5ee9c5c"),
                    "udf": (CHECK_VOLUME_UDF_FEATURE, "f982965"),
-                   "exfat": (CHECK_VOLUME_EXFAT_FEATURE, "2c31569")}
+                   "exfat": (CHECK_VOLUME_EXFAT_FEATURE, "2c31569"),
+                   "xfs": (CHECK_VOLUME_XFS_FEATURE, "f5f5a81d")}
 TRIAGE_EXFAT_CHECK = ("check-volume (the boot region's checksums and its backup, the dirty and media-failure flags, "
                       "the up-case table, each entry set's checksum and name hash, each file's clusters against the "
                       "FAT and the allocation bitmap, cross-links, and clusters in use that nothing reaches)")
@@ -16732,6 +16735,8 @@ TRIAGE_PARITY: dict[str, list[tuple[str, str]]] = {
         ("installs", "installs (install history and package receipts)"),
     ],
     "xfs": [
+        ("check-volume-xfs", "check-volume (XFS version 5: the checksum in each block of the volume's own structures, for damage "
+                             "or a change that Linux did not make)"),
         ("xfs-deleted", "xfs-deleted (deleted files from free inodes that still hold their extents, with names left "
                         "in directory blocks)"),
         ("xfs-log", "xfs-log (the XFS log: inode copies and directory entries, files made and deleted before their "
@@ -17927,7 +17932,16 @@ ANALYSIS_HELP: dict[str, str] = {
         "table's checksum), bitmap (its size, clusters in use marked free), entry-set (SetChecksum, NameLength, "
         "NameHash, ValidDataLength), chain (a file's FAT chain or contiguous run: loops, free or bad links, out of the "
         "heap, shorter or longer than its size needs), cross-link, lost (clusters in use that nothing reaches), "
-        "fat-copies (TexFAT's second FAT)."
+        "fat-copies (TexFAT's second FAT). On XFS version 5 (feature check-volume-xfs, cdexp f5f5a81d+; no options, "
+        "repairs nothing), the CRC32C that Linux writes into each block of the volume's own structures: checksum (a "
+        "wrong one: the block was damaged, or changed by something else than Linux), misplaced (a right one in a block "
+        "that says it belongs elsewhere, or to another volume), magic (what should be a structure is not one), pointer and "
+        "twice (a structure names a place outside the volume or of the wrong level, or two have the same block), unread, "
+        "\"not checked\" and limit (what was not checked: no finding there is not \"sound\"). A right checksum does not "
+        "show that a block was never edited: a tool that knows XFS writes a new one. Files' contents have none and are "
+        "not checked, nor the log's records (xfs-log). On a volume cut off while mounted, magic, misplaced, pointer and "
+        "twice are notes. Version 4 has no checksums, and a LABEL@replayed volume is changed in memory: both are "
+        "refused in the job's error."
     ),
     "check-times": (
         'check-times (NTFS, APFS): timestamps cross-checked against other copies: on NTFS $I30, $UsnJrnl and $LogFile '
@@ -21209,7 +21223,7 @@ async def cdexp_run_analysis(
     command of that name). Follow it with cdexp_job_status, then read rows with cdexp_job_results (or the
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
     summary's coverage to see what was checked. Each kind's options and file systems:
-    cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS, FAT, UDF), check-times, journal, logfile, index-slack (NTFS/ReFS);
+    cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS/FAT/UDF/XFS), check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files); hashset (files in registered hash sets);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
     lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, systemd-journal, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes: needs path, offset or disk_offset); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
@@ -21298,11 +21312,11 @@ async def cdexp_run_analysis(
     if kind == "evtx" and "sort" in options:
         await _require(EVTX_SORT_FEATURE, "a632beb, declared in 3fbfd7d")
     if kind == "check-volume" and (checked := CHECK_VOLUME_FS.get(await _fs_type(disk, volume) or "")):
-        await _require(*checked)  # an older cdexp refuses check-volume on FAT, exFAT and UDF
+        await _require(*checked)  # an older cdexp refuses check-volume on FAT, exFAT, UDF and XFS
         # Review of 3e74e67: ram_slack: false and integrity: false ask for nothing, as their defaults do: left out.
         options = {k: v for k, v in options.items() if v}
         if options:
-            raise ToolError("check-volume on FAT, exFAT or UDF takes no options: ram_slack and integrity are NTFS's "
+            raise ToolError("check-volume on FAT, exFAT, UDF or XFS takes no options: ram_slack and integrity are NTFS's "
                             "and ReFS's")
     if kind == "evtx" and "free" in options:
         if options["free"]:
