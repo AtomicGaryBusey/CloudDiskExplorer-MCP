@@ -101,6 +101,7 @@ Since mcp-stable-20261224d (each with its reasons and tests in docs/history.md):
 | macOS (this Mac, a clean worktree at 9f15b3e, cdexp pinned at de977f96, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,591 passed, 0 failed, 75 skipped (exit 0) | 4 min 53 s (the longest part) |
 | Windows 11 x64 (an Azure VM, 25H2 build 26200.10251, not an administrator, Python 3.13.14; five parts) | 1 | 10,569 passed, 0 failed, 97 skipped (each part exit 0) | 8 min 15 s |
 | Linux ARM64 (ZGX; the whole suite) | 2 | 10,583 passed, 0 failed, 83 skipped | 14 min 29 s |
+| Windows 11 ARM64 (RTX; the whole suite, the four live tests included) | 2 | 10,598 passed, 0 failed, 68 skipped (exit 0) | 19 min 3 s |
 
 The skips on Windows x64 went from 101 to 97: the four live tests behind a changed cdexp now start there, and pass.
 
@@ -116,6 +117,8 @@ Windows 11 x64 (the laptop, reported the same morning): both tags good; no depen
 pair, dirty false; an export by a separate server process of the same install gave the expected hash (the registered server has no export root).
 Linux ARM64 (ZGX, the same morning): both tags good; no lock change; doctor 25 ok, 0 missing, 0 warnings; server_info gave the same pair, dirty false, carving off, export root set; an export verified, 2 of 2, with the hashes known
 for that image. cdexp's own whole ci.py passed there at de977f96 (8,356 passed, 0 failed).
+Windows 11 ARM64 (RTX, 07:48 PST the same morning): both tags good; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform; server_info gave the same pair, dirty false, carving off, export root set (missing readers: lzfse,
+indexed_gzip); an export verified, with the hash that the earlier pairs gave. cdexp's own whole ci.py passed there at de977f96 (8,350 passed, 0 failed, 125 skipped). To go back: the 20261224d pair.
 
 ### mcp-stable-20261224d: e8ade9f (named 2026-12-24, tag object f0749224)
 
