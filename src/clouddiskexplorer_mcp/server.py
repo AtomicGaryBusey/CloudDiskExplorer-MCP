@@ -29603,12 +29603,21 @@ def _regex_slow(pattern: str, any_case: bool, as_bytes: bool = False) -> str:
         parsed = parser.parse(given)
     except REGEX_UNREAD:
         return "not read"
-    # One character of each kind stands for the rest: those the pattern names, their neighbours, and Latin-1.
-    named = set() if as_bytes else {ord(c) + d for c in pattern for d in (-1, 0, 1)} | {
-        n for c in pattern for v in (c.lower(), c.upper()) for n in map(ord, v)}
+    fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
+    # Latin-1 as it is, and for the rest of Unicode enough to answer whether two parts share a character. Of either case: every
+    # letter that has one. Else what a range shares with a class, or with what is in none, begins at an end of a range
+    # that the pattern names, beside one, or where the next run of a kind begins.
+    try:
+        named = set() if as_bytes else _regex_named(parsed)
+    except Exception:  # noqa: BLE001 - as at the end
+        return "not read"
+    if named:
+        if fold:
+            named |= _cased(odd=max(named) < 256)
+        named |= {n + d for n in named for d in (-1, 1)}
+        named |= {edges[at] for n in named for edges in _kind_edges() if (at := bisect.bisect_right(edges, n)) < len(edges)}
     every = frozenset(chr(n) for n in {*range(256), *named} if 0 <= n < 0x110000)
     unit = -(-len(every) // 256)
-    fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
     # What a pattern takes may be put too large here, never too small. So in what a negation leaves out a letter stands for its
     # other case only where that is sure, and an (?a) somewhere leaves both readings of \\w open.
     sure = any_case and re.search(r"\(\?[a-zA-Z]*-[a-zA-Z]*i", pattern) is None
@@ -29627,11 +29636,12 @@ def _regex_slow(pattern: str, any_case: bool, as_bytes: bool = False) -> str:
             return every & frozenset(chars)
         found = set()
         for c in chars:
-            found.add(c)
-            if c.isascii() or not (as_bytes or narrow and least):
-                # \u0130 and \u0131 are both i to the engine: by way of the capital, and of the first of what one becomes
-                cases = {c.lower(), c.upper()} if least else {c.lower()[0], c.upper(), c.lower()[0].upper(), c.upper().lower()}
-                found |= {v for v in cases if not least or v.lower() == c.lower()}
+            if not c.isascii() and (as_bytes or narrow and least):
+                found.add(c)
+            elif least:
+                found |= {v for v in _same_letter(c) if v == c or not narrow or v.isascii()}
+            else:
+                found |= _cases().get(c, {c})
         return every & frozenset(found)
 
     def category(name: str, least: bool) -> frozenset[str]:
@@ -29774,7 +29784,8 @@ def _regex_slow(pattern: str, any_case: bool, as_bytes: bool = False) -> str:
                 paths = ends | repeat({p for p in paths if not p[2]}, 1, chars, True) if chars else ends
             elif name in REGEX_REPEATS:
                 low, high, body = av
-                if low > 1 and body.getwidth()[0] == 0:  # each turn can take nothing, and one in another multiplies the turns
+                # each turn can take nothing, and one in another multiplies the turns; or it takes nothing and is there or not
+                if low > 1 and body.getwidth()[0] == 0 or low != high and body.getwidth()[1] == 0:
                     raise _Slow("turns that can take nothing")
                 if high <= REGEX_REPEAT_SMALL and varies(body):
                     # a few times over, a body that has repeats of its own: each time is followed
@@ -29784,7 +29795,8 @@ def _regex_slow(pattern: str, any_case: bool, as_bytes: bool = False) -> str:
                         ends |= here if n >= low else set()
                     paths = ends
                 elif low != high:
-                    paths = repeat(paths, low, taken(body), high <= REGEX_REPEAT_SMALL)  # (its body has no way to vary)
+                    paths = repeat(paths, low, taken(body), high <= REGEX_REPEAT_SMALL)
+                    walk(body, set())
                 else:  # so many times exactly: twice shows what stands beside itself
                     for _ in range(min(low, 2 if high > REGEX_REPEAT_SMALL else high)):
                         paths = walk(body, paths)
@@ -29813,6 +29825,71 @@ REGEX_NO_WIDTH = ("AT", "ASSERT", "ASSERT_NOT")
 
 class _Slow(Exception):
     """A pattern that _regex_slow refuses, and why."""
+
+
+@functools.cache
+def _kind_edges() -> list[list[int]]:
+    """Where the runs of each kind of character begin and end: digits, other letters, white space and the rest. Each class of
+    the engine's, and what is in none of them, is one of these or some together."""
+    text = "".join(map(chr, range(0x110000)))
+    return [[place for run in re.finditer(f"{kind}+", text) for place in run.span()]
+            for kind in (r"\d", r"[^\W\d]", r"\s", r"[^\w\s]")]
+
+
+@functools.cache
+def _cases() -> dict[str, set[str]]:
+    """Each character that has another case, with all that are a case of it by any number of steps: more than the engine
+    takes for one letter here and there, never less."""
+    from re._casefix import _EXTRA_CASES  # type: ignore[import-not-found]  # noqa: PLC2701
+
+    found: dict[str, set[str]] = {}
+    for one_of, others in _EXTRA_CASES.items():         # the engine's own list of letters with more than one
+        together = set().union(*(found.get(chr(n), {chr(n)}) for n in (one_of, *others)))
+        for v in together:
+            found[v] = together
+    for c in map(chr, range(0x110000)):
+        if c.lower() != c or c.upper() != c:
+            together = found.get(c, set()) | {c}
+            for form in (c.lower(), c.upper()):
+                if len(form) == 1 or c.lower() != c:        # (\u0130's lower case is an i and a dot)
+                    together |= found.get(form[0], {form[0]})
+            for v in tuple(together):
+                together |= found.get(v, {v})
+            for v in together:
+                found[v] = together
+    return found
+
+
+@functools.cache
+def _cased(odd: bool) -> frozenset[int]:
+    r"""The characters that have another case; odd: only those that have more than one (\u212a, Kelvin, is a k as K is), or whose
+    other case is not in Latin-1 as they are (\u00ff)."""
+    return frozenset(ord(c) for c, together in _cases().items()
+                     if not odd or len(together) > 2 or min(together) < "\u0100" <= max(together))
+
+
+@functools.lru_cache(maxsize=4096)
+def _same_letter(c: str) -> frozenset[str]:
+    """What the engine itself takes for this character where case is ignored: of its _cases, never more."""
+    return frozenset(v for v in _cases().get(c, {c}) if v.lower() == c.lower() or re.fullmatch(re.escape(c), v, re.IGNORECASE))
+
+
+def _regex_named(items: Any) -> set[int]:
+    """The characters that a parsed pattern names, however they are written: each literal, and both ends of each range."""
+    found: set[int] = set()
+    for op, av in items:
+        name = str(op)
+        if name in ("LITERAL", "NOT_LITERAL"):
+            found.add(av)
+        elif name == "RANGE":
+            found.update(av)
+        elif name in ("IN", "ATOMIC_GROUP"):
+            found |= _regex_named(av)
+        elif name == "BRANCH":
+            found = found.union(*map(_regex_named, av[1]))
+        elif name in REGEX_REPEATS or name in ("SUBPATTERN", "ASSERT", "ASSERT_NOT"):
+            found |= _regex_named(av[-1])
+    return found
 
 
 def _listed(value: Any) -> list[Any]:

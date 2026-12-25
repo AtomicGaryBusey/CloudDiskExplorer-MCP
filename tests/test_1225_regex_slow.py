@@ -20,7 +20,14 @@ SLOW = ["a*a*b", "a*a*a*a*a*b", r"\w+\s*\w+!", "a*aa*b", r"\d*\d*x", "(a*)(a*)b"
         "(?:x*y?){0,4}z", "x*(?=x*(?=x*y))", "x*(?!x*y)", "(?:a|aa)" * 30 + "z", "(?:ab|[ab]b)" * 30 + "z", "(?:(?:a|aa){1,4}){4}z", "a*(?:a|aa)a*b",
         # found by random patterns run on the engine, each of which did not end in 2 s:
         "(?:a|(?:ba|b)){0,4}" * 5 + "z", "(?:(?:b?ab){0,4}){0,4}" * 5 + "z", "(?:aa|(?:ba){2}|(?:ab|ab|ab){0,4}){0,4}z", "[ab]{0,4}ab" * 12 + "z",
-        "[ab]*a{1,3}ba" * 12 + "z", "(?:ba(?:a{0,4}){1,3}){0,4}" * 5 + "z", "(?:ab|ab)" * 30 + "z", "a*(?:bc?){0,2}a*b"]
+        "[ab]*a{1,3}ba" * 12 + "z", "(?:ba(?:a{0,4}){1,3}){0,4}" * 5 + "z", "(?:ab|ab)" * 30 + "z", "a*(?:bc?){0,2}a*b",
+        # past the first form of the check, found by cdexp's session:
+        r"(?:((((\b){99}){99}){99}){99})?x", r"(?:a((((\b){99}){99}){99}){99})*x", r"(?:\b)?" * 30 + "x", "(?=a)?" * 30 + "x", r"(?:\b){1,2}" * 30 + "x",
+        r"\u4e00*[\u4e00-\u4e05]*z", r"\U0001f600*[\U0001f5ff-\U0001f601]*z", r"[^\u4e00]*\u4e01*z", r"(?:\u4e00*|x)(?=\u4e00*y)\u4e00*", r"(?>\u4e00*)[\u4e00]*z",
+        r"(?i)\u0416*\u0436*z", r"[\u2010-\u9fff]*\w*z", r"[\u4e00-\ua48d]*\W*z", r"[\u2010-\u2fff]*\s*z", r"(?i)k*[\u2100-\u214f]*z",
+        r"(?i)[\u0400-\u0450]*[\u0a7c-\u1e04]*z", r"(?i)[\u18b2-\u2112]*[\u075a-\u1503]*z",
+        r"(?:a((((\b){99}){99}){99}){99})?x", r"[\u4e00-\ua4d5]*\W*z", r"[\u2010-\u2030]*[^\w\s]*z", r"[^\W\d]*[\u0660-\u0680]*z",
+        r"(?:\u4e00*|b)(?:\u4e00*|c)z", r"(?>\u4e00*)(?>\u4e00*)z", r"[\u4e00-\u4e05]*[^\u4e00\u4e05]*z"]
 FINE = [r"\S+@\S+\.\S+", ".*foo.*bar", ".*=.*x", r"(\d{1,3}\.){3}\d{1,3}", r"\s*,\s*", "[^,]*,[^,]*,[^,]*,[^,]*,", r"https?://[^/\s]+/\S*",
         r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,6}\b", "error .*denied", "(?:x+y){4}", r"\d+-\d+-\d+", r"\s+\w+\s+\w+", r"user=(\S+)\s+pw=(\S+)",
         "a*", "", "a?a?a?a?b", "a*|a*", "(?:a|b)c", "a*ba*c", r"\d{4}-\d\d-\d\d \d\d", "a{0}a*b", "x*[^x]x*y", r"\d*\D*x", r"(?:\ba)*x*y", r"https?://[^\s]+", "password|passwd", "(?:GET|POST|PUT) /(?:api|app)/",
@@ -70,6 +77,61 @@ def test_the_classes_and_the_cases_are_the_engines():
     srv._check_options("text-logs", {"grep": r"\S*\x1c*z"}, set())
 
 
+def test_the_check_has_every_case_that_the_engine_has():
+    """(cdexp's own test of the same rule.) Of all of Unicode, by the engine's tables: lower() and upper() miss twelve letters."""
+    import _sre
+    from re._casefix import _EXTRA_CASES
+
+    by_lower: dict = {}
+    for n in range(0x110000):
+        by_lower.setdefault(_sre.unicode_tolower(n), set()).add(n)
+    cases, compared = srv._cases(), 0
+    for lower, group in by_lower.items():
+        group = group.union({lower}, *(by_lower.get(other, {other}) for other in _EXTRA_CASES.get(lower, ())))
+        if len(group) > 1:
+            compared += 1
+            assert all(set(map(chr, group)) <= cases.get(chr(n), set()) for n in group), group
+    assert compared > 1000
+
+
+def test_each_letter_is_compared_in_every_case():
+    text = "".join(map(chr, range(0x2200)))
+    for c in [*map(chr, range(0xaa, 0x100)), *"aikms", "\u0130", "\u0131", "\u017f", "\u212a", "\u0390"]:
+        for other in (f"(?-i:[^{c}])", f"[^{c}]"):
+            both = set(re.findall(c, text, re.I)) & set(re.findall(other, text, re.I))
+            assert bool(both) == bool(srv._regex_slow(f"{c}*{other[:-1] + '*)' if other[0] == '(' else other + '*'}z", True)), (c, other)
+    assert srv._regex_slow("\u1fb3*[^\u03b1]*z", True)  # alpha with an iota is no alpha to the engine
+    assert srv._regex_slow("(?a)k*[^k]*z", True)  # Kelvin: no k where only ASCII's cases count
+
+
+def test_a_range_is_compared_by_all_that_it_holds():
+    """(cdexp's own.) Ranges that begin or end at, or beside, the end of a run of a kind, with each class."""
+    ends = [n for edges in srv._kind_edges() for n in edges if 0x100 < n < 0xd000]
+    some, held, text = random.Random(1225), 0, "".join(map(chr, range(0xd100)))
+    for _ in range(300):
+        first = some.choice(ends) + some.choice((-1, 0, 1))
+        one = f"[\\u{first:04x}-\\u{min(0xd0ff, some.choice([first + 3, first + 90, max(first, some.choice(ends))])):04x}]"
+        other = some.choice([r"\w", r"\W", r"\s", r"\d", r"[^\w\s]", r"[^\W\d]"])
+        shared = bool(set(re.findall(one, text)) & set(re.findall(other, text)))
+        held += shared
+        assert bool(srv._regex_slow(f"{one}*{other}*z", False)) is shared, (one, other)
+    assert 50 < held < 300
+
+
+def test_no_range_and_class_that_share_a_character_pass():
+    pick = random.Random(1)
+    every = "".join(map(chr, range(0x3000)))
+    missed = []
+    for _ in range(600):
+        ends = sorted(pick.sample(range(0x100, 0x3000), 2)), sorted(pick.sample(range(0x100, 0x3000), 2))
+        x, y = (f"[\\u{a:04x}-\\u{b:04x}]" for a, b in ends)
+        y, fold = pick.choice([y, r"\w", r"\W", r"\s", r"\S", r"\d", r"\D"]), pick.random() < 0.5
+        sets = [set(re.findall(one, every, re.IGNORECASE if fold else 0)) for one in (x, y)]
+        if sets[0] & sets[1] and not srv._regex_slow(f"{x}*{y}*z", fold):
+            missed.append((x, y, fold))
+    assert not missed
+
+
 @pytest.mark.parametrize("as_bytes", [False, True])
 def test_no_two_repeats_that_the_engine_lets_share_a_character_pass(as_bytes):
     """X*Y*\\Z of random sets: refused wherever the engine's own matches of X and of Y share a character."""
@@ -93,7 +155,7 @@ def test_what_cannot_be_read_or_followed_is_refused(monkeypatch):
     monkeypatch.setattr(srv, "REGEX_PATHS_MAX", 3)
     assert srv._regex_slow("a*b*c*d*", True) == "too many to follow"
     monkeypatch.setattr(srv.re._parser, "parse", lambda *_a, **_k: [("SUBPATTERN", 7)])
-    assert srv._regex_slow("abc", True) == "not read"
+    assert srv._regex_slow("abc", True) == srv._regex_slow("abc", True, True) == "not read"
 
 
 NESTED = {"exact": "(" * 40 + "a" + "{5})" * 40, "ranges": "[" + "".join(f"{chr(300 + 3 * i)}-{chr(302 + 3 * i)}" for i in range(1300)) + "]*x",
