@@ -81,6 +81,38 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261224c: c0a401a (named 2026-12-24, tag object 51b9837d)
+
+cdexp: `stable-20261224c` (c7f5d05e, tag object 5eacef18).
+
+Since mcp-stable-20261224b (each with its reasons and tests in docs/history.md):
+- **What the disk's source did not give is said first** (cdexp's source_failures): on a job's status, on every results page, in cdexp_flagged and in an export's end record. A run that was stopped early
+  covers no other run.
+- **cdexp_export_results** saves a finished analysis's whole result as CSV under the export root (the owner's decision of 2026-12-24), and a long result's first page names it.
+- The advice to build an index again says when to stop, and is not given for folders that are damaged on the disk, where cdexp says that they are.
+- cdexp_export says which of its copies are only zeros; a search that finds nothing in a file of only zeros says so.
+- A FAT file read through the volume's second FAT says so.
+- The provenance logs say how a carve ended.
+- An image on a Windows share or a mapped drive is read over a network, and is treated so.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at c0a401a, cdexp pinned at c7f5d05e, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,345 passed, 0 failed, 75 skipped (exit 0) | 7 min 3 s (the longest part) |
+| Windows 11 x64 (an Azure VM, 25H2 build 26200.10251, not an administrator, Python 3.13.14; five parts at once) | 1 | 10,323 passed, 0 failed, 97 skipped (each part exit 0) | 7 min 49 s |
+| Windows 11 ARM64 | 2 | (running) | |
+| Linux ARM64 (ZGX; one process) | 2 | 10,337 passed, 0 failed, 83 skipped, exit 0 | 13 min 14 s |
+
+Rows compared before pairing (2108a855 against 84c9ce86, command lines on six cases: Windows, Linux, USB and optical media): 86 commands, every one identical. Between 84c9ce86 and c7f5d05e only the error
+number of a failed read on Windows changed in cdexp itself. No macOS volume, FAT volume or failing source was in the comparison.
+
+A source that stops answering, with cdexp's real waits (ZGX, Linux ARM64, this pair): a grep kept the rows from before and led with source_failures in all four runs. Known in this pair, wrong in words only: the notes
+say an outage is waited out for about 4 minutes, and it took 8.5 (answers of 503) and 22.7 (no answer at all); a cancel meanwhile took 97 and 424 s and the job ended done.
+
+Deployed on this Mac (16:54 PST): both tags good; no change of pyproject.toml or uv.lock; this session's own server stopped, others on this Mac still ran the old pair and change at their next start; both trees clean
+after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp c7f5d05e (dirty false) and mcp_server {tag mcp-stable-20261224c, commit c0a401a, dirty false}, carving off, no export root. To go back:
+mcp-stable-20261224b with stable-20261224b.
+
 ### mcp-stable-20261224b: 7018831 (named 2026-12-24, tag object 8bf8aa82)
 
 cdexp: `stable-20261224b` (2108a855, tag object c9a112df).
