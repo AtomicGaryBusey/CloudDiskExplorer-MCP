@@ -156,11 +156,12 @@ def _mostly_text(data: bytes) -> bool:
     return controls <= len(data) // 100
 
 
-def decode(data: bytes, encoding: Encoding = "auto", base_offset: int = 0, strings_min_length: int = 4) -> dict:
+def decode(data: bytes, encoding: Encoding = "auto", base_offset: int = 0, strings_min_length: int = 4,
+           inside: bool = False) -> dict:
     """{"encoding": what was used, "data": text} or, for "strings", {"encoding": "strings", "strings": [...]}. Bytes of
     a character that `data` holds only in part are left out of the text and given: leading_bytes (only where base_offset
-    says that something comes before `data`), trailing_bytes, trailing_byte."""
-    inside = base_offset > 0
+    or `inside` says that something comes before `data`), trailing_bytes, trailing_byte."""
+    inside = inside or base_offset > 0
     if encoding == "strings":
         found = list(strings(data, strings_min_length, base_offset))
         out: dict = {"encoding": "strings", "strings": found[:STRINGS_MAX]}

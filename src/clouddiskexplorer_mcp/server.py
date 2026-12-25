@@ -8757,15 +8757,17 @@ async def cdexp_read_file(
         out.update(wrong, data_errors_note=DATA_ERRORS_NOTE)
     if passed := _damage_passed(told):
         out.update(passed, **_damage_notes([passed]))
+    file_end = None
     if variant == "slack":
         layout = _slack_layout(next((v for k, v in told.items() if k.casefold() == "x-cdexp-slack"), None))
         if layout:
             out["slack"] = layout
+            file_end = layout.get("file_end")
     if offset and not ranged:
         # A variant, or a cdexp without download-range: client.download read from byte 0 and dropped what came first.
         out["offset_note"] = OFFSET_NOTE
     return {**out, **_fit_bytes(out, data, encoding, offset, strings_min_length,
-                                start=offset == 0 and variant in ("", "raw"), more=out["truncated"])}
+                                start=offset == 0 and variant in ("", "raw"), more=out["truncated"], file_end=file_end)}
 
 
 TEXT_LOG_NAMES = ("syslog", "auth.log", "messages", "kern.log")  # and their rotations: syslog.1, messages-20200101
@@ -9131,6 +9133,13 @@ ODD_UTF16_NOTE = ("offset is odd: a file's UTF-16 text normally has its characte
 # Chinese or Japanese UTF-16 one byte out of step is no text at all, so auto gives its base64.
 ODD_UTF16_BYTES_NOTE = ("offset is odd, and from the next byte these bytes read as {encoding} text: read from offset {offset} "
                         "for the text")
+# File slack starts where the file ends, often at an odd byte of its clusters, and mostly with zeros up to its sector's end:
+# what an earlier file left there has its characters at even places of the cluster, not of the slack (2026-12-25).
+ODD_SLACK_NOTE = ("the file ends so that offset {offset} of its slack is an odd place in its cluster: UTF-16 text that an earlier "
+                  "file left there normally has its characters at even places, so this may be read one byte out of step (wrong "
+                  "characters, or utf-16le and utf-16be swapped): compare a read from offset {next}")
+SLACK_TEXT_NOTE = ("not read as text from here, but from offset {offset} of the slack these bytes read as {encoding} text: read "
+                   "from there")
 END_NOTE = ("the last {left} of the bytes read begin a {what} that goes on after them: they are left for the next read, "
             "from next_offset")
 STRING_CUT_NOTE = ("the last string goes on at next_offset, where a rest shorter than strings_min_length is not listed")
@@ -9139,19 +9148,33 @@ STRINGS_ROOM = 700  # bytes kept free for cut_to_fit, next_offset and STRING_CUT
 
 def _fit_bytes(out: dict[str, Any], data: bytes, encoding: textutil.Encoding, offset: int,
                strings_min_length: int, budget: int = PAGE_BUDGET, start: bool = False,
-               more: bool | None = False) -> dict[str, Any]:
+               more: bool | None = False, file_end: int | None = None) -> dict[str, Any]:
     """`data` encoded, cut to what fits `budget` (a page) beside `out`; `returned` and `cut_to_fit` say so.
     start: `data` is the start of a file, so that auto gives an executable's strings, not its base64.
-    more: bytes are known to follow `data`, so its end is a cut too: next_offset says where to read on."""
+    more: bytes are known to follow `data`, so its end is a cut too: next_offset says where to read on.
+    file_end: `data` is the slack of a file that ends at that byte, `offset` bytes after it."""
     note: dict[str, Any] = {}
+    odd = (offset + (file_end or 0)) % 2
+
+    def slack_text(shown: int) -> str | None:
+        """Where, past slack's first zeros or its first odd byte, the bytes read as text."""
+        zeros = shown - len(data[:shown].lstrip(b"\x00"))
+        step = (odd + zeros) % 2
+        for at in (zeros - step if zeros else step, zeros):
+            if (found := _encode(data[at:shown], "auto", offset + at)["encoding"]) != "base64":
+                return SLACK_TEXT_NOTE.format(offset=offset + at, encoding=found)
+        return None
 
     def encode(shown: int) -> dict[str, Any]:
-        found = {**_encode(data[:shown], encoding, offset), **note}
+        found = {**_encode(data[:shown], encoding, offset, inside=file_end is not None), **note}
         if "leading_bytes" in found or "trailing_bytes" in found:
             found["part_note"] = PART_NOTE
-        if offset % 2 and found["encoding"].startswith("utf-16") and "bom" not in found:
-            found["utf16_note"] = ODD_UTF16_NOTE
-        elif offset % 2 and encoding == "auto" and found["encoding"] == "base64":
+        if odd and found["encoding"].startswith("utf-16") and "bom" not in found:
+            found["utf16_note"] = ODD_UTF16_NOTE if file_end is None else ODD_SLACK_NOTE.format(offset=offset, next=offset + 1)
+        elif file_end is not None:
+            if encoding == "auto" and found["encoding"] == "base64" and (words := slack_text(shown)):
+                found["text_note"] = words
+        elif odd and encoding == "auto" and found["encoding"] == "base64":
             behind = _encode(data[1:shown], encoding, offset + 1)["encoding"]
             if behind.startswith("utf-16"):
                 found["utf16_note"] = ODD_UTF16_BYTES_NOTE.format(encoding=behind, offset=offset + 1)
@@ -10490,8 +10513,8 @@ def _hexdump(data: bytes, base: int) -> list[str]:
 
 
 def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int = 0,
-            strings_min_length: int = 4) -> dict[str, Any]:
-    out = textutil.decode(data, encoding, base_offset, strings_min_length)
+            strings_min_length: int = 4, inside: bool = False) -> dict[str, Any]:
+    out = textutil.decode(data, encoding, base_offset, strings_min_length, inside)
     if "strings" in out:
         out["strings"] = _fit(out["strings"], PAGE_BUDGET - 2000)
     return out

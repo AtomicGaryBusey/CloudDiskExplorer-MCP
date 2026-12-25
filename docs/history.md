@@ -6140,7 +6140,7 @@ export roots) brought up to date.
   equivalent (tail's check of the encoding, which only saves decoding base64, hex and strings twice). Survivors found four
   missing tests and four redundant checks, which went.
   **Not done:** a file in a one-byte code page read from an offset whose first byte is 0x80 to 0xBF, with only ASCII after it, is
-  labelled utf-8 with that byte as leading_bytes: the bytes do not tell the two apart, and the hex keeps it. A slack read's own start (offset 0) is not looked at for half a character.
+  labelled utf-8 with that byte as leading_bytes: the bytes do not tell the two apart, and the hex keeps it.
 - **cdexp_decode_time refuses what it read wrong (2026-12-23; hunt 2, items 2 and 5):** format local dropped a zone written in the value
   and applied utc_offset instead (09:30Z at -05:00 gave 14:30Z, "as given"): such a value is now its own error, which says how to
   read it (no format here takes one). Format dos took more than 32 bits, and a negative number, and gave years FAT cannot hold (2147,
@@ -6942,3 +6942,6 @@ export roots) brought up to date.
   export can be copied to an older Windows. Refused on every platform, as the others are. Tests: tests/test_overnight_e.py.
 - **A job run with clock_corrected is no longer pointed at timeline (2026-12-25; the "Not done" of clock_corrected's entry).** cdexp begins its notes on such a job with "--clock-corrected: ", and notes_here answered with the call for kind timeline, whatever the kind. It now says that this is the option the job was run with. clock-changes' own "timeline --clock-corrected"
   keeps its pointer. Tests: tests/test_r1203.py. Two other "Not done" lines, on read marks and on only-zeros in an export's records, were out of date and are corrected.
+- **Text left in file slack is read in step, or its place is named (2026-12-25; the "Not done" of the page-after-page entry, which proved larger than it said).** Slack starts at the file's end, and what an earlier file left there has its characters at even places of the cluster. The check for UTF-16 one byte out of step went by the offset in the slack alone. So
+  where the file's size is odd, Russian text came back as wrong characters with no word of it, and a read from the right offset (1) was warned against. Text after the zeros up to the sector's end, the usual case, was base64. UTF-8 cut by the file's end was given in another code page or as base64. Now cdexp's own `file_end` (X-Cdexp-Slack) decides what is
+  in step, `utf16_note` and `text_note` name the offset to read from, and a character cut by the file's end is leading_bytes. An older cdexp without slack-layout gives the answers as before. Not done: record slack, whose text is Windows' own names. Tests: tests/test_1225_slack_text.py, one on a real image; no note in 2,000 random blocks.
