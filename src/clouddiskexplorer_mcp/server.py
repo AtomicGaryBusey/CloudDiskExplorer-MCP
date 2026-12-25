@@ -9627,6 +9627,7 @@ RECOVERED_PARTIAL_NOTE = ("partial marks a row whose runs, cdexp says (runs_comp
 RUNS_ONLY_PART = frozenset({"f2fs-deleted", "reiserfs-deleted", "mft-search"})
 # Notes of an mft-search row under which the sum of the runs before a byte is not its place in the file.
 _MFT_OFFSET_UNKNOWN = re.compile(r"compressed: the runs hold|these runs are of the data from cluster ")
+_MFT_RUN = re.compile(r"(hole|[0-9]{1,20})\+([0-9]{1,20})")  # bounded: int() refuses over 4,300 digits, and the call failed
 MFT_NO_RUNS_NOTE = ("rows_without_runs counts records that give no place of their file's data in bytes, which are not placed: a small "
                     "file's contents are in its record itself (a match there says in_record), other records have no data, or do "
                     "not say how large a cluster is")
@@ -9639,9 +9640,10 @@ def _mft_recovered(row: dict[str, Any]) -> dict[str, Any]:
     runs = row.get("runs")
     at, pieces, plain = 0, [], []
     for part in runs.split(";") if isinstance(runs, str) and runs else ():
-        start, _, length = part.partition("+")
-        if not (length.isascii() and length.isdigit() and (start == "hole" or start.isascii() and start.isdigit())):
+        match = _MFT_RUN.fullmatch(part)
+        if not match:
             return out
+        start, length = match.groups()
         if start != "hole":
             pieces.append(f"{at}@{part}")
             plain.append(part)

@@ -147,7 +147,8 @@ def test_where_the_place_in_the_file_is_not_told_there_is_no_map(note):
     assert sparse["data_map"] == "0@4096+4096"
 
 
-@pytest.mark.parametrize("runs", [None, "", "hole+4096", "4096", "x+5", "4096+", "4096+y", "4096+512;", "-1+5", 7, "\u0661+5", "5+\u0661"])
+@pytest.mark.parametrize("runs", [None, "", "hole+4096", "4096", "x+5", "4096+", "4096+y", "4096+512;", "-1+5", 7, "\u0661+5", "5+\u0661",
+                                  "5+" + "9" * 5000, "9" * 5000 + "+5", "hole+" + "9" * 5000, "5+" + "9" * 21])
 def test_runs_that_give_no_place_or_are_not_well_formed_place_nothing(runs):
     row = srv._mft_recovered({**RUNNING, "runs": runs, "data_offset": 1})
     assert row["data_runs"] is None and row["data_map"] is None and srv._row_extents(row) is None
