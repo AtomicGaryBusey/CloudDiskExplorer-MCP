@@ -81,6 +81,35 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261225b: e2b0426 (named 2026-12-25, tag object debfc204)
+
+cdexp: `stable-20261225b` (e9a1adac, tag object 493e6dcf).
+
+Since mcp-stable-20261225 (each with its reasons and tests in docs/history.md):
+- **The bytes, hash, type and matches of a file whose own records are damaged say so**, and a Btrfs file read from a sound second copy is told apart from one whose contents fail their checksum, or could not be checked. For a file over
+  16 MiB, damage found after the first 16 MiB is asked for after the download.
+- cdexp_find gives hundreds of found files by name on one page (rows_as "names").
+- A subkey's long registry value is cut before it fills the page, so that the other values are shown.
+- ext-deleted says what an inode's earlier files can be.
+- A file on a floppy image's sectors that were read with a data error says so.
+- A raw search's matches are placed in the files that mft-search found, or in the record that they lie in.
+- A search says first that it left files before their end by an error nobody expected.
+- cdexp_disk_info offers check-volume on XFS version 5, with what its checksums do not show.
+- Folders read in part are told from those not read.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at e2b0426, cdexp pinned at e9a1adac, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,721 passed, 0 failed, 75 skipped (exit 0) | 6 min 9 s (the longest part) |
+| Windows 11 x64 (an Azure VM, 25H2 build 26200.10251, not an administrator, Python 3.13.14; five parts) | 1 | 10,699 passed, 0 failed, 97 skipped (each part exit 0; the same skips as the pair before) | 8 min 14 s |
+
+No change of pyproject.toml or uv.lock in either half since the pair before.
+
+Known in this build, fixed after it: where the question about a large file's later damage fails, nothing is said of it (`later_damage_unknown` since 7bff30b). More is in cdexp's own record of stable-20261225b.
+
+Deployed on this Mac (by 08:41 PST): both tags good; no dependency change in either half; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
+server_info gave cdexp e9a1adac (dirty false) and mcp_server {tag mcp-stable-20261225b, commit e2b0426, dirty false}, carving off, no export root. To go back: mcp-stable-20261225 with stable-20261225.
+
 ### mcp-stable-20261225: 9f15b3e (named 2026-12-25, tag object 39456727)
 
 cdexp: `stable-20261225` (de977f96, tag object 17321780).
