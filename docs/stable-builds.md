@@ -111,6 +111,8 @@ own record of stable-20261225.
 
 Deployed on this Mac (by 05:23 PST): both tags good; no dependency change in either half; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
 server_info gave cdexp de977f96 (dirty false) and mcp_server {tag mcp-stable-20261225, commit 9f15b3e, dirty false}, carving off, no export root. To go back: mcp-stable-20261224d with stable-20261224d.
+Windows 11 x64 (the laptop, reported the same morning): both tags good; no dependency change, reinstalled from the lock files; both trees clean; doctor exit 0 (23 ok, 2 missing: aws, OpenZFS; 0 warnings); server_info gave the same
+pair, dirty false; an export by a separate server process of the same install gave the expected hash (the registered server has no export root).
 
 ### mcp-stable-20261224d: e8ade9f (named 2026-12-24, tag object f0749224)
 
