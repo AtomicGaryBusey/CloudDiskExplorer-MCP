@@ -243,3 +243,69 @@ async def test_the_filter_it_names_keeps_one_of_each_pair(call, monkeypatch):
     _rows_job(monkeypatch, LOGONS, "evtx", ["evtx"])
     out = await call("cdexp_job_results", job_id="1-1", where={"event_id": 4624, "linked_logon": advised})
     assert [r["record"] for r in out["rows"]] == [1]
+
+
+# -- item 9: a refused exif over a user's folder offers the folders there -----------------------------------------------
+
+def _wide(monkeypatch, listings) -> list:
+    asked = []
+
+    async def size(_d, _v):
+        return 10 << 30
+
+    async def get(*segments, params=None):
+        assert segments == ("disks", "pc", "volumes", "2", "ls")
+        asked.append(params["path"])
+        if isinstance(rows := listings[params["path"]], Exception):
+            raise rows
+        return rows, {}
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.setattr(srv.client, "get", get)
+    return asked
+
+
+def _dir(name, **more):
+    return {"name": name, "kind": "dir", "deleted": False, **more}
+
+
+HOME = [_dir("Desktop"), _dir("Pictures"), _dir("Downloads", deleted=True), _dir("pictures"), {"name": "Downloads", "kind": "file"},
+        _dir("AppData"), "odd"]
+
+
+def _offered(text):
+    return json.loads(text.split("are not in it: ", 1)[1].split(". To see where", 1)[0])
+
+
+async def test_a_refused_exif_over_a_user_offers_its_picture_folders(monkeypatch):
+    _wide(monkeypatch, {"/Users/u/": HOME})
+    text = await srv._too_costly("pc", "2", "exif", {"path": "/Users/u/"})
+    offered = _offered(text)
+    paths = ["/Users/u/Pictures", "/Users/u/Desktop"]
+    assert offered == {"tool": "cdexp_run_analysis", "arguments": {"disk": "pc", "volume": "2", "kind": "exif",
+                                                                   "options": {"path": paths}}}
+    assert "find_call" in text and text.count("To run it anyway") == 1
+    assert await srv._too_costly("pc", "2", "exif", offered["arguments"]["options"]) is None  # it starts
+
+
+async def test_the_folders_of_several_users_are_offered_together(monkeypatch):
+    asked = _wide(monkeypatch, {f"/Users/{i}": HOME for i in range(9)})
+    text = await srv._too_costly("pc", "2", "exif", {"path": ["/", "/Users", *(f"/Users/{i}" for i in range(9))]})
+    assert asked == [f"/Users/{i}" for i in range(srv.PICTURE_USERS)]
+    assert len(_offered(text)["arguments"]["options"]["path"]) == 2 * srv.PICTURE_USERS
+
+
+@pytest.mark.parametrize("listing", [[], [_dir("AppData")], srv.CdexpApiError(404, "not_found", "no"), srv.ToolError("x"),
+                                     TimeoutError()])
+async def test_no_folder_found_offers_none_and_still_refuses(monkeypatch, listing):
+    _wide(monkeypatch, {"/Users/u": listing})
+    text = await srv._too_costly("pc", "2", "exif", {"path": "/Users/u"})
+    assert text.startswith("not started: exif") and "next_call" not in text and "find_call" in text
+
+
+@pytest.mark.parametrize("kind, options", [("exif", {}), ("exif", {"path": "/Users"}), ("exif", {"path": "/"}),
+                                           ("exif", {"path": ["/Users/u", "/DCIM/a"]}),
+                                           ("doc-meta", {"by_content": True, "path": "/Users/u"})])
+async def test_nothing_is_listed_for_other_refusals(monkeypatch, kind, options):
+    asked = _wide(monkeypatch, {"/Users/u": HOME})
+    assert "are not in it" not in await srv._too_costly("pc", "2", kind, options) and asked == []
