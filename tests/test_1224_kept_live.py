@@ -4,18 +4,15 @@ chosen by a file that a wrapper of cdexp reads. test_1224_kept_before.py has the
 from __future__ import annotations
 
 import subprocess
-import sys
 
 import pytest
-from conftest import CDEXP
+from conftest import CDEXP, CDEXP_PYTHON, cdexp_wrapper
 from test_1223_system import _fat16
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp.process import CdexpServer
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the wrapper that makes a folder's read fail is a script")
-
-WRAPPER = """#!{python} -I
+WRAPPER = """\
 import pathlib, sys
 from cdexp import blob, cli, index
 real = index._children
@@ -31,14 +28,11 @@ sys.exit(cli.main())
 @pytest.fixture
 def bad(cdexp_server, cdexp_env, tmp_path, monkeypatch):
     """The file naming the folders that are not given, beside a cdexp gui of its own that reads it."""
-    python = (CDEXP.parent / "python").absolute()
-    if not python.exists():
+    if not CDEXP_PYTHON.exists():
         pytest.skip("cdexp's Python is not beside its command")
-    names, wrapper = tmp_path / "bad", tmp_path / "cdexp"
+    names = tmp_path / "bad"
     names.write_text("")
-    wrapper.write_text(WRAPPER.format(python=python, bad=str(names)))
-    wrapper.chmod(0o700)
-    server = CdexpServer(executable=str(wrapper), env=cdexp_env)
+    server = CdexpServer(executable=cdexp_wrapper(tmp_path, WRAPPER.format(bad=str(names))), env=cdexp_env)
     monkeypatch.setattr(srv.client, "server", server)
     yield names
     server.stop()

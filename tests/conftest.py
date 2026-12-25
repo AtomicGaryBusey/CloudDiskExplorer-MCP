@@ -250,6 +250,22 @@ def _archive(path: Path, members: dict) -> Path:
                 tar.addfile(info, io.BytesIO(data))
     return path
 
+
+def cdexp_wrapper(folder: Path, script: str) -> str:
+    """A command in folder that runs script (it ends in cli.main()) with cdexp's own Python, for a cdexp changed in one
+    place: a #! script, or on Windows a .cmd, since CreateProcess runs no #! script."""
+    if sys.platform == "win32":
+        (folder / "wrapped.py").write_text(script, encoding="utf-8")
+        wrapper = folder / "cdexp.cmd"
+        run = f'"{CDEXP_PYTHON}" -I "{folder / "wrapped.py"}"'.replace("%", "%%")
+        wrapper.write_text(f"@{run} %*\n", encoding="utf-8")
+    else:
+        wrapper = folder / "cdexp"
+        wrapper.write_text(f"#!{CDEXP_PYTHON.absolute()} -I\n{script}", encoding="utf-8")
+        wrapper.chmod(0o700)
+    return str(wrapper)
+
+
 @pytest.fixture(scope="session")
 def cdexp_env(tmp_path_factory) -> dict[str, str]:
     work = tmp_path_factory.mktemp("cdexp")

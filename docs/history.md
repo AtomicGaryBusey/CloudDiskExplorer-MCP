@@ -6857,3 +6857,5 @@ export roots) brought up to date.
 - **A finished evtx job gives the addresses its rows name (round r1226, item 4; 2026-12-24).** cdexp_network leads with them where such a job is done, but in 3 runs of 3 it was asked first: the agent ran the evtx job it offered, was told `address_rows: 5`, and
   read those rows with another call. The job's own result now has `address_events` (grouped by address, MAC, event and log, with first and last time), by the same code (`_address_groups`). Rows are read again only where some were counted.
   Tests: tests/test_1223_network.py (10 mutants, all caught).
+- **The live tests behind a changed cdexp have a Windows form (2026-12-24; tests only).** tests/test_1224_kept_live.py and tests/test_1224_live_source.py (2 cases each) were skipped on Windows, since the cdexp they start was a `#!` script. conftest's
+  `cdexp_wrapper` writes a .cmd there, as other tests do. Run on macOS; not yet run on Windows when this was written.

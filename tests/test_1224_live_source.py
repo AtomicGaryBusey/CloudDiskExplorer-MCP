@@ -8,19 +8,16 @@ import io
 import json
 import re
 import subprocess
-import sys
 import tarfile
 import threading
 
 import pytest
-from conftest import CDEXP
+from conftest import CDEXP, CDEXP_PYTHON, cdexp_wrapper
 from test_export import _finished, export_root  # noqa: F401 - the fixture
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import export
 from clouddiskexplorer_mcp.process import CdexpServer
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the wrapper that sets cdexp's waits to zero is a script")
 
 SIZE, MIDDLE = 2 << 20, 1 << 20  # each file on its own megabytes: a failed request takes what it read ahead with it
 
@@ -69,14 +66,11 @@ class Source:
 @pytest.fixture
 def quick(cdexp_server, cdexp_env, tmp_path, monkeypatch):
     """A cdexp gui of its own, which waits for nothing between its tries of a read."""
-    python = (CDEXP.parent / "python").absolute()
-    if not python.exists():
+    if not CDEXP_PYTHON.exists():
         pytest.skip("cdexp's Python is not beside its command")
-    wrapper = tmp_path / "cdexp"
-    wrapper.write_text(f"#!{python} -I\nimport sys\nfrom cdexp import blob, cli\n"
-                       "blob.STATUS_WAITS, blob.PATIENT_WAITS = (0, 0, 0, 0), ()\nsys.exit(cli.main())\n")
-    wrapper.chmod(0o700)
-    server = CdexpServer(executable=str(wrapper), env=cdexp_env)
+    wrapper = cdexp_wrapper(tmp_path, "import sys\nfrom cdexp import blob, cli\n"
+                                      "blob.STATUS_WAITS, blob.PATIENT_WAITS = (0, 0, 0, 0), ()\nsys.exit(cli.main())\n")
+    server = CdexpServer(executable=wrapper, env=cdexp_env)
     monkeypatch.setattr(srv.client, "server", server)
     source = Source()
     yield source
