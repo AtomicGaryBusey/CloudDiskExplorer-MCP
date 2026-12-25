@@ -202,3 +202,12 @@ def test_which_logs_are_left_out(files, kept):
 @pytest.mark.parametrize("analysis, summary", [("pcap", {"per_file": _logs(30)}), ("evtx", None), ("evtx", {}), ("evtx", {"per_file": 3})])
 def test_nothing_else_is_cut(analysis, summary):
     assert srv._evtx_files_cut(analysis, summary, True) == (summary, {})
+
+
+# -- cdexp 5409e0e7 (clock-sessions-log-order) -----------------------------------------------------------------------------
+
+async def test_a_clock_change_is_not_called_the_error(call):
+    assert "not how wrong" in srv.CLOCK_WINDOWS_NOTE and "summary.sessions" in srv.CLOCK_WINDOWS_NOTE
+    assert "and the shift" not in srv.CLOCK_WINDOWS_NOTE
+    told = str(await call("cdexp_analysis_help", kind="clock-changes"))
+    assert "clock-sessions-log-order" in told and "until" in told and "last_logged" in told

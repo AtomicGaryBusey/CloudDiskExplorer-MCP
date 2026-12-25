@@ -23909,8 +23909,10 @@ CLOCK_WINDOWS_NOTE = ("clock_verdicts (cdexp 626b3975+): cdexp's own verdict per
                       "and which way, the inferred steps too: report a time with its stretch's verdict. "
                       "affected_windows: each large clock change's window, from (its new time) until (the next large "
                       "change's old time; null: to the log's end). A time written in a window was written on a clock "
-                      "that read clock_moved_seconds away from the one before it (positive: set ahead): name, for "
-                      "each user-activity time you report, the window it falls in and the shift. "
+                      "that read clock_moved_seconds away from the one before it (positive: set ahead). That is how far the "
+                      "change moved the clock, not how wrong the window's times are (a change can put a wrong clock right): "
+                      "the verdicts and summary.sessions say that, as far as it is known. Name, for each user-activity time "
+                      "you report, the window it falls in and what they say of it. "
                       "unlogged_clock_steps counts the log's own records stepping back with no logged change to "
                       "explain them "
                       "(summary.inferred_windows): an inference that the clock was set back with no change logged, never "
@@ -31861,6 +31863,13 @@ _help_more("clock-changes", (  # cdexp 1b7f1faa and 80e908ff (round r1212, item 
     "(from: its new time; until: the next large change's old time, null for the last; clock_moved_seconds; "
     "change_logged; its record): a time recorded inside a window was written on the clock that change set, and "
     "whether that clock was right is wrong_since, already_past_old and stamped_early's call."))
+_help_more("clock-changes", (  # cdexp 5409e0e7 (round r1226: two agents' sessions disagreed with checked_times)
+    " summary.sessions has one entry per boot, with the corrections logged in it. With clock-sessions-log-order they are "
+    "in the order the logs' records have the boots, which is not always the order of their times: a boot on a wrong clock "
+    "is dated before or after its neighbours, and until, the next boot by its own clock, can be earlier than boot. "
+    "last_logged is the last time the session's records show. Without that feature the list is sorted by the boots' "
+    "times and can give a session another's end. Either way, ask check_times which clock stamped a time; do not work it "
+    "out from boot and until."))
 _help_more("ext-deleted", (  # cdexp bf2b83fb (round r1224's Linux ask)
     "With ext-deleted-again, summary.deleted_again lists the paths that more than one deleted file had, most files first: "
     "path, files, uids and listed (the newest: inode, created, deleted, and data: whether data_runs gives its contents); "

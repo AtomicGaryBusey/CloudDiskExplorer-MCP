@@ -6810,3 +6810,7 @@ export roots) brought up to date.
 - **An evtx page's room (2026-12-24, the same round).** summary.per_file named 147 logs in 17.8 KB of a 40 KB page of a where, which then held 8 of its 29 rows; every later page gave the list again. A page with a where or
   an offset now leaves out the logs that gave the job no row (`shown` 0; cdexp's entry has the file, its records and shown, nothing else), counts them (per_file_left_out) and says that the first page without a where has
   all. Up to 20 logs are always listed. Tests: tests/test_1226_round.py (11 mutants, all caught).
+- **The sessions of a wrong clock (2026-12-24; cdexp 5409e0e7, clock-sessions-log-order, on review-fixes and not in a stable yet).** Two agents of the same round found clock-changes at odds with itself. cdexp confirmed one: its
+  session list was sorted by the boots' own times, so a session could have another's end; it is now in the logs' order, and until can be earlier than boot. Nothing here reads sessions or takes them as sorted (they pass
+  through), so only words changed: the help says what the order is with and without the feature, and to ask check_times rather than work it out. The other was this server's note too: it asked for "the window and the shift", as if
+  clock_moved_seconds were the error of the window's times. Test: tests/test_1226_round.py.
