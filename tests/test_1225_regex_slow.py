@@ -3,25 +3,37 @@
 
 from __future__ import annotations
 
+import random
 import re
 import time
 
 import pytest
+
+from conftest import ToolFailed
 
 import clouddiskexplorer_mcp.server as srv
 
 SLOW = ["a*a*b", "a*a*a*a*a*b", r"\w+\s*\w+!", "a*aa*b", r"\d*\d*x", "(a*)(a*)b", "(?:x|a*)a*b", "a*(?:x|a*)b", "a*?a*?b", "a*b?a*c", "(?:a*b?){2}c",
         "[a-f]*[^x-z]*!", r"\S*[^,]*!", "a*(?i:A*)b", "ä*Ä*x", "a{0,900}a{0,900}b", "a{2,}a{2,}b", "x(?=a*a*b)", "x(?!a*a*b)", ".*a.*b.*c.*d", "a?" * 25 + "a" * 25,
         "(?>a*)a*b", "a*^a*b", r"a*\ba*b", r"\W*[ -]*x", "(?:ab*){2}b*c", "a*[ab]a*c", "ab{0}a*a*c", "(?:a*b*){9}c",
-        "(?:a*a*b)?", r".*\w.*x", "(?:xa|yb)?" * 5, "(?:(a))*a*b", "(?:(?>a))*a*b", "(?:a{3})*a*b"]
+        "(?:a*a*b)?", r".*\w.*x", "(?:xa|yb)?" * 5, "(?:(a))*a*b", "(?:(?>a))*a*b", "(?:a{3})*a*b", "(a*)(?=a*b)", "(?:x*)?(?:x*)?(?:x*)?y",
+        "(?:x*y?){0,4}z", "x*(?=x*(?=x*y))", "x*(?!x*y)", "(?:a|aa)" * 30 + "z", "(?:ab|[ab]b)" * 30 + "z", "(?:(?:a|aa){1,4}){4}z", "a*(?:a|aa)a*b",
+        # found by random patterns run on the engine, each of which did not end in 2 s:
+        "(?:a|(?:ba|b)){0,4}" * 5 + "z", "(?:(?:b?ab){0,4}){0,4}" * 5 + "z", "(?:aa|(?:ba){2}|(?:ab|ab|ab){0,4}){0,4}z", "[ab]{0,4}ab" * 12 + "z",
+        "[ab]*a{1,3}ba" * 12 + "z", "(?:ba(?:a{0,4}){1,3}){0,4}" * 5 + "z", "(?:ab|ab)" * 30 + "z", "a*(?:bc?){0,2}a*b"]
 FINE = [r"\S+@\S+\.\S+", ".*foo.*bar", ".*=.*x", r"(\d{1,3}\.){3}\d{1,3}", r"\s*,\s*", "[^,]*,[^,]*,[^,]*,[^,]*,", r"https?://[^/\s]+/\S*",
         r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,6}\b", "error .*denied", "(?:x+y){4}", r"\d+-\d+-\d+", r"\s+\w+\s+\w+", r"user=(\S+)\s+pw=(\S+)",
-        "(a*)(?=a*b)", "a*", "", "a?a?a?a?b", "a*|a*", "(?:a|b)c", "a*ba*c", r"\d{4}-\d\d-\d\d \d\d", "a{0}a*b", "x*[^x]x*y", r"\d*\D*x", r"(?:\ba)*x*y"]
+        "a*", "", "a?a?a?a?b", "a*|a*", "(?:a|b)c", "a*ba*c", r"\d{4}-\d\d-\d\d \d\d", "a{0}a*b", "x*[^x]x*y", r"\d*\D*x", r"(?:\ba)*x*y", r"https?://[^\s]+", "password|passwd", "(?:GET|POST|PUT) /(?:api|app)/",
+        "a?b?c?d?e?f?", "(?:ab?){1,3}c", r"foo(?=\s*bar)", "(?i)^(.*(server|email|user|name|from|reply|organ|signature).*)$",
+        r"^(gui\.)[^#]*(file|filter|capture)[^\r\n]*",
+        r"(\d{1,3}\.){3}\d{1,3}\s+->\s+(\d{1,3}\.){3}\d{1,3}", r"\d{1,2}/\d{1,2}/\d{2,4} \d{1,2}:\d{1,2}:\d{1,2}", r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}",
+        r"(?:[^,]*,){4}[^,]*", "(?:a?){1,2}b", "[ab]{0,2}ab" * 7 + "z", "(?:ax|bx)" * 9 + "z", "5?(?:ab|abc|x)5?(?:de|def|y)5?(?:gh|ghi|z)5?(?:jk|jkl|w)5?(?:mn|mno|v)!", r"[^#]*(?:log|logs|x)[^\r\n]*", r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", r"^(\S+) (\S+) (\S+) \[([^\]]+)\] \"([^\"]*)\" (\d+) (\d+)"]
 
 
 @pytest.mark.parametrize("pattern", SLOW)
 def test_repeats_that_feed_on_one_run_are_refused(pattern):
-    assert srv._regex_slow(pattern, True) in ("open ones", "many short ones")
+    assert srv._regex_slow(pattern, True) in (
+        "open ones", "many short ones", "turns that can take nothing", "many turns that can vary", "two alternatives that are the same")
 
 
 @pytest.mark.parametrize("pattern", FINE)
@@ -46,6 +58,35 @@ def test_the_case_counts_as_the_job_matches_it(pattern, exact, folded):
             srv._check_grep_patterns({"regex": [pattern], "ignore_case": fold})
 
 
+def test_the_classes_and_the_cases_are_the_engines():
+    """(The cases of cdexp's own test of the same rule, from its session's review.)"""
+    slow = srv._regex_slow
+    assert slow(r"\S*\x1c*z", False, True) and not slow(r"\S*\x1c*z", False)  # white space in text only
+    assert slow(r"[^\xe0]*\xc0*z", True, True) and not slow(r"[^\xe0]*\xc0*z", True)  # bytes past ASCII have no case
+    assert not slow("[^a]*A*z", True) and slow("\u0130*i*z", True) and slow("(?a)\u00c9*[^\u00e9]*z", True)
+    assert slow("(?i:b)[^a]*A*z", False) and slow("(?-i:[^a]*)A*z", True) and slow("(?-i:[^a-f]*)A*z", True) and slow("(?-i:[^ab]*)A*z", True) and slow(r"(?a)\W*\u00e9*z", False)
+    with pytest.raises(srv.ToolError, match="join them into one"):
+        srv._check_grep_patterns({"regex": [r"\S*\x1c*z"]})  # grep's are over bytes
+    srv._check_options("text-logs", {"grep": r"\S*\x1c*z"}, set())
+
+
+@pytest.mark.parametrize("as_bytes", [False, True])
+def test_no_two_repeats_that_the_engine_lets_share_a_character_pass(as_bytes):
+    """X*Y*\\Z of random sets: refused wherever the engine's own matches of X and of Y share a character."""
+    pick = random.Random(20261225)
+    parts = ["a", "A", "k", "\u212a", "\u0130", "\u0131", "i", "s", "\u017f", r"\w", r"\W", r"\s", r"\S", r"\d", r"\D", "a-f", "X-c", "_", r"\x1c", "0-5"]
+    every = [bytes([n]) for n in range(256)] if as_bytes else [chr(n) for n in (*range(0x180), 0x212A, 0x660)]
+    missed = []
+    for _ in range(1500):
+        x, y = (f"[{'^' * pick.randint(0, 1)}{''.join(pick.sample(parts, pick.randint(1, 3)))}]" for _ in "xy")
+        fold = pick.random() < 0.5
+        sets = [{c for c in every if one.fullmatch(c)} for one in (
+            re.compile(p.encode() if as_bytes else p, re.IGNORECASE if fold else 0) for p in (x, y))]
+        if sets[0] & sets[1] and not srv._regex_slow(f"{x}*{y}*\\Z", fold, as_bytes):
+            missed.append((x, y, fold))
+    assert not missed
+
+
 def test_what_cannot_be_read_or_followed_is_refused(monkeypatch):
     assert srv._regex_slow("(", True) == "not read"
     assert srv._regex_slow("".join(f"(?:{c}*|{c}?)" for c in "abcdefghijklmnopqrstuvwxyz"), True) == ""
@@ -53,6 +94,42 @@ def test_what_cannot_be_read_or_followed_is_refused(monkeypatch):
     assert srv._regex_slow("a*b*c*d*", True) == "too many to follow"
     monkeypatch.setattr(srv.re._parser, "parse", lambda *_a, **_k: [("SUBPATTERN", 7)])
     assert srv._regex_slow("abc", True) == "not read"
+
+
+NESTED = {"exact": "(" * 40 + "a" + "{5})" * 40, "ranges": "[" + "".join(f"{chr(300 + 3 * i)}-{chr(302 + 3 * i)}" for i in range(1300)) + "]*x",
+          "groups": "(?:" * 300 + "a" + ")?" * 300}
+
+
+@pytest.mark.parametrize("name, said", [("exact", "too many to follow"), ("ranges", ""), ("groups", "")])
+def test_a_pattern_cannot_hold_the_check_itself(name, said):
+    began = time.process_time()
+    assert srv._regex_slow(NESTED[name], True) == said
+    assert time.process_time() - began < 3
+
+
+@pytest.mark.parametrize("pattern", ["((a?){5}){5}x", r"(\b){9}", "(a?){2,}b", "(a?){2}b"])
+def test_a_repeat_whose_turns_can_take_nothing_is_refused(pattern):
+    assert srv._regex_slow(pattern, True) in ("turns that can take nothing", "many turns that can vary")
+    with pytest.raises(srv.ToolError):
+        srv._check_options("text-logs", {"grep": pattern}, set())
+
+
+@pytest.mark.parametrize("pattern", ["(" * 2000 + "a" + ")" * 2000, "a{99999999999999999999}"])
+def test_what_the_parser_itself_cannot_read_is_a_refusal(pattern):
+    assert srv._regex_risky(pattern) is True and srv._regex_slow(pattern, True) == "not read"
+    for kind in ("text-logs", "grep") if len(pattern) < 500 else ("grep",):
+        with pytest.raises(srv.ToolError, match="not a regular expression"):
+            srv._check_options(kind, {"grep": pattern} if kind == "text-logs" else {"regex": [pattern]}, set())
+    with pytest.raises(srv.ToolError):
+        srv._where_tests({"line": {"regex": pattern}})
+    with pytest.raises(srv.re.error):
+        srv._where_regex(pattern, True)
+
+
+@pytest.mark.parametrize("pattern", ["(" * 900 + "a" + ")" * 900, "a{99999999999999999999}"])
+async def test_a_search_of_files_refuses_it_too(call, indexed_ntfs, pattern):
+    with pytest.raises(ToolFailed, match="bad pattern"):
+        await call("cdexp_search_files", disk="ntfs", volume="0", pattern=pattern, regex=True)
 
 
 def test_it_is_quick_itself():

@@ -11136,7 +11136,7 @@ def _needles(pattern: str | list[str], encodings: list[str] | None, case_sensiti
     try:
         return encodings, textutil.needles(pattern, list(dict.fromkeys(encodings)), case_sensitive, regex, multiline,
                                            dotall)
-    except re.error as exc:  # round r1224, item 9 (Linux r3: "define('VERSION'" as a regex, its "(" not escaped)
+    except REGEX_UNREAD as exc:  # round r1224, item 9 (Linux r3: "define('VERSION'" as a regex, its "(" not escaped)
         raise ToolError(f"bad pattern: {exc}{REGEX_ERROR_HINT}") from None
     except ValueError as exc:
         raise ToolError(f"bad pattern: {exc}") from None
@@ -17520,13 +17520,13 @@ def _grep_joined(options: dict[str, Any]) -> None:
     flags = re.DOTALL | (re.IGNORECASE if options.get("ignore_case") else 0)
     try:
         re.compile(b"|".join(parts), flags)
-    except re.error:
+    except REGEX_UNREAD:
         raise ToolError("grep regex: not a regular expression cdexp can compile: it compiles each regex with Python's "
                         "re over the file's bytes as UTF-8, inside a group of its own joined to the others, so global "
                         "flags such as (?i) are refused there (use ignore_case)") from None
     if _regex_risky(b"|".join(parts).decode("utf-8")):  # security review of 32cb37e: the pattern cdexp runs
         raise ToolError("grep regex: " + WHERE_REGEX_RISKY)
-    if slow := next(filter(None, (_regex_slow(r, bool(options.get("ignore_case"))) for r in regexes)), ""):
+    if slow := next(filter(None, (_regex_slow(r, bool(options.get("ignore_case")), True) for r in regexes)), ""):
         raise ToolError("grep regex: " + WHERE_REGEX_SLOW.format(why=slow))
 
 
@@ -17560,7 +17560,7 @@ def _check_grep_patterns(options: dict[str, Any]) -> None:
                 # too (_grep_joined).
                 try:
                     re.compile(v.encode("utf-8"))
-                except re.error:
+                except REGEX_UNREAD:
                     raise ToolError("grep regex: not a regular expression cdexp can compile: each must be a whole "
                                     "regular expression on its own (cdexp puts each in a group of its own)") from None
                 if _regex_risky(v):
@@ -17577,7 +17577,7 @@ def _check_job_regex(kind: str, pattern: str) -> None:
     review D-308 for unified-log; text-logs' and search-index's were not checked until 2026-12-25)."""
     try:
         re.compile(pattern)
-    except re.error:
+    except REGEX_UNREAD:
         raise ToolError(f"{kind} grep: not a regular expression Python reads (cdexp compiles it with Python's re)") from None
     if _regex_risky(pattern):
         raise ToolError(f"{kind} grep: " + WHERE_REGEX_RISKY)
@@ -29229,7 +29229,7 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
                                     test[key])
             try:  # what is wrong with it first: the guard fails closed (security review of 32cb37e)
                 re.compile(test[key])
-            except re.error:
+            except REGEX_UNREAD:
                 raise ToolError(f"where {column}: `{key}` is not a regular expression Python reads") from None
             if _regex_risky(test[key]):
                 raise ToolError(f"where {column}: `{key}`: " + WHERE_REGEX_RISKY)
@@ -29434,7 +29434,10 @@ def _where_regex_tests(where: dict[str, Any]) -> list[tuple[str, str, bool]]:
 @functools.lru_cache(maxsize=64)
 def _where_regex(pattern: str, fold: bool) -> re.Pattern[str]:
     pattern = _nfc(pattern) if fold else pattern
-    compiled = re.compile(pattern, re.IGNORECASE if fold else 0)  # what is wrong with it first (the guard fails closed)
+    try:
+        compiled = re.compile(pattern, re.IGNORECASE if fold else 0)  # what is wrong with it first (the guard fails closed)
+    except (RecursionError, OverflowError):
+        raise re.error("nested too deep, or a repeat count too large") from None
     if _regex_risky(pattern):
         raise re.error(WHERE_REGEX_RISKY)
     return compiled
@@ -29452,10 +29455,14 @@ WHERE_REGEX_RISKY = ("nested repetition (a repeated group that holds a repeat or
                      "take without end on some text: write it without them")
 
 
+# What Python's parser raises for a pattern it cannot read: groups nested some hundreds deep, a repeat count past its own limit.
+REGEX_UNREAD = (re.error, RecursionError, OverflowError)
+
+
 def _regex_risky(pattern: str) -> bool:
     try:
         parsed = re._parser.parse(pattern)  # noqa: SLF001 - the stdlib's own parser, as re.compile uses it
-    except re.error:
+    except REGEX_UNREAD:
         # Security review of 32cb37e: fail closed. A pattern this parser refuses is no pattern to run; every caller
         # compiles it (and says what is wrong) or refuses it before this.
         return True
@@ -29496,54 +29503,98 @@ def _regex_risky(pattern: str) -> bool:
 
 # Security review of 2026-12-25 (acf_62c2a8d7, acf_b0588a82): a pattern without a repeat inside a repeat can still take time by a
 # high power of the text's length: a*a*a*a*b took 3 s on 200 letters. For the patterns that cdexp's jobs run, where
-# nothing stops a match (a where's runs in a child with a deadline). Residual: .*foo.*bar on a long text of many foo.
+# nothing stops a match (a where's runs in a child with a deadline). The same rule as cdexp's grep.regex_slow, whose session
+# found its gaps (alternations, lookaheads, the engine's own classes over bytes): change both together. Residual: .*foo.*bar on a long text of many foo.
 WHERE_REGEX_SLOW = ("repeats that can take the same characters, one after another ({why}), which can take without end on "
                     "some text: join them into one, or put between them a character that the first cannot take ([^,]*, for .*,)")
 REGEX_RUNS_MAX = 1  # open repeats in a row that one repeated character can feed
 REGEX_SMALL_MAX = 4  # short ones (a?, a{1,3}) so
+REGEX_SMALLS_MAX = 8  # short ones that share a character, with others of theirs between ([ab]{0,4}ab, over and over)
 REGEX_OPEN_MAX = 3  # open repeats that share a character, with others of theirs between (.*foo.*bar)
+REGEX_TURNS_MAX = 12  # parts that can vary inside short repeats, each as often as those repeat it ((?:(?:b?ab){0,4}){0,4} has 36)
 REGEX_PATHS_MAX = 400
-REGEX_CLASSES = {"DIGIT": str.isdigit, "SPACE": str.isspace, "WORD": lambda c: c.isalnum() or c == "_"}
+REGEX_WORK_MAX = 100_000  # what the check itself may take: an exact repeat's body is walked twice, so nested ones double it
+REGEX_CLASSES = {"DIGIT": r"\d", "SPACE": r"\s", "WORD": r"\w"}
 
 
-def _regex_slow(pattern: str, any_case: bool) -> str:
-    """Why a pattern that _regex_risky passes can still be slow, or "" (any_case: it is matched so). The pattern is walked once, with the repeats met on the
-    way to each place: (whether in a row, the characters all of them take, open ones, short ones)."""
+def _regex_slow(pattern: str, any_case: bool, as_bytes: bool = False) -> str:
+    r"""Why a pattern that _regex_risky passes can still be slow, or "" (any_case: it is matched so; as_bytes: over bytes, as
+    grep does, where a character of two bytes is two and \w is ASCII's). The pattern is walked once, with the repeats met on
+    the way to each place: (whether in a row, the characters all of them take, open ones, short ones)."""
     parser = re._parser  # type: ignore[attr-defined]  # noqa: SLF001
+    work = REGEX_WORK_MAX
+    given = pattern.encode("utf-8") if as_bytes else pattern
     try:
-        parsed = parser.parse(pattern)
-    except re.error:
+        parsed = parser.parse(given)
+    except REGEX_UNREAD:
         return "not read"
     # One character of each kind stands for the rest: those the pattern names, their neighbours, and Latin-1.
-    named = {ord(c) + d for c in pattern for d in (-1, 0, 1)} | {n for c in pattern for v in (c.lower(), c.upper()) for n in map(ord, v)}
+    named = set() if as_bytes else {ord(c) + d for c in pattern for d in (-1, 0, 1)} | {
+        n for c in pattern for v in (c.lower(), c.upper()) for n in map(ord, v)}
     every = frozenset(chr(n) for n in {*range(256), *named} if 0 <= n < 0x110000)
-
+    unit = -(-len(every) // 256)
     fold = any_case or re.search(r"\(\?[a-zA-Z]*i", pattern) is not None
+    # What a pattern takes may be put too large here, never too small. So in what a negation leaves out a letter stands for its
+    # other case only where that is sure, and an (?a) somewhere leaves both readings of \\w open.
+    sure = any_case and re.search(r"\(\?[a-zA-Z]*-[a-zA-Z]*i", pattern) is None
+    narrow = as_bytes or re.search(r"\(\?[a-zA-Z]*a", pattern) is not None
+    kept: dict[Any, frozenset[str]] = {}                 # what each part of the parsed pattern takes: a part walked again is not worked out again
 
-    def both(chars: Iterable[str]) -> frozenset[str]:
-        return frozenset(v for c in chars for v in ((c, c.lower(), c.upper()) if fold else (c,)))
+    def spend(amount: int) -> None:
+        nonlocal work
+        work -= amount
+        if work < 0:
+            raise _Slow("too many to follow")
 
-    def one(op: str, av: Any) -> frozenset[str]:
+    def both(chars: Iterable[str], least: bool) -> frozenset[str]:
+        """Those characters, in either case where the pattern is matched so; least: only what is sure to be among them."""
+        if not (sure if least else fold):
+            return every & frozenset(chars)
+        found = set()
+        for c in chars:
+            found.add(c)
+            if c.isascii() or not (as_bytes or narrow and least):
+                # \u0130 and \u0131 are both i to the engine: by way of the capital, and of the first of what one becomes
+                cases = {c.lower(), c.upper()} if least else {c.lower()[0], c.upper(), c.lower()[0].upper(), c.upper().lower()}
+                found |= {v for v in cases if not least or v.lower() == c.lower()}
+        return every & frozenset(found)
+
+    def category(name: str, least: bool) -> frozenset[str]:
+        """A class, as the engine itself has it."""
+        found = REGEX_CLASSES[name.removeprefix("NOT_")]
+        if name.startswith("NOT_"):
+            return every - category(name.removeprefix("NOT_"), not least)
+        if (name, least) not in kept:
+            test = re.compile(found, re.ASCII if as_bytes or narrow and least else 0)
+            kept[name, least] = frozenset(c for c in every if test.fullmatch(c))
+        return kept[name, least]
+
+    def one(op: str, av: Any, least: bool = False) -> frozenset[str]:
         if op == "LITERAL":
-            return both(chr(av))
+            return both(chr(av), least)
+        spend(unit)
         if op == "NOT_LITERAL":
-            return every - both(chr(av))
+            return every - both(chr(av), True)
         if op == "RANGE":
-            return both(c for c in every if av[0] <= ord(c) <= av[1])
+            return both((c for c in every if av[0] <= ord(c) <= av[1]), least)
         if op == "CATEGORY":
-            name = str(av).removeprefix("CATEGORY_")
-            test = REGEX_CLASSES[name.removeprefix("NOT_")]
-            return frozenset(c for c in every if test(c) is not name.startswith("NOT_"))
+            return category(str(av).removeprefix("CATEGORY_"), least)
         if op == "IN":
-            inside = frozenset().union(*(one(str(o), v) for o, v in av if str(o) != "NEGATE"))
-            return every - inside if str(av[0][0]) == "NEGATE" else inside
+            if id(av) not in kept:
+                negated = str(av[0][0]) == "NEGATE"
+                inside = frozenset().union(*(one(str(o), v, negated) for o, v in av if str(o) != "NEGATE"))
+                kept[id(av)] = every - inside if negated else inside
+            return kept[id(av)]
         return every  # ANY, and whatever else takes a character
 
     def taken(items: Any) -> frozenset[str]:
         """Every character that items can take."""
+        if id(items) in kept:
+            return kept[id(items)]
         found: frozenset[str] = frozenset()
         for op, av in items:
             name = str(op)
+            spend(unit)
             if name == "BRANCH":
                 found = found.union(*(taken(b) for b in av[1]))
             elif name == "SUBPATTERN":
@@ -29554,36 +29605,111 @@ def _regex_slow(pattern: str, any_case: bool) -> str:
                 found |= taken(av[2])
             elif name not in REGEX_NO_WIDTH:
                 found |= one(name, av)
+        kept[id(items)] = found
         return found
 
-    def repeat(paths: set[Any], low: int, chars: frozenset[str], small: bool) -> set[Any]:
+    def lead(items: Any) -> tuple[list[frozenset[str]], bool]:
+        """What items take at each place from their start on, up to the first part whose length is not fixed, and whether
+        that is all of them."""
+        places: list[frozenset[str]] = []
+        for op, av in items:
+            name = str(op)
+            spend(unit)
+            if name in ("SUBPATTERN", "ATOMIC_GROUP"):
+                inside, whole = lead(av[-1] if name == "SUBPATTERN" else av)
+                places += inside
+                if not whole:
+                    return places, False
+            elif name in REGEX_REPEATS or name == "BRANCH":
+                return places, False
+            elif name not in REGEX_NO_WIDTH:
+                places.append(one(name, av))
+        return places, True
+
+    def shared(branches: list[Any]) -> frozenset[str]:
+        """All that an alternation takes, where two of its branches can take the same text, or one the start of what another
+        does: more ways than one through it. Two are told apart at a place where they take no character in common
+        (server|signature)."""
+        if sum(b.getwidth()[1] == 0 for b in branches) > 1:  # (ab|ab): the parser puts what they begin with before them
+            raise _Slow("two alternatives that are the same")
+        leads = [lead(b)[0] for b in branches]
+        for n, a in enumerate(leads):
+            for b in leads[:n]:
+                spend(unit)
+                if all(x & y for x, y in zip(a, b)):
+                    return frozenset().union(*map(taken, branches))
+        return frozenset()
+
+    def varies(items: Any) -> bool:
+        """Whether the same text can be taken by items in more ways than one."""
+        for op, av in items:
+            name = str(op)
+            spend(1)
+            if name in REGEX_REPEATS and (av[0] != av[1] or varies(av[2])) or name == "BRANCH" and (
+                    shared(av[1]) or any(map(varies, av[1]))) or \
+                    name in ("SUBPATTERN", "ASSERT", "ASSERT_NOT") and varies(av[-1]) or name == "ATOMIC_GROUP" and varies(av):
+                return True
+        return False
+
+    def turns(items: Any, times: int) -> int:
+        """How many turns of repeats have a part that can vary: what is taken by one can be taken by the next."""
+        found = 0
+        for op, av in items:
+            name = str(op)
+            spend(1)
+            if name in REGEX_REPEATS:
+                varied = times if times > 1 and av[0] != av[1] else 0
+                found += varied + turns(av[2], times * max(1, min(av[1], REGEX_TURNS_MAX + 1)))
+            elif name == "BRANCH":
+                found += (times if times > 1 and shared(av[1]) else 0) + sum(turns(b, times) for b in av[1])
+            elif name in ("SUBPATTERN", "ASSERT", "ASSERT_NOT"):
+                found += turns(av[-1], times)
+            elif name == "ATOMIC_GROUP":
+                found += turns(av, times)
+        return found
+
+    def repeat(paths: set[Any], low: int, chars: frozenset, small: bool) -> set[Any]:
         new = {(True, chars, int(not small), int(small)), (False, chars, int(not small), int(small))}
         for row, run, opened, short in paths:
             if run & chars:
                 new.add((row, run & chars, opened + (not small), short + small))
+                if not row:
+                    new.add((row, run, opened, short))  # past it, as past a character of its own
         for row, _, opened, short in new:
             if row and opened > REGEX_RUNS_MAX or not row and opened > REGEX_OPEN_MAX:
                 raise _Slow("open ones")
-            if row and short > REGEX_SMALL_MAX:
+            if short > (REGEX_SMALL_MAX if row else REGEX_SMALLS_MAX):
                 raise _Slow("many short ones")
         return new | paths if low == 0 else new
 
     def walk(items: Any, paths: set[Any]) -> set[Any]:
         for op, av in items:
             name = str(op)
+            spend(1 + len(paths) * unit)
             if name in ("ASSERT", "ASSERT_NOT"):
-                walk(av[-1], set())
+                walk(av[-1], paths)         # what it takes is given back, but the repeats before it try it at each place
             elif name == "SUBPATTERN":
                 paths = walk(av[-1], paths)
             elif name == "ATOMIC_GROUP":
                 paths = walk(av, paths)
             elif name == "BRANCH":
-                paths = set().union(*(walk(b, paths) for b in av[1]))
+                ends = set().union(*(walk(b, paths) for b in av[1]))
+                chars = shared(av[1])
+                # (an open repeat before it goes on through its branches, in ends, and not past them)
+                paths = ends | repeat({p for p in paths if not p[2]}, 1, chars, True) if chars else ends
             elif name in REGEX_REPEATS:
                 low, high, body = av
-                if low != high:
-                    paths = repeat(paths, low, taken(body), high <= REGEX_REPEAT_SMALL)
-                    walk(body, set())
+                if low > 1 and body.getwidth()[0] == 0:  # each turn can take nothing, and one in another multiplies the turns
+                    raise _Slow("turns that can take nothing")
+                if high <= REGEX_REPEAT_SMALL and varies(body):
+                    # a few times over, a body that has repeats of its own: each time is followed
+                    ends, here = set(paths) if low == 0 else set(), paths
+                    for n in range(1, high + 1):
+                        here = walk(body, here)
+                        ends |= here if n >= low else set()
+                    paths = ends
+                elif low != high:
+                    paths = repeat(paths, low, taken(body), high <= REGEX_REPEAT_SMALL)  # (its body has no way to vary)
                 else:  # so many times exactly: twice shows what stands beside itself
                     for _ in range(min(low, 2 if high > REGEX_REPEAT_SMALL else high)):
                         paths = walk(body, paths)
@@ -29596,6 +29722,8 @@ def _regex_slow(pattern: str, any_case: bool) -> str:
         return paths
 
     try:
+        if turns(parsed, 1) > REGEX_TURNS_MAX:
+            raise _Slow("many turns that can vary")
         walk(parsed, set())
     except _Slow as why:
         return str(why)
