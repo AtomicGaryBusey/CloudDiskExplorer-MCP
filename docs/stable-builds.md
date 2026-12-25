@@ -81,6 +81,37 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261225: 9f15b3e (named 2026-12-25, tag object 39456727)
+
+cdexp: `stable-20261225` (de977f96, tag object 17321780).
+
+Since mcp-stable-20261224d (each with its reasons and tests in docs/history.md):
+- **Kind mft-search**: the NTFS file records found anywhere on a volume, for one whose $MFT is lost. cdexp_disk_info gives the call for a volume that does not open.
+- cdexp_disk_info says whether an image records what its acquisition could not read.
+- A diff's results can be read and saved as CSV; a job with no CSV names the call that reads its result whole.
+- A job whose source did not answer says what failed and that it is tried again; a cancel says that it was heard, and ends the job soon.
+- What a hash of a deleted file's free blocks shows, and what it does not (xfs-log, xfs-deleted, ext-deleted). cdexp gives none where the blocks say that they are another file's.
+- cdexp_search_bytes with count_only and recovered places the first matches; cdexp_find counts by folder at a chosen depth.
+- Fixes from round r1227: a where that hides rows by one of a row's joined values gives the call that keeps them; one check of a report's times is offered before many reruns; true or false tested on a column of words says so;
+  an offered analysis says where it was run on the other view of the volume; package lists are cut between packages.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 9f15b3e, cdexp pinned at de977f96, the test files in five parts at once, each its own `--basetemp`) | 1 | 10,591 passed, 0 failed, 75 skipped (exit 0) | 4 min 53 s (the longest part) |
+| Windows 11 x64 (an Azure VM, 25H2 build 26200.10251, not an administrator, Python 3.13.14; five parts) | 1 | 10,569 passed, 0 failed, 97 skipped (each part exit 0) | 8 min 15 s |
+
+The skips on Windows x64 went from 101 to 97: the four live tests behind a changed cdexp now start there, and pass.
+
+No change of pyproject.toml or uv.lock in either half since the pair before.
+On macOS the same commit also passed with cdexp 46a4f212: 10,583 passed, 0 failed, 83 skipped.
+
+Known in this build, fixed after it: the bytes and hash of a file whose own MFT record (NTFS) or tree blocks (Btrfs) are damaged come with no word of it (cdexp_stat's entry_note has it); folders read in part are counted with those not read. More is in cdexp's
+own record of stable-20261225.
+
+Deployed on this Mac (by 05:23 PST): both tags good; no dependency change in either half; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
+server_info gave cdexp de977f96 (dirty false) and mcp_server {tag mcp-stable-20261225, commit 9f15b3e, dirty false}, carving off, no export root. To go back: mcp-stable-20261224d with stable-20261224d.
+
 ### mcp-stable-20261224d: e8ade9f (named 2026-12-24, tag object f0749224)
 
 cdexp: `stable-20261224d` (46a4f212, tag object 911b47f4).
