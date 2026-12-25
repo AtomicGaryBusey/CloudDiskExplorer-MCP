@@ -465,6 +465,8 @@ def cdexp_errors(fn):
                 options.get("other_disk") if isinstance(options, dict) else None]
             await _learn_sources(force=_saved_sources is not None and any(
                 isinstance(n, str) and n not in _saved_sources for n in named))
+            if _sources_unread == "failed" and (any(isinstance(n, str) for n in named) or kwargs.get("job_id")):
+                raise ToolError(BLIND_NOT_KNOWN)
         named = kwargs.get("disk") if isinstance(kwargs.get("disk"), str) else None
         # Review of the r1109 change (2): a tool that calls another (cdexp_owner's cdexp_run_analysis) counted itself:
         # only the outermost call is counted, and an inner one's error says what the outer count holds, less it.
@@ -482,6 +484,8 @@ def cdexp_errors(fn):
             _reading[reading] = _reading.get(reading, 0) + 1
         try:
             result = await fn(*args, **kwargs)
+            if _hide_sources() and _sources_unread and (named is not None or kwargs.get("job_id")):
+                raise ToolError(BLIND_NOT_KNOWN)  # cdexp started after all, in this call: its text was not checked
             if parse_token is not None and call.spans and isinstance(result, dict) \
                     and fn.__name__ not in PARSE_QUIET_TOOLS:
                 beside = await _parsed_beside(call)
@@ -2337,6 +2341,20 @@ def _retire_secret(disk: str) -> None:
     if disk in _secret_urls:
         _retired_secrets[disk, _secret_urls[disk]] = (generation, _secret_disks.get(disk, "1Password"))
 _saved_sources: dict[str, str] | None = None  # name -> cdexp's description; loaded under CDEXP_MCP_HIDE_SOURCES
+_sources_unread = ""  # why the last look at them failed (_learn_sources), "" where it did not
+BLIND_NOT_KNOWN = ("this server hides where each disk came from (a person's setting), and cdexp did not answer with its list of disks, so "
+                   "what to hide is not known: nothing was shown. Call again")
+
+
+class _SourcesUnread(Exception):
+    """What to hide is not known: every scrub fails closed on it."""
+
+
+def _check_sources() -> None:
+    if _sources_unread == "failed":  # (a cdexp that does not start has shown nothing of a disk)
+        raise _SourcesUnread
+
+
 _SCRUB_SHORTEST = 5  # a shorter piece (a stem such as "rm2") is left alone: it would hit ordinary words
 _scrub_memo: dict[Any, tuple[Any, list[str | None], int]] = {}
 SCRUB_FAILED = ("(cdexp's message is not shown: this server could not check it for a hidden or secret disk "
@@ -2467,6 +2485,7 @@ def _scrubber_full(secrets: dict[tuple[str, str], tuple[str, str]],
     `cells` (evidence's row cells), a blind source's bare file-name stem is hidden only where a file extension follows
     it (_blind_stems)."""
     hide = _hide_sources()
+    _check_sources()
     key = (hide, cells, tuple(sorted(secrets.items())),
            (tuple(sorted((_saved_sources or {}).items())), tuple(sorted(_parent_names))) if hide else ())
     if key not in _scrub_memo:
@@ -2877,18 +2896,25 @@ def _scrub_decoded(value: Any, scrub: Callable[[str], str]) -> Any:
 
 
 async def _learn_sources(force: bool = False) -> None:
-    """Under CDEXP_MCP_HIDE_SOURCES, cdexp's description of every disk, for _scrub (best effort, within
-    LEARN_SECONDS: unlearned, an error is still scrubbed of the secrets and of what was learned before)."""
-    global _saved_sources
-    if not _hide_sources() or (_saved_sources is not None and not force):
+    """Under CDEXP_MCP_HIDE_SOURCES, cdexp's description of every disk, for _scrub, within LEARN_SECONDS. Where they cannot
+    be read, _sources_unread says so until they are: what to hide is not known then, so the scrub hides every text
+    (_check_sources), and cdexp_errors refuses what would show a disk's or a job's."""
+    global _saved_sources, _sources_unread
+    if not _hide_sources() or (_saved_sources is not None and not force and not _sources_unread):
         return
     try:
         disks, _ = await asyncio.wait_for(client.get("disks"), LEARN_SECONDS)
-    except Exception:  # noqa: BLE001 - never the reason a call fails
+    except CdexpStartError:
+        _sources_unread = "not started"  # the call itself says why
         return
-    if isinstance(disks, list):
-        _saved_sources = {str(d.get("name")): d["description"] for d in disks
-                          if isinstance(d, dict) and isinstance(d.get("description"), str)}
+    except Exception:  # noqa: BLE001 - said by cdexp_errors
+        disks = None
+    if not isinstance(disks, list):
+        _sources_unread = "failed"
+        return
+    _saved_sources = {str(d.get("name")): d["description"] for d in disks
+                      if isinstance(d, dict) and isinstance(d.get("description"), str)}
+    _sources_unread = ""  # (not before the answer: a call beside this one goes by what was known)
 
 
 # An E01's header fields that are the acquirer's own labels (cdexp ewf.HEADER_FIELDS): in a public case they name the
@@ -2898,8 +2924,13 @@ async def _learn_sources(force: bool = False) -> None:
 # cdexp's AFF4 evidence lines add "case" (aff4:caseName); its examiner, case number and evidence number as an E01's.
 EVIDENCE_LABELS = frozenset({"description", "case", "case number", "evidence number", "examiner", "notes", "command"})
 HIDDEN_LABEL = "(hidden by this server's configuration: the acquirer's label)"
-_IMAGE_PARTS = re.compile(r"(split into [0-9]+ parts) \(.*? \.\.\.\)")
-_IMAGE_INCOMPLETE = re.compile(r"\bINCOMPLETE: part .*? is missing and .*? is here, so only the (?=[0-9]+ parts? before it )")
+# Security review of 2026-12-25 (acf_f55851ed, acf_9a428572): these were one pattern each, "start.*?end". A name with a line
+# break in it did not match and was shown, and a text of many starts without an end took time by the square of its length.
+# Each is now a start and an end, by _hide_between.
+PARTS_HIDDEN = "(part names hidden by this server's configuration)"
+_PARTS_START, _PARTS_END = re.compile(r"(split into [0-9]+ parts) \((?!" + re.escape(PARTS_HIDDEN[1:]) + ")"), re.compile(r" \.\.\.\)")
+_INCOMPLETE_START = re.compile(r"\bINCOMPLETE: part ")
+_INCOMPLETE_END = re.compile(r" is here, so only the (?=[0-9]+ parts? before it )")
 _IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner|command|description) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
 # cdexp 2ea72b4: a VMDK snapshot's image line names its parent ("a snapshot of 'base.vmdk' (VMDK, ...)"), and faab46c
 # a qcow2's its backing file ("backing file 'base.qcow2' (...)"), nested once per level of the chain: each name hidden,
@@ -2911,13 +2942,13 @@ _IMAGE_SNAPSHOTS = re.compile(r"\b([0-9]+ internal snapshot\(s\)) \(" + _QUOTED 
                               + r")*(?:, \.\.\.)?\)")
 # cdexp vmdk.py and cli.py's texts for an extent file a VMDK's descriptor names, and for a VHD Set's current file.
 _IMAGE_EXTENT = re.compile(r"\b(the (?:sparse )?extent|[A-Z0-9]+ extents) (?:" + _QUOTED + r"|\(" + _QUOTED + r"\))")
-_IMAGE_CURRENT = re.compile(r"\b(VHD Set(?:, |: its )current file) [^/\\]+?(?=: |, (?:[0-9]+ snapshots?|snapshots unreadable); )")
+_CURRENT_START = re.compile(r"\b(VHD Set(?:, |: its )current file) (?=[^/\\])")
+_CURRENT_END = re.compile(r"(?=[/\\]|: |, (?:[0-9]+ snapshots?|snapshots unreadable); )")
 # cdexp 790f9f72 (neverread.Gap.said): a place in an image under the disk, "bytes 512-1023 of base.vmdk"; the name has no
 # comma or semicolon in it.
 _NEVER_READ_IN = re.compile(r"\b(bytes [0-9]+-[0-9]+ of) [^,;]+")
 PARENT_HIDDEN = "(its parent's name hidden by this server's configuration)"
 SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
-PARTS_HIDDEN = "(part names hidden by this server's configuration)"
 # This server's placeholders, given back as they are by the scrub (_scrubber_full; secrets' come from their places).
 PLACEHOLDERS = (HIDDEN_SOURCE, HIDDEN_LABEL, PARENT_HIDDEN, SNAPSHOTS_HIDDEN, PARTS_HIDDEN, SCRUB_FAILED)
 _TEXT_LABELS = re.compile(r"^(description|case|case number|evidence number|examiner|notes|command): .*$", re.M)
@@ -2927,10 +2958,12 @@ _TEXT_LABELS = re.compile(r"^(description|case|case number|evidence number|exami
 # "... could not be opened (CANDIDATE: WHY; ...); it names 'NAME'" (vhd: "it names KEY=PATH, ...", vhdx: "its locator
 # names ..."), and "its backing file 'NAME' is needed". Review of 9be56b7: a failed open names no image line to learn
 # from, so these forms are hidden by their shape.
-_ERROR_CANDIDATES = re.compile(r"(could not be opened \().*?(\)(?:; it(?:s locator)? names |$))")
+_CANDIDATES_START = re.compile(r"(could not be opened \()(?!" + re.escape(PARENT_HIDDEN) + ")")
+_CANDIDATES_END = re.compile(r"(?=\)(?:; it(?:s locator)? names |\n?\Z))")
 # A quoted name after any of these; vhd's and vhdx's unquoted KEY=PATH list after "it names" up to its "; give".
-_ERROR_NAMED = re.compile(r"\b(it names|its locator names|backing file|a snapshot of) " + _QUOTED
-                          + r"|\b(it names|its locator names) (?!['\"(])[^;]+?(?=; give a folder|$)")
+_ERROR_QUOTED = re.compile(r"\b(it names|its locator names|backing file|a snapshot of) " + _QUOTED)
+_NAMED_START = re.compile(r"\b(it names|its locator names) (?=[^'\"(;])")
+_NAMED_END = re.compile(r"(?=;)")
 # A parent's or backing file's name in an image line comes from the image's own header, which is evidence. Learned
 # whole into the scrub, a crafted image could make it erase any word it chose from every later summary (automated
 # security review of 894ef4c); not learned, an error raised while reading an open parent ("reading base.qcow2 ...")
@@ -2961,20 +2994,54 @@ def _parent_forms(name: str) -> set[str]:
     return {name, _last_part(name)}
 
 
+def _hide_between(text: str, start: re.Pattern[str], end: re.Pattern[str], shown: Callable[[re.Match[str]], str],
+                  real: Callable[[int], bool] = lambda _at: True, cut: Callable[[int], bool] = lambda _at: True) -> str:
+    """text with each part from a match of start to the next match of end given as shown(start's match), whatever is between,
+    line breaks too. An end that `real` refuses leaves its start as it is. With no end after a start the text was cut
+    inside the name: hidden to its end, where `cut` (given the place after the start) agrees. Each place is searched once for
+    an end, so the time grows as the text does."""
+    out, at, looked = [], 0, 0
+    ends: re.Match[str] | None = None
+    while (m := start.search(text, looked)) is not None:
+        if ends is None or ends.start() < m.end():
+            ends = end.search(text, m.end())
+        if ends is None:
+            if not cut(m.end()):
+                break
+            return "".join([*out, text[at:m.start()], shown(m)])
+        looked = m.end()
+        if real(ends.start()):
+            out += [text[at:m.start()], shown(m)]
+            at = looked = ends.end()
+    return "".join([*out, text[at:]])
+
+
 def _blind_parent_errors(text: str) -> str:
     """cdexp's text with the candidates and names of a parent or backing file it could not open hidden."""
-    text = _ERROR_CANDIDATES.sub(lambda m: f"{m[1]}{PARENT_HIDDEN}{m[2]}", text)
-    return _ERROR_NAMED.sub(lambda m: f"{m[1] or m[2]} {PARENT_HIDDEN}", text)
+    text = _hide_between(text, _CANDIDATES_START, _CANDIDATES_END, lambda m: f"{m[1]}{PARENT_HIDDEN}",
+                         cut=lambda at: ")" not in text[at:])
+    text = _ERROR_QUOTED.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
+    return _hide_between(text, _NAMED_START, _NAMED_END, lambda m: f"{m[1]} {PARENT_HIDDEN}",
+                         real=lambda at: text.startswith("; give a folder", at))
+
+
+def _incomplete_set(text: str) -> bool:
+    """Whether an image's description says that a part of its split set is missing."""
+    start = _INCOMPLETE_START.search(text)
+    return start is not None and _INCOMPLETE_END.search(text, start.end()) is not None
 
 
 def _blind_parts(text: str) -> str:
     """cdexp's text with the names of an image's own files hidden: a split set's parts, a VMDK's extents, the file a
     Hyper-V VHD Set reads now. The image names the last two, so they need not be the source's."""
-    text = _IMAGE_PARTS.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
-    text = _IMAGE_INCOMPLETE.sub(f"INCOMPLETE: a part is missing and a later one is here {PARTS_HIDDEN}, so only the ", text)
+    text = _hide_between(text, _PARTS_START, _PARTS_END, lambda m: f"{m[1]} {PARTS_HIDDEN}")
+    text = _hide_between(text, _INCOMPLETE_START, _INCOMPLETE_END, lambda _m: (
+        f"INCOMPLETE: a part is missing and a later one is here {PARTS_HIDDEN}, so only the "),
+        cut=lambda at: " is missing and " in text[at:])
     text = _IMAGE_EXTENT.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
     text = _NEVER_READ_IN.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
-    return _IMAGE_CURRENT.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
+    return _hide_between(text, _CURRENT_START, _CURRENT_END, lambda m: f"{m[1]} {PARTS_HIDDEN}",
+                         real=lambda at: text[at] not in "/\\")
 
 
 def _blind_image(text: str) -> str:
@@ -3066,7 +3133,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         data["erofs_note"] = EROFS_NOTE
     data.update(_zips_beside(data.get("volumes") or []))
     data.update(_mft_search_calls(disk, data.get("volumes")))
-    if _IMAGE_INCOMPLETE.search(image):
+    if _incomplete_set(image):
         data["image_incomplete_note"] = IMAGE_INCOMPLETE_NOTE
     if VHD_BY_COPY in image:
         data["image_cut_note"] = VHD_BY_COPY_NOTE
@@ -32715,9 +32782,23 @@ def _blind_lines(head: bytes, data: bytes, head_known: bool) -> bytes:
     newline) that starts a label or the image description."""
     lines = data.split(b"\n")
     out = []
+    ends = None  # of a part's name with a line break in it, going on from the lines before
+    last = {end: max((i for i, line in enumerate(lines) if end.search(line.decode("utf-8", "surrogateescape"))), default=0)
+            for end in (_PARTS_END, _INCOMPLETE_END)}
     for i, line in enumerate(lines):
         whole = head + line if i == 0 else line
         text = whole.decode("utf-8", "surrogateescape")
+        if ends is not None:
+            out.append(HIDDEN_LABEL.encode())
+            ends = None if ends.search(text) else ends
+            continue
+        for start, end in ((_PARTS_START, _PARTS_END), (_INCOMPLETE_START, _INCOMPLETE_END)):
+            if ends is None and (m := start.search(text)) and not end.search(text, m.end()) and (
+                    last[end] > i or start is _PARTS_START and i + 1 < len(lines)):  # (other words can follow "INCOMPLETE: part")
+                ends, text = end, f"{text[:m.end()]}{PARTS_HIDDEN}"
+        if ends is not None:
+            out.append((HIDDEN_LABEL if i == 0 and head else _blind_line(text)).encode("utf-8", "surrogateescape"))
+            continue
         if i == len(lines) - 1 and line and _LABEL_START.match(text):
             out.append(HIDDEN_LABEL.encode())
             continue

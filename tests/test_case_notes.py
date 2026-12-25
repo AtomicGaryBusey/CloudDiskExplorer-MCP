@@ -70,6 +70,7 @@ async def test_reading_pages_by_offset(call, monkeypatch, features):
 
 async def test_reading_is_refused_in_a_blind_examination(call, monkeypatch, features):
     monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_saved_sources", {})  # read already: these routes have no list of disks
     _, got = _routes(monkeypatch, notes=LINES)
     with pytest.raises(Exception, match="blind examination"):
         await call("cdexp_case_notes")

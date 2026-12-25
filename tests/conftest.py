@@ -422,6 +422,7 @@ def _per_test_memory(monkeypatch):
     for name in MEMORY:
         monkeypatch.setattr(srv, name, type(getattr(srv, name))())
     monkeypatch.setattr(srv, "_saved_sources", None)
+    monkeypatch.setattr(srv, "_sources_unread", "", raising=False)
     monkeypatch.setattr(srv, "_burn_noted", {})
     monkeypatch.setattr(srv, "_has_cache", {})
     monkeypatch.setattr(srv, "_job_wanted", {})

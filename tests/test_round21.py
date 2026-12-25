@@ -405,6 +405,8 @@ async def test_a_blind_check_image_summary_hides_the_labels(call, monkeypatch):
                "text": "image: " + E01_IMAGE + "\ncase number: cfreds_2015\nmodel: WDC\n", "notes": ["1 image checked"]}
 
     async def get(*segments, params=None):
+        if segments == ("disks",):
+            return [], {}
         return {"analysis": "check-image", "total": 1, "offset": 0, "columns": [{"key": "what", "label": "what"}],
                 "rows": [{"what": "x"}], "summary": json.loads(json.dumps(summary))}, {}
 
