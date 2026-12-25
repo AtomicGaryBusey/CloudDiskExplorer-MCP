@@ -32454,7 +32454,7 @@ _help_more("hashset", (  # cdexp 790f9f72 (never-read)
     "never_read elsewhere, and their hashes are given like any other: one in an archive packed as a whole (a solid 7z, a cab), "
     "or on APFS, where cdexp had what it needed in memory; one whose own record (MFT record, inode, FAT chain, or contents kept "
     "in it) is on such a sector; and one on a floppy image's missing sectors, which are only counted in cdexp_disk_info, unless cdexp has feature "
-    "floppy-never-read (51b4f21e): then those are marked too, but not a sector that is in the image and was read with a data "
+    "floppy-never-read (cdexp ba47d8a6+): then those are marked too, but not a sector that is in the image and was read with a data "
     "error, whose bytes may be right or wrong."))
 _help_more("mail", (
     "filled_from_index: the fields of the row taken from Windows Search's index, not from the store."))

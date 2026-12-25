@@ -6889,3 +6889,5 @@ export roots) brought up to date.
   deleted file. Tests: tests/test_1224_candidate.py (the new words read as the old ones by the only-zeros rule).
 - **The one clock check before the many reruns (2026-12-25, r1227).** A clock-changes job on a volume whose clock was changed offered six to nine runs again with clock_corrected in four runs, which made none of them (two of the four asked check_times). check_times_call now comes first, and the note
   of clock_corrected_calls says that one check_times judges a few times from any analysis, and that a rerun is for a whole list, or for a time that check_times cannot tell (only where cdexp has it). Tests: tests/test_r1221.py (4 mutants, all caught).
+- **floppy-never-read named with the cdexp that has it (2026-12-25).** hashset's help gave the commit that marked such sectors (51b4f21e), which does not declare the feature: ba47d8a6 does. The whole suite on cdexp 46a4f212 found it
+  (test_features_named_in_the_help_are_declared, 1 failed); the short runs before it had left that file out. The feature is now among the ones that only a newer cdexp has (NEWER_FEATURES).
