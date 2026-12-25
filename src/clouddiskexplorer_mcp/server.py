@@ -3532,6 +3532,53 @@ ROWS_AS_ENTRIES_NOTE = ("rows_as table: this page's first entry alone was too la
                         "come as objects")
 
 
+# Round r1228, item 2 (HC 3/3, and rounds before it: a find of 787 files held 192 to 248 a page, and each run listed the
+# rest by hand-made excludes or not at all): rows_as "names" on cdexp_find gives each folder's path once with the names in
+# it, deleted entries, folders and streams in lists of their own.
+FindRowsAs = Annotated[Literal["objects", "table", "names"], Field(description=(
+    "As cdexp_ls: objects (the default) or table (the field names once). names: only the names, under each folder's path "
+    "given once, for a complete list of hundreds of files on one page (without limit, as many as fit)"))]
+FIND_NAMES_NOTE = ("each folder's path once, with the names of the entries in it that this find matches: names (files, links "
+                   "and other entries), folder_names, stream_names (NAME:STREAM), and the deleted ones apart "
+                   "(deleted_names, deleted_folder_names, deleted_stream_names). path, / and a name give the entry's path. "
+                   "Sizes, times and refs are not here: the same find with rows_as table, or cdexp_stat, gives them")
+FIND_NAMES_OFFER = ("the same find with rows_as: \"names\" lists the {n} matches by name alone, under each folder's path given "
+                    "once: many more on a page, for a complete list")
+FIND_NAMES_REFUSED = "rows_as names gives names only: leave out fields and full, or use rows_as table"
+FIND_NAMES_ROOM = 1500  # bytes kept for its note, stopped and next_offset
+
+
+FIND_NAMES_LIST = 80  # bytes of a list's or a folder's own lines, those of its escaped forms' too
+
+
+def _name_line(name: str) -> int:
+    """Bytes that one name in a folder's list takes as sent (its line, indented), its escaped form beside it too."""
+    shown = _display_of(name)
+    return _sent_bytes(name) + 10 + (_sent_bytes(shown) + 22 if shown is not None else 0)
+
+
+def _names_by_folder(rows: list[dict[str, Any]], room: int) -> tuple[list[dict[str, Any]], int]:
+    """The leading rows that fit `room` as names under their folders, and how many they are (one at least)."""
+    folders: dict[str, dict[str, Any]] = {}
+    taken = 0
+    for row in rows:
+        folder, _, name = str(row.get("path") or "").rpartition("/")
+        folder = folder or "/"
+        stream = row.get("stream")
+        key = ("deleted_" if row.get("deleted") else "") + (
+            "stream_names" if stream else "folder_names" if row.get("kind") == "dir" else "names")
+        if stream:
+            name = f"{name}:{stream}"
+        group = folders.get(folder, {"path": folder})
+        room -= _name_line(name) + (FIND_NAMES_LIST if key not in group else 0) + (
+            _name_line(folder) + FIND_NAMES_LIST if folder not in folders else 0)
+        if taken and room < 0:
+            break
+        folders.setdefault(folder, group).setdefault(key, []).append(name)
+        taken += 1
+    return list(folders.values()), taken
+
+
 # Round r1205, item 5: an ls of /tmp carried cdexp's same 400-character carved text (its fixed explanation of a deleted
 # name read from directory blocks) on some 34 entries. A carved text equal to an earlier entry's on the page is given
 # once: later entries carry CARVED_SAME, and carved_folded counts them. Only text, never another value; first kept.
@@ -8323,13 +8370,15 @@ async def cdexp_find(
     mode: Annotated[str, Field(max_length=32, description=(
         "ext and XFS only (cdexp d7f55df1+, feature find-mode): entries whose POSIX mode has every bit named: setuid, "
         "setgid, sticky, world-writable, or octal bits such as 4000"))] = "",
-    rows_as: RowsAs = "objects",
+    rows_as: FindRowsAs = "objects",
 ) -> dict[str, Any]:
     """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
     (its find_limit); `deleted`, `under`, `kind` and `exclude` are applied by cdexp before that limit (with
     cdexp c5b40e0 or later), so `incomplete` means more than 5000 entries truly match: narrow the search.
     `streams` is applied here, after the limit. A page also stops at about 40 KB."""
     extra: dict[str, Any] = {}
+    if rows_as == "names" and (fields or full):
+        raise ToolError(FIND_NAMES_REFUSED)
     if types or type_mismatch:
         await _require("file-types", "a21ac27")  # an older cdexp ignores them: no types, or every file, unfiltered
         extra = {"types": 1, **({"type_mismatch": 1} if type_mismatch else {})}
@@ -8460,7 +8509,18 @@ async def cdexp_find(
         result["folder_match_note"] = FOLDER_MATCH_NOTE
     if count_only:
         return result
+    if offset and rows and offset >= len(rows):  # round r1110b, item 9: an old offset with a new exclude, silently empty
+        result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))
+    if rows_as == "names":
+        asked = rows[offset:] if limit == FIND_DEFAULT else rows[offset:offset + limit]
+        by_name, taken = _names_by_folder(asked, PAGE_BUDGET - _sent_bytes(result) - FIND_NAMES_ROOM)
+        end = offset + taken
+        return {**result, **({"stopped": "page_budget"} if taken < len(asked) else {}), "offset": offset,
+                "next_offset": end if end < len(rows) else None, "entries_by_folder_note": FIND_NAMES_NOTE,
+                "entries_by_folder": by_name}
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
+    if next_offset is not None and offset == 0:
+        result["names_note"] = FIND_NAMES_OFFER.format(n=len(rows))
     stop = _budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table", page)  # r1113, item 3
     if stop and offset == 0:  # round r1223, item 10 (HC r3 #39: 266 of 300 entries, a folder summary wanted first)
         stop["stopped_note"] += FIND_BY_FOLDER_SENTENCE
@@ -8470,8 +8530,6 @@ async def cdexp_find(
     result.update(_deleted_types(rows[offset:offset + len(page)]))
     result.update(_lost_folders(rows[offset:offset + len(page)]))
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
-    if offset and rows and offset >= len(rows):  # round r1110b, item 9: an old offset with a new exclude, silently empty
-        result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))
     return _entries_as_table({**result, "offset": offset, "next_offset": next_offset, "entries": page},
                              rows_as == "table")
 
@@ -13499,7 +13557,7 @@ HASH_RANGES_MAX, RANGE_LABEL_MAX = 100, 64
 RANGES_ROOM = PAGE_BUDGET - 600 - len(STALL_WAITING_NOTE_MAX) - STALL_TEXT_MAX - 100 - len(READ_WAITED_MAX) - 60
 
 
-def _sent_bytes(result: dict[str, Any]) -> int:
+def _sent_bytes(result: Any) -> int:
     """Bytes of a whole tool result as the SDK sends it: pydantic JSON indented by 2, UTF-8."""
     return len(pydantic_core.to_json(result, indent=2, fallback=str))
 
@@ -17398,10 +17456,14 @@ async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
 # filled ext-deleted's first page, and each run left them out by hand, inode number by inode number. A first page of an
 # ext-deleted job this server started without earlier_files false, whose rows shown are mostly earlier files of at most
 # EARLIER_INODES_FEW inodes, gives the same run with earlier_files: false, where cdexp declares ext-deleted-exclude.
+# Round r1228 (Linux 3/3): the one file each run needed was itself an inode's earlier file, so the note says what can go,
+# and the offer was not widened to pages with a where or without the earlier_file column.
 EARLIER_INODES_FEW = 5
 EARLIER_FILES_NOTE = ("{n} of the {m} row(s) shown are inodes' earlier files, of {k} inode(s): ext-deleted with "
                       "earlier_files: false (earlier_files_call) leaves those rows out; exclude (a glob on parent_dir or "
-                      "the likely path) leaves a folder's inodes out with them")
+                      "the likely path) leaves a folder's inodes out with them. An earlier file can be a deleted file of "
+                      "its own, with its own name (likely_name), and not only an older copy: before leaving them out, "
+                      "look at the names among them")
 
 
 async def _earlier_files_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
