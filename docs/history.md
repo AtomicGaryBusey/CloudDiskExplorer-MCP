@@ -6869,3 +6869,6 @@ export roots) brought up to date.
 - **cdexp_system's package lists are cut between packages (2026-12-24, r1227, all three Linux runs).** typed_installs' packages were cut in the middle of the text, which joined the start of one package to the end of another ("build-essent[...cut]ux-libc-dev
   3.13.0"), so a version could be read on the wrong package. A long list now gives whole packages, those that the command names first, and packages_left_out counts the rest. Tests: tests/test_1227_round.py (11 mutants, all caught, one after
   a case was added). Also a test that a journal's wipe_renames of null, which cdexp will give where nothing was renamed, makes no flag.
+- **A count places its first matches in a recovery job's files (2026-12-24, r1227).** cdexp_search_bytes refused recovered with count_only, and the search was made again. It now gives first_matches with the job's rows (recovered), as it gives
+  owners, both where both are asked. The totals by file are left out, since over the first matches alone they would read as the search's, and a job that cannot be read gives recovered_error, never the loss of the count. A count without
+  recovered names a finished recovery job (recovered_job) for cdexp_owner, which needs no second search. Tests: tests/test_1227_round.py (10 mutants, all caught).

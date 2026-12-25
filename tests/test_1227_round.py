@@ -90,3 +90,77 @@ def test_short_lists_and_odd_ones_are_left_as_they_are():
     assert "packages_left_out" in srv.SYSTEM_INSTALLS_NOTE
     stops = srv._installs_cut(_entry("apt-get install b", "a 1", "b 2", "c " + "3" * 200, "d 4"))
     assert stops["packages"] == "b 2, a 1" and stops["packages_left_out"] == 2  # in order: nothing after the first that does not fit
+
+
+# -- a count with recovered: its first matches placed in a recovery job's files -----------------------------------------
+
+async def test_a_count_places_its_first_matches_in_recovered_files(call, monkeypatch):
+    from test_tools import FAT, HELLO, RECOVERED_ROWS, _recovered_job
+    label, job = await _recovered_job(call, monkeypatch, RECOVERED_ROWS)
+    args = {"pattern": "hello from a floppy", "encodings": ["utf-8"], "case_sensitive": True, "count_only": True}
+    out = await call("cdexp_search_bytes", disk="hidden", volume=label, recovered=job["id"], **args)
+    assert [m["offset"] for m in out["first_matches"]] == out["first_offsets"] and out["count"] >= 1
+    match = next(m for m in out["first_matches"] if m["offset"] == HELLO - FAT)
+    assert [r["path"] for r in match["recovered"]] == ["/lost/A.TXT", "/lost/B.DOC", "/lost/short"]
+    assert "owner" not in match and "owners" not in out and out["first_matches_note"] == srv.FIRST_MATCHES_NOTE
+    assert out["recovered"]["job"] == job["id"] and not srv.COUNT_BY_FILE & set(out["recovered"])
+    assert "recovered_job" not in out and "matches" not in out
+    # The whole disk, with owners: both on one match, each in its own offsets.
+    both = await call("cdexp_search_bytes", disk="hidden", recovered=job["id"], owners=label, **args)
+    match = next(m for m in both["first_matches"] if m["offset"] == HELLO)
+    assert match["recovered_volume_offset"] == HELLO - FAT and match["recovered"] and match["owner"]
+    assert both["owners"]["job"] and both["recovered"]["volume_disk_offset"] == FAT
+    none = await call("cdexp_search_bytes", disk="hidden", volume=label, recovered=job["id"], **{**args, "pattern": "not there"})
+    assert none["count"] == 0 and not {"recovered", "first_matches", "recovered_error"} & set(none)
+
+
+async def test_a_count_names_the_recovery_job_that_could_place_it(call, monkeypatch):
+    from test_tools import RECOVERED_ROWS, _recovered_job
+    label, job = await _recovered_job(call, monkeypatch, RECOVERED_ROWS)
+    asked = []
+
+    async def hint(disk, volume, matches=None):
+        asked.append((disk, volume, matches))
+        return {"recovered_job": job["id"], "recovered_note": "the search's"}
+
+    monkeypatch.setattr(srv, "_recovered_hint", hint)
+    args = {"disk": "hidden", "volume": label, "encodings": ["utf-8"], "count_only": True}
+    out = await call("cdexp_search_bytes", pattern="hello from a floppy", **args)
+    assert out["recovered_job"] == job["id"] and out["recovered_note"] == srv.COUNT_RECOVERED_NOTE
+    assert asked == [("hidden", label, [{"offset": at} for at in out["first_offsets"]])]
+    assert "recovered_job" not in await call("cdexp_search_bytes", pattern="not there", **args) and len(asked) == 1
+
+    async def nothing(*_a):
+        return {}
+
+    monkeypatch.setattr(srv, "_recovered_hint", nothing)
+    assert "recovered_note" not in await call("cdexp_search_bytes", pattern="hello from a floppy", **args)
+
+
+PLACE = {"id": "1-4", "number": "4", "analysis": "fat-orphans", "volume": "0", "base": None, "rows": 1}
+
+
+async def test_a_count_stands_when_the_recovery_job_cannot_be_read(monkeypatch):
+    async def gone(*_a):
+        raise srv.ToolError("that job is gone")
+
+    monkeypatch.setattr(srv, "_recovered_in", gone)
+    named = {"owners": {"job": "1-9"}, "first_matches": [{"offset": 5, "owner": [{"path": "/a"}]}]}
+    assert await srv._first_recovered(PLACE, named, [5], 9000) == {**named, "recovered_error": "that job is gone"}
+    assert await srv._first_recovered(PLACE, {}, [], 9000) == {}
+
+
+async def test_a_counts_placements_stay_within_their_room(monkeypatch):
+    rows = [{"path": "/lost/" + "x" * 900, "kind": "file", "size": 1 << 20, "data_offset": 0}]
+
+    async def get(*_segments, params=None):
+        return {"total": 1, "rows": rows[params["offset"]:]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    named = {"first_matches": [{"offset": at, "owner": [{"path": "/a"}]} for at in range(20)]}
+    out = await srv._first_recovered(PLACE, named, list(range(20)), 16000)
+    held = [m for m in out["first_matches"] if "recovered" in m]
+    assert 0 < len(held) < 20 and out["recovered"]["placements_not_shown"] == 20 - len(held)
+    assert out["recovered"]["placements_not_shown_note"] == srv.COUNT_NOT_SHOWN_NOTE
+    assert srv._size(out) - srv._size(named) <= 16000 and all(m["owner"] for m in out["first_matches"])
+    assert not any("recovered" in m for m in named["first_matches"])  # what was given is not changed

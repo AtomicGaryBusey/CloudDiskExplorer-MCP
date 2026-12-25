@@ -3247,8 +3247,8 @@ async def test_search_bytes_recovered_refuses_another_disk_volume_or_an_unfinish
     await job_as(volume="no such volume")
     with pytest.raises(ToolFailed, match="starts on the disk is not known"):
         await call("cdexp_search_bytes", disk="hidden", **args)
-    with pytest.raises(ToolFailed, match="count_only keeps no match"):  # it would place nothing, and say nothing
-        await call("cdexp_search_bytes", disk="hidden", volume=label, count_only=True, **args)
+    with pytest.raises(ToolFailed, match="starts on the disk is not known"):  # a count's is refused before the search too
+        await call("cdexp_search_bytes", disk="hidden", count_only=True, **args)
 
 
 async def test_search_bytes_recovered_gives_no_offset_in_a_udf_file_not_recorded(call, monkeypatch):

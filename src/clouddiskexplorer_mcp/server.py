@@ -11570,7 +11570,8 @@ async def cdexp_search_bytes(
     recovered: Annotated[JobId | None, Field(description=(
         "A finished fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job of this disk (of the volume searched, or any volume with volume "
         "empty): list on each match the job's rows whose data_runs (or data_offset and size) cover it, with path, "
-        "offset_in_file and contents, which owners cannot name. Up to 50,000 rows"))] = None,
+        "offset_in_file and contents, which owners cannot name. Up to 50,000 rows. With count_only, the first matches "
+        "only (first_matches)"))] = None,
     confirm_cost: Annotated[CostConfirm, Field(description=(
         "A range over 4 GiB, or one estimated to take over twice max_seconds (at this disk's measured pace, or a "
         "network's), is refused with an estimate of how long it takes and a confirm_cost_token: pass that "
@@ -11597,11 +11598,9 @@ async def cdexp_search_bytes(
     if hex:
         pattern, encodings, case_sensitive = _hex_pattern(pattern, regex, encodings)
     encodings, patterns = _needles(pattern, encodings, case_sensitive, regex, multiline, dotall)
-    if recovered is not None and count_only:
-        raise ToolError("recovered places matches in files, and count_only keeps no match: pass one or the other")
     # Complete-lists runs (2026-11-04), item 11: count_only with owners was refused, and the call made again. owners
     # places matches, of which a count keeps none. Round r1226, item 6 (three reports): the first ones' offsets are
-    # known, and they are placed.
+    # known, and they are placed. Round r1227: in a recovery job's files too, where recovered had been refused.
     place = None if recovered is None else await _recovered_job(disk, volume, recovered)  # refused before the scan
     begin = int(start, 0) if isinstance(start, str) and start[:2].lower() == "0x" else int(start)
     states = None if resume is None else _resume_states(resume, encodings, begin)
@@ -11761,7 +11760,7 @@ async def cdexp_search_bytes(
     result.update(watch.waited())  # backlog item 20: a wait of STALL_SECONDS or more, even where the search finished
     if owners is not None and matches:  # (a count has none)
         result["owners"] = await _owners_of(disk, volume, owners, matches, room - _size(matches))
-    if place is not None and matches:
+    if place is not None and matches:  # (nor here)
         result["recovered"] = await _recovered_in(place, matches, room - _size(matches) - _size(result.get("owners"))
                                                   - 2000 - UNREAD_NOTE_ROOM)  # the summary itself
     if not (sum(searcher.counts.values()) if count_only else matches):
@@ -11770,9 +11769,14 @@ async def cdexp_search_bytes(
         result.update(await _recovered_hint(disk, volume, matches))
     if count_only:
         first = _counted_offsets(searcher)
+        offsets = first.get("first_offsets") or []
+        named = await _first_owners(disk, volume, owners, offsets, room - COUNT_ROOM) if owners is not None else {}
+        if place is not None:
+            named = await _first_recovered(place, named, offsets, room - COUNT_ROOM - _size(named))
+        elif offsets and (hint := await _recovered_hint(disk, volume, [{"offset": at} for at in offsets])):
+            named = {**named, **hint, "recovered_note": COUNT_RECOVERED_NOTE}
         return {**result, "count": sum(searcher.counts.values()), "counts": searcher.counts, **_by_pattern(searcher), **first,
-                **(await _first_owners(disk, volume, owners, first.get("first_offsets") or [], room - COUNT_ROOM)
-                   if owners is not None else {})}
+                **named}
     return {**result, "matches": matches}
 
 
@@ -11804,6 +11808,11 @@ SEARCH_COUNT_IGNORED_NOTE = ("owners names the file each match falls in, and non
 COUNT_ROOM = 4000  # what a count has beside what the page's room was measured for
 FIRST_MATCHES_NOTE = ("first_matches: the matches of first_offsets with the file each falls in. count_only names no other: search "
                       "without it for every match's file")
+COUNT_RECOVERED_NOTE = ("recovered_job is a finished recovery job of this disk (and volume) that this server started: "
+                        "cdexp_owner with recovered set to it names the recovered file at each of first_offsets, with no "
+                        "second search")
+COUNT_NOT_SHOWN_NOTE = ("placements_not_shown counts the last of first_matches, given without their recovered files to "
+                        "fit the page: cdexp_owner with recovered places them")
 
 
 async def _first_owners(disk: str, volume: str, owners: str, offsets: list[int], room: int) -> dict[str, Any]:
@@ -11819,6 +11828,24 @@ async def _first_owners(disk: str, volume: str, owners: str, offsets: list[int],
     if not any("owner" in match for match in placed):
         return {"owners": job}
     return {"owners": job, "first_matches": placed, "first_matches_note": FIRST_MATCHES_NOTE}
+
+
+async def _first_recovered(place: dict[str, Any], named: dict[str, Any], offsets: list[int], room: int) -> dict[str, Any]:
+    """Round r1227 (a count with recovered was refused, and the call made again): a count's recovered, the job's files that
+    hold its first matches, beside what owners named. The count stands whatever the job gives. The totals by file are
+    left out: over the first matches alone, they would read as the search's."""
+    if not offsets:
+        return named
+    placed = [dict(m) for m in named.get("first_matches") or [{"offset": at} for at in offsets]]
+    try:
+        found = await _recovered_in(place, placed, room - 2000 - UNREAD_NOTE_ROOM, COUNT_NOT_SHOWN_NOTE)
+    except (CdexpApiError, CdexpStartError, ToolError) as exc:
+        return {**named, "recovered_error": _describe(exc) if isinstance(exc, CdexpApiError) else _scrub(str(exc))}
+    return {**named, "recovered": {k: v for k, v in found.items() if k not in COUNT_BY_FILE},
+            "first_matches": placed, "first_matches_note": FIRST_MATCHES_NOTE}
+
+
+COUNT_BY_FILE = frozenset({"files_with_matches", "matches_by_file", "matches_by_file_note"})
 
 
 def _by_pattern(searcher: textutil.Searcher) -> dict[str, list[int]]:
