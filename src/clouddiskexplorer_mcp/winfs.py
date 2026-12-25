@@ -565,6 +565,48 @@ def _private_component(path: str, inside: bool, me: str, error: type) -> None:
         _k32.LocalFree(sd)
 
 
+def make_private(path: str, folder: bool) -> bool:
+    """privateroot.make_private, for a component _private_component has passed: where an entry of its access list gives any
+    account but this one, SYSTEM and Administrators anything, the list is replaced by the private one of what this server makes
+    (_descriptor), which inherits nothing. Whether it was."""
+    _declare_security()
+    dacl, sd = ctypes.c_void_p(), ctypes.c_void_p()
+    status = _advapi32.GetNamedSecurityInfoW(extended(path), 1, 0x4, None, None, ctypes.byref(dacl), None, ctypes.byref(sd))
+    if status != 0:
+        raise ctypes.WinError(status)
+    try:
+        if dacl and not _gives_others(dacl, TRUSTED_SIDS | _CREATORS | {user_sid()}):
+            return False
+    finally:
+        _k32.LocalFree(sd)
+    present, private, defaulted = wintypes.BOOL(), ctypes.c_void_p(), wintypes.BOOL()
+    if not _advapi32.GetSecurityDescriptorDacl(_descriptor(folder), ctypes.byref(present), ctypes.byref(private),
+                                               ctypes.byref(defaulted)) or not present.value or not private:
+        raise ctypes.WinError(ctypes.get_last_error())
+    # DACL_SECURITY_INFORMATION 4 | PROTECTED_DACL_SECURITY_INFORMATION 0x80000000
+    status = _advapi32.SetNamedSecurityInfoW(extended(path), 1, 0x80000004, None, None, private, None)
+    if status != 0:
+        raise ctypes.WinError(status)
+    return True
+
+
+def _gives_others(dacl: ctypes.c_void_p, trusted: frozenset[str]) -> bool:
+    """Whether an entry of this access list gives anything to an account that is not trusted; one that cannot be read does."""
+    info = (wintypes.DWORD * 3)()  # ACL_SIZE_INFORMATION
+    if not _advapi32.GetAclInformation(dacl, info, ctypes.sizeof(info), 2):
+        return True
+    for i in range(info[0]):
+        ace = ctypes.c_void_p()
+        if not _advapi32.GetAce(dacl, i, ctypes.byref(ace)):
+            return True
+        kind = ctypes.cast(ace, ctypes.POINTER(ctypes.c_ubyte))[0]
+        if kind == _ACCESS_DENIED:
+            continue
+        if kind != _ACCESS_ALLOWED or _sid_text(ctypes.c_void_p(ace.value + 8)) not in trusted:
+            return True
+    return False
+
+
 def _sid_text(sid: ctypes.c_void_p) -> str | None:
     text = wintypes.LPWSTR()
     if not sid or not _advapi32.ConvertSidToStringSidW(sid, ctypes.byref(text)):
@@ -599,6 +641,12 @@ def _declare_security() -> None:
     _advapi32.GetAclInformation.restype = wintypes.BOOL
     _advapi32.GetAce.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
     _advapi32.GetAce.restype = wintypes.BOOL
+    _advapi32.GetSecurityDescriptorDacl.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL),
+                                                    ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+    _advapi32.GetSecurityDescriptorDacl.restype = wintypes.BOOL
+    _advapi32.SetNamedSecurityInfoW.argtypes = [wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p,
+                                                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    _advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
     _k32.LocalFree.argtypes = [ctypes.c_void_p]
     _k32.LocalFree.restype = ctypes.c_void_p
     _security_declared = True

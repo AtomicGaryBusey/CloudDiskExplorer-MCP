@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from clouddiskexplorer_mcp import export
+from clouddiskexplorer_mcp import export, winfs
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only: the handle layer (winfs)")
 
@@ -140,7 +140,6 @@ def _trustees(sddl: str) -> tuple[str, set[str]]:
 
 
 def _private_to_this_user(trustees: set[str]) -> bool:
-    from clouddiskexplorer_mcp import winfs
     allowed = {winfs.user_sid(), "SY", "BA"}
     return bool(trustees) and trustees <= allowed and winfs.user_sid() in trustees
 
@@ -173,7 +172,6 @@ def test_a_file_made_by_handle_is_private(tmp_path):
 def test_a_log_made_by_append_is_private_by_its_own_list(tmp_path):
     # cdexp's review of its port of winfs (2026-12-04): a file open_append_at or open_append makes gets the private
     # list itself, not by inheritance; the folder here is the test's, whose list is not the private one.
-    from clouddiskexplorer_mcp import winfs
     folder = winfs.open_root(tmp_path)
     try:
         os.close(winfs.open_append_at(folder, "at.jsonl"))
@@ -188,7 +186,6 @@ def test_a_log_made_by_append_is_private_by_its_own_list(tmp_path):
 def test_a_name_beyond_the_basic_plane_is_made_whole(tmp_path):
     # cdexp's review of its port of winfs: the UNICODE_STRING's length counted characters, so an emoji's name was made
     # cut short. The name made must be exactly the one asked for.
-    from clouddiskexplorer_mcp import winfs
     name = "case-\U0001f600-\U0001f4be"
     folder = winfs.open_root(tmp_path)
     try:
@@ -248,3 +245,40 @@ def test_a_junction_on_the_path_is_refused(tmp_path):
         check(root, ["j"])
     with pytest.raises(NotPrivate, match="a reparse point"):
         check(root / "j")
+
+
+# -- a log that others can read (security review acf_cd5d8564, owner decision 2026-12-25) ------------------------------------------------
+
+def _grant(path, rights):
+    subprocess.run(["icacls", str(path), "/grant", f"*S-1-5-32-545:{rights}"], check=True, capture_output=True)  # Users
+
+
+@pytest.mark.parametrize("on", ["folder", "log", "both"])
+def test_a_log_that_others_can_read_is_made_private(tmp_path, on):
+    log = export.root_log(tmp_path)
+    export.append([log], [{"record": "x"}])
+    export.root_log(tmp_path)
+    export.log_was_shared(tmp_path)
+    (tmp_path / "other").mkdir()
+    for path, name in ((log.parent, "folder"), (log, "log"), (tmp_path / "other", "both")):
+        if on in (name, "both"):
+            _grant(path, "(R)")
+    other = _sddl(tmp_path / "other")
+    assert export.root_log(tmp_path) == log
+    assert _sddl(log.parent) == winfs.private_sddl(True) and _sddl(log) == winfs.private_sddl(False)
+    assert _sddl(tmp_path / "other") == other and log.read_text() == '{"record": "x"}\n'
+    assert export.log_was_shared(tmp_path)
+    export.root_log(tmp_path)
+    assert not export.log_was_shared(tmp_path)
+    export.append([log], [{"record": "y"}])
+
+
+def test_an_access_list_that_cannot_be_changed_refuses_the_export(tmp_path, monkeypatch):
+    export.root_log(tmp_path)
+
+    def no(*_a):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(winfs, "make_private", no)
+    with pytest.raises(export.ExportError, match="that cannot be changed"):
+        export.root_log(tmp_path)

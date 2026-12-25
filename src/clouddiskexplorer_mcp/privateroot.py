@@ -219,9 +219,13 @@ def _mac_grants(acl: int | None, path: Path, rights: tuple[int, ...] | None) -> 
 
 def make_private(path: Path) -> bool:
     """Take every other account's access from this folder or file of ours, which check() has passed: whether there was any
-    (owner decision 2026-12-25). NotPrivate where it cannot be taken. Windows is not done: False."""
+    (owner decision 2026-12-25). NotPrivate where it cannot be taken."""
     if sys.platform == "win32":
-        return False
+        from . import winfs
+        try:
+            return winfs.make_private(winfs.plain(path), path.is_dir())
+        except OSError as exc:
+            raise NotPrivate(f"{path}: another account can read it, and that cannot be changed ({exc.strerror})") from None
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError as exc:

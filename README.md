@@ -185,7 +185,7 @@ Each export folder holds:
 - `cdexp-manifest.csv`, cdexp's manifest: one row per file, with its hashes and timestamps;
 - `cdexp-mcp-provenance.jsonl`, the provenance log. It is created before cdexp starts, so an evidence file of
   that name gets a suffix. Each export also appends its records to `.cdexp-mcp/cdexp-mcp-provenance.jsonl`
-  in the root, where cdexp never writes, so that log traces every export. On macOS and Linux an export takes
+  in the root, where cdexp never writes, so that log traces every export. An export takes
   other accounts' access to that log away where it finds any, and says so.
 
 The log has these kinds of JSON line:
