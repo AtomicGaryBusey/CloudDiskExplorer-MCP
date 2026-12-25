@@ -37,7 +37,9 @@ OFFERED_SINCE |= {(kind, "clock_corrected"): "f4384b0b" for kind in CLOCK_KINDS}
 # Whole kinds only a cdexp with this commit has.
 NEWER_KIND = {"mft-search": "d47f30c2"}
 # Names and features a kind's help gives that only a cdexp with this commit has.
-NEWER_NAMES = {("mail", "mime_parts"): "66a77d68",
+NEWER_NAMES = {
+    ("fat-orphans", "unplaced_geometries"): "7bd57f33", ("fat-orphans", "data_start"): "7bd57f33",
+    ("clock-changes", "until_earlier_seconds"): "f48637d1", ("mail", "mime_parts"): "66a77d68",
                **{("explorer", name): "3093ff64" for name in ("used_estimate", "used_not_before", "used_not_after",
                                                               "used_basis")},
                **{("exif", name): "3093ff64" for name in ("copied", "copied_basis")},

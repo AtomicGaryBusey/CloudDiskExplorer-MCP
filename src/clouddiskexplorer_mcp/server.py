@@ -5549,7 +5549,7 @@ def _extensionless_capture(rows: list[Any]) -> bool:
 
 
 def _unplaced_row(row: Any) -> bool:
-    """A fat-orphans row of a directory that fits no known FAT geometry (cdexp f719cc7f, directory unplaced@BYTE): the
+    """A fat-orphans row of a directory that does not fit this volume's geometry (cdexp f719cc7f, directory unplaced@BYTE): the
     cluster numbers it records are not this volume's, so nothing can be read by them, and no call is built on it."""
     return isinstance(row, dict) and str(row.get("directory") or "").startswith("unplaced@")
 
@@ -9796,8 +9796,8 @@ RECOVERED_NOTE = ("each match lists the job's rows whose data covers its first b
 RECOVERED_RUNS_MAX = 4096  # runs of one row that are placed, as the range tools' runs allow
 RECOVERED_DIRS_NOTE = ("folders' own records (rows of kind dir) are not placed, since their size is not recorded: a "
                        "match in one lists none of these rows")
-RECOVERED_NO_GEOMETRY_NOTE = ("rows_of_no_known_geometry counts fat-orphans' files in directories that fit no known FAT "
-                              "geometry (directory unplaced@BYTE): they had data, but where it is cannot be told, so a "
+RECOVERED_NO_GEOMETRY_NOTE = ("rows_of_no_known_geometry counts fat-orphans' files in directories that do not fit this "
+                              "volume's geometry (directory unplaced@BYTE): they had data, but where it is cannot be told, so a "
                               "match in one lists none of these rows")
 RECOVERED_RUNS_NOTE = ("rows with more than 4096 data_runs are not placed: a match in one lists none of these rows "
                        "(cdexp_job_results gives their runs)")
@@ -32735,7 +32735,8 @@ _help_more("clock-changes", (  # cdexp 1b7f1faa and 80e908ff (round r1212, item 
 _help_more("clock-changes", (  # cdexp 5409e0e7 (round r1226: two agents' sessions disagreed with checked_times)
     " summary.sessions has one entry per boot, with the corrections logged in it. With clock-sessions-log-order they are "
     "in the order the logs' records have the boots, which is not always the order of their times: a boot on a wrong clock "
-    "is dated before or after its neighbours, and until, the next boot by its own clock, can be earlier than boot. "
+    "is dated before or after its neighbours, and until, the next boot by its own clock, can be earlier than boot (until_earlier_seconds, by how much, from cdexp "
+    "f48637d1). "
     "last_logged is the last time the session's records show. Without that feature the list is sorted by the boots' "
     "times and can give a session another's end. Either way, ask check_times which clock stamped a time; do not work it "
     "out from boot and until."))
@@ -32923,13 +32924,16 @@ _help_more("fat-orphans", (
     "on, partly overwritten, or have bytes its writer put after the end; one that does is not thereby whole in the "
     "middle. summary.files_not_ending_as_their_type counts the first."))
 _help_more("fat-orphans", (
-    "With fat-orphans-unplaced (cdexp f719cc7f+), directory unplaced@BYTE marks a directory in a free cluster that fits no "
-    "known FAT geometry (an earlier format's, or a directory's cluster copied there): a row for it, then one for each "
+    "With fat-orphans-unplaced (cdexp f719cc7f+), directory unplaced@BYTE marks a directory in a free cluster that does not fit "
+    "this volume's geometry (an earlier format's, or a directory's cluster copied there): a row for it, then one for each "
     "entry in that cluster, with names, sizes and times alone. Their first_cluster is the number recorded, not one of "
     "this volume's: nothing is read by it, so there is no hash and no place, and never read, hash, export or look up "
     "that cluster (cdexp_owner) for such a row. The directory's own data_offset is where its entries are, not a file. "
     "summary.unplaced_directories counts them (the first 4,096 are listed). Only the start of each free cluster is "
-    "looked at, so one that begins inside a cluster is not found."))
+    "looked at, so one that begins inside a cluster is not found. summary.unplaced_geometries (from cdexp 7bd57f33) lists "
+    "each cluster_size and data_start (a byte of this volume, which can be before it) that two or more such directories "
+    "agree on, with how many: an inference, to compare with a boot sector that check-disk names, and nothing is read by it. "
+    "[] says that none agree, as with one directory alone."))
 _help_more("check-disk", (
     "With check-disk-placed (cdexp f367459d+), placed says where a region lies in a FAT or exFAT file system the partition "
     "table does not list: that file system's offset, the region's bytes within its at:OFFSET:SIZE volume, and the areas "

@@ -427,7 +427,7 @@ async def test_an_unplaced_directorys_rows_carry_no_call_and_are_counted_apart(c
     assert found["matches"] and not any(m.get("recovered") for m in found["matches"])
     placed = next(v for v in found.values() if isinstance(v, dict) and "rows_read" in v)
     assert placed["rows_of_no_known_geometry"] == 1 and "rows_without_data" not in placed
-    with pytest.raises(Exception, match="no known geometry"):
+    with pytest.raises(Exception, match="geometry"):
         await call("cdexp_read_file", disk="orphans", volume="0", path=f"@{orphans[1] + 64}")
 
 
