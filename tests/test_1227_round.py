@@ -67,9 +67,9 @@ def test_a_long_package_list_is_cut_between_packages_the_named_ones_first():
     many = [f"lib{i:02} 1.{i}-2ubuntu3" for i in range(20)]
     cut = srv._installs_cut(_entry("apt-get install make gcc:i386 zz", *many, "gcc:i386 4.8", "make 3.81-8.2ubuntu3"))
     kept = cut["packages"].split(", ")
-    assert kept[0] == "make 3.81-8.2ubuntu3" and set(kept[1:]) < {*many, "gcc:i386 4.8"} and len(kept) > 3
-    assert kept[1:] == many[:len(kept) - 1] and cut["packages_left_out"] == 22 - len(kept)
-    assert len(cut["packages"]) <= srv.SYSTEM_PACKAGES_CHARS < len(cut["packages"]) + len(", " + many[len(kept) - 1])
+    assert kept[:2] == ["gcc:i386 4.8", "make 3.81-8.2ubuntu3"] and len(kept) > 3
+    assert kept[2:] == many[:len(kept) - 2] and cut["packages_left_out"] == 22 - len(kept)
+    assert len(cut["packages"]) <= srv.SYSTEM_PACKAGES_CHARS < len(cut["packages"]) + len(", " + many[len(kept) - 2])
     assert "cut]" not in cut["packages"] and list(cut)[:4] == ["time", "action", "commandline", "packages"]
 
 

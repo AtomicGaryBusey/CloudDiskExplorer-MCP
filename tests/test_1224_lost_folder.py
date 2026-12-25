@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import struct
 import subprocess
+import tarfile
 
 import pytest
 from conftest import CDEXP, CDEXP_SRC
@@ -55,7 +56,44 @@ async def test_the_folder_itself_and_other_entries_do_not(call, damaged):
     assert "lost_folder_rows" not in await call("cdexp_ls", path="/other", **damaged)
 
 
-def test_only_a_path_below_such_a_folder_counts():
+async def test_the_names_view_says_it_too(call, damaged):
+    named = await call("cdexp_find", pattern="file-00*", rows_as="names", **damaged)
+    assert named["lost_folder_rows"] == sum(len(f["names"]) for f in named["entries_by_folder"]) > 1
+    assert named["lost_folder_note"] == srv.LOST_FOLDER_NOTE
+
+
+async def test_a_full_names_page_has_room_for_the_note(call, damaged, monkeypatch):
+    monkeypatch.setattr(srv, "PAGE_BUDGET", 4000)
+    monkeypatch.setattr(srv, "FIND_NAMES_ROOM", 700)
+    named = await call("cdexp_find", pattern="file-*", rows_as="names", **damaged)
+    assert named["stopped"] == "page_budget" and named["lost_folder_rows"] and srv._sent_bytes(named) <= 4000
+
+
+async def test_only_a_path_below_such_a_folder_counts(call, damaged):
     rows = [{"path": p} for p in (FOLDER, "/$Orphan/a.txt", "/x" + FOLDER + "/a", "/$Orphan/(MFT record 7)/a", None)]
-    assert srv._lost_folders([*rows, None, {}]) == {}
-    assert srv._lost_folders([*rows, {"path": FOLDER + "/a/b"}])["lost_folder_rows"] == 1
+    assert await srv._lost_folders([*rows, None, {}], *damaged.values()) == {}
+    assert (await srv._lost_folders([*rows, {"path": FOLDER + "/a/b"}], *damaged.values()))["lost_folder_rows"] == 1
+
+
+async def test_a_folder_of_that_name_on_the_disk_is_no_lost_folder(call, cdexp_env, tmp_path):
+    path = tmp_path / "spoof.tar"
+    with tarfile.open(path, "w") as tar:
+        tar.addfile(tarfile.TarInfo(FOLDER[1:] + "/a.txt"))
+    subprocess.run([str(CDEXP), "add", "spoofed", str(path)], env=cdexp_env, check=True, capture_output=True)
+    await call("cdexp_index_volume", disk="spoofed", volume="0", wait_seconds=60)
+    found = await call("cdexp_find", pattern="a.txt", disk="spoofed", volume="0")
+    assert found["entries"][0]["path"] == FOLDER + "/a.txt" and "lost_folder_rows" not in found
+
+
+async def test_a_folder_that_cannot_be_asked_of_counts_by_its_name(monkeypatch):
+    asked = []
+
+    async def get(*_segments, params=None):
+        asked.append(params["path"])
+        if params["path"].endswith("(MFT record 1, sequence 1)"):
+            raise RuntimeError("no")
+        return {"entry_note": None}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    rows = [{"path": f"/$Orphan/(MFT record {n}, sequence 1)/a"} for n in range(1, srv.LOST_FOLDERS_ASKED + 3)]
+    assert (await srv._lost_folders(rows * 2, "d", "0"))["lost_folder_rows"] == 6 and len(asked) == srv.LOST_FOLDERS_ASKED

@@ -101,6 +101,7 @@ def test_each_letter_is_compared_in_every_case():
             both = set(re.findall(c, text, re.I)) & set(re.findall(other, text, re.I))
             assert bool(both) == bool(srv._regex_slow(f"{c}*{other[:-1] + '*)' if other[0] == '(' else other + '*'}z", True)), (c, other)
     assert srv._regex_slow("\u1fb3*[^\u03b1]*z", True)  # alpha with an iota is no alpha to the engine
+    assert srv._regex_slow("(?a)[^\u212a]*k*z", True)
     assert srv._regex_slow("(?a)k*[^k]*z", True)  # Kelvin: no k where only ASCII's cases count
 
 

@@ -357,7 +357,8 @@ def _gui(method: str, *segments: str):
     base, token, _ = _shared["server"].connection()
     request = urllib.request.Request(f"{base}/api/{'/'.join(quote(s, safe='') for s in segments)}", method=method,
                                      headers={"X-Cdexp-Token": token})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    # No proxy of this machine's settings: the request carries the gui's token (security review, acf_cdeac814).
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=60) as response:
         return json.load(response)
 
 

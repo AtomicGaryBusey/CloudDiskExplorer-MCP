@@ -286,7 +286,7 @@ secrets in the vault. This needs macOS with someone logged in.
   person's to remove.
 - **Lifecycle.** The server stops its cdexp gui when stdin closes, and on SIGTERM, SIGHUP or SIGINT. With
   cdexp ff519d1 or later it also stops when the server is killed outright, because cdexp watches a pipe
-  only the server holds. Job IDs (`308412345-3`) name the cdexp process that ran them, so an ID from before a
+  only the server holds. Job IDs (`308412345123456-3`) name the cdexp process that ran them, so an ID from before a
   restart, of cdexp or of this server, is refused instead of naming a different job. If cdexp itself exits, the next call starts it again:
   its jobs' results are gone, and `cdexp_list_jobs` and `cdexp_flagged` name them under `lost_jobs`.
 
@@ -545,7 +545,7 @@ It was last checked against cdexp `8302027`.
 ## Changes that break older callers
 
 - `include_deleted` (true/false) became `deleted`: `include`, `exclude` or `only`.
-- Job IDs are `GENERATION-ID` strings such as `308412345-3`, not cdexp's bare numbers.
+- Job IDs are `GENERATION-ID` strings such as `308412345123456-3`, not cdexp's bare numbers.
 - `cdexp_search_file` reports `stopped` (`max_matches` or `scan_max_bytes`) and `reached_end` instead of
   `complete`.
 - `cdexp_read_files` and `cdexp_hash_files` give `next_index` to resume, and `not_read`/`not_hashed` is

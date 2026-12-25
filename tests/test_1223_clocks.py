@@ -414,7 +414,7 @@ def test_cdexp_says_these_words_of_a_source_it_does_not_keep():
     assert srv.DIFF_NOT_KEPT_MARK in conftest.cdexp_ops_text()
 
 
-def _gate(monkeypatch, runs, tables, lacking=(), sides=10 * GIB, closed=()):
+def _gate(monkeypatch, runs, tables, lacking=(), sides=10 * GIB, closed=(), jobs=None):
     """_diff_hash_refusal with both sides `sides` bytes over a network, and these finished jobs' tables."""
     async def size(_d, _v):
         return sides
@@ -435,6 +435,8 @@ def _gate(monkeypatch, runs, tables, lacking=(), sides=10 * GIB, closed=()):
         return job_id.partition("-")[2]
 
     async def get(*segments, params=None):
+        if segments == ("jobs",):
+            return ([{"id": run[0].partition("-")[2], "started": 100.0} for run in runs] if jobs is None else jobs), {}
         rows, summary = tables[segments[1]]
         return {"total": len(rows), "rows": rows[params["offset"]:params["offset"] + params["limit"]],
                 "summary": summary}, {}

@@ -50,6 +50,7 @@ def _network(monkeypatch, results: dict[int, list[dict]], jobs: list[dict] | Non
     """cdexp_network's cdexp: finished evtx jobs by number, each with its rows, started here with options ({}); what
     was read of them is returned."""
     volume = Volume(entries=entries, files=[LOG])
+    monkeypatch.setattr(srv, "_address_rows_seen", {})  # other jobs, under the same numbers
     read: list[tuple] = []
 
     async def get(*segments, params=None):
@@ -171,6 +172,7 @@ async def test_rows_past_the_first_page_and_past_the_limit(call, monkeypatch):
     _network(monkeypatch, {1: ROWS[:1] + rows})
     out = await call("cdexp_network", disk="pc", volume="2")
     assert out["address_events"][0]["events"] == 1 and "address_events_partial" in out
+    _network(monkeypatch, {1: ROWS[:1] + rows})
     monkeypatch.setattr(srv, "ROW_COUNTS_SECONDS", -1)
     assert "address_events" not in await call("cdexp_network", disk="pc", volume="2")
 

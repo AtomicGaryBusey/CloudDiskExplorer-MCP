@@ -30,6 +30,7 @@ import inspect
 import ipaddress
 import itertools
 import json
+import math
 import os
 import stat
 import sys
@@ -426,7 +427,7 @@ WaitSeconds = Annotated[float, Field(ge=0, le=WAIT_MAX, description=(
     "Wait up to this long (at most 300 s) for the job to finish before answering. While waiting, progress is "
     "sent every 5 s, which keeps a client that resets its timeout on progress waiting (Claude Code waits); a "
     "client that stops every call at 60 s whatever the progress needs 50 or less, then cdexp_job_status"))]
-JobId = Annotated[str, Field(description='A job ID as this server returned it, for example "308412345-3"')]
+JobId = Annotated[str, Field(description='A job ID as this server returned it, for example "308412345123456-3"')]
 
 server_process = CdexpServer()
 client = CdexpClient(server_process)
@@ -2063,7 +2064,7 @@ async def _follow_index(job_id: str) -> None:
 async def _job_in(job_id: str) -> str:
     generation, sep, number = str(job_id).strip().partition("-")
     if not sep or not generation.isdigit() or not number:
-        raise ToolError(f"not a job ID from this server: {job_id!r} (they look like 308412345-3)")
+        raise ToolError(f"not a job ID from this server: {job_id!r} (they look like 308412345123456-3)")
     if int(generation) != await client.generation():
         raise _job_lost(job_id)
     return JobNumber(number, int(generation))
@@ -3988,7 +3989,7 @@ async def cdexp_ls(
     await _journal_look(disk, volume)
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
            "total": total, **counted, **stop, "next_offset": next_offset, "entries": page, **_mail_note(rows),
-           **_shared_inodes(shown), **_deleted_types(shown), **_lost_folders(shown), **await _xfs_slack(shown, disk, volume),
+           **_shared_inodes(shown), **_deleted_types(shown), **await _lost_folders(shown, disk, volume), **await _xfs_slack(shown, disk, volume),
            **await _exfat_unchecked(shown, disk, volume),  # backlog item 88
            **await _burn_note_at(rows, disk, volume), **await _udf_folder_pointer(disk, volume, shown),
            **await _ext_slack_pointer(disk, volume, path, shown), **await _archive_pointer(disk, volume, path, shown),
@@ -4557,7 +4558,9 @@ _exfat_bitmap: dict[tuple[Any, str, str], bool] = {}  # (generation, disk, volum
 
 # cdexp 1ffd1ab6 (feature ntfs-damaged-records): what names a folder whose own MFT record is lost as its folder is listed
 # under this placeholder. The placeholder's own entry_note says so; an entry below it, found by a search, did not.
-LOST_FOLDER = re.compile(r"/\$Orphan/\(MFT record [0-9]+, sequence [0-9]+\)/")
+LOST_FOLDER = re.compile(r"(/\$Orphan/\(MFT record [0-9]+, sequence [0-9]+\))/")
+LOST_FOLDER_MARK = "a folder whose MFT record "  # cdexp's own note on such a folder begins so
+LOST_FOLDERS_ASKED = 8
 LOST_FOLDER_NOTE = ("lost_folder_rows counts the entries here under a folder that cdexp calls \"(MFT record N, sequence M)\", in "
                     "/$Orphan: that folder's own MFT record is damaged, so its real name and where it was are not known, and "
                     "the path is cdexp's, not one the volume gives. An entry there is live unless its deleted is true: "
@@ -4565,9 +4568,20 @@ LOST_FOLDER_NOTE = ("lost_folder_rows counts the entries here under a folder tha
                     "missing from the index: a file not found on this volume may have been there")
 
 
-def _lost_folders(rows: list[Any]) -> dict[str, Any]:
-    """lost_folder_rows and its note, for entries under a folder whose MFT record is lost; {} without any."""
-    n = sum(1 for r in rows if isinstance(r, dict) and isinstance(r.get("path"), str) and LOST_FOLDER.match(r["path"]))
+async def _lost_folders(rows: list[Any], disk: Any, volume: Any) -> dict[str, Any]:
+    """lost_folder_rows and its note, for entries under a folder whose MFT record is lost; {} without any. A folder on the
+    disk can have such a name (security review, acf_1ee04f3c), so cdexp's own note on the folder decides; one that cannot be
+    asked of, or past LOST_FOLDERS_ASKED, counts by its name."""
+    under = Counter(found[1] for r in rows if isinstance(r, dict) and isinstance(r.get("path"), str)
+                    and (found := LOST_FOLDER.match(r["path"])))
+    for folder in list(under)[:LOST_FOLDERS_ASKED]:
+        try:
+            entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": folder})
+            if not str(entry.get("entry_note") or "").startswith(LOST_FOLDER_MARK):
+                del under[folder]
+        except Exception:  # noqa: BLE001 - not known: the note is given
+            continue
+    n = sum(under.values())
     return {"lost_folder_rows": n, "lost_folder_note": LOST_FOLDER_NOTE} if n else {}
 
 
@@ -7735,7 +7749,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
         if await _stat_gaps(disk, began) else {}  # backlog item 50
     exfat = await _exfat_unchecked([entry], disk, volume)  # backlog item 88
     udf = await _udf_folder_pointer(disk, volume, [entry])  # round r1204, item 7
-    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, **_deleted_types([entry]), **_lost_folders([entry]),
+    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, **_deleted_types([entry]), **await _lost_folders([entry], disk, volume),
                       "entry": _writer_first(entry), **udf})
 
 
@@ -8661,9 +8675,10 @@ async def cdexp_find(
         result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))
     if rows_as == "names":
         asked = rows[offset:] if limit == FIND_DEFAULT else rows[offset:offset + limit]
-        by_name, taken = _names_by_folder(asked, PAGE_BUDGET - _sent_bytes(result) - FIND_NAMES_ROOM)
+        by_name, taken = _names_by_folder(asked, PAGE_BUDGET - _sent_bytes(result) - FIND_NAMES_ROOM - len(LOST_FOLDER_NOTE))
         end = offset + taken
-        return {**result, **({"stopped": "page_budget"} if taken < len(asked) else {}), "offset": offset,
+        return {**result, **await _lost_folders(asked[:taken], disk, volume),
+                **({"stopped": "page_budget"} if taken < len(asked) else {}), "offset": offset,
                 "next_offset": end if end < len(rows) else None, "entries_by_folder_note": FIND_NAMES_NOTE,
                 "entries_by_folder": by_name}
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
@@ -8676,7 +8691,7 @@ async def cdexp_find(
     result.update(_defender_kept(page))  # review of 9ea2e5c (P4): a default find is flooded by the store too
     result.update(_shared_inodes(rows[offset:offset + len(page)]))  # backlog item 55
     result.update(_deleted_types(rows[offset:offset + len(page)]))
-    result.update(_lost_folders(rows[offset:offset + len(page)]))
+    result.update(await _lost_folders(rows[offset:offset + len(page)], disk, volume))
     result.update(await _exfat_unchecked(rows[offset:offset + len(page)], disk, volume))  # backlog item 88
     return _entries_as_table({**result, "offset": offset, "next_offset": next_offset, "entries": page},
                              rows_as == "table")
@@ -13953,7 +13968,9 @@ async def cdexp_hash_ranges(
         placeholder = {**head, "offset": start or 0, "length": length or 0, "bytes": length or 0, "md5": "0" * 32,
                        "sha1": "0" * 40, "sha256": "0" * 64}
         results.append(placeholder)
+        blank.append(i)  # its bytes can all be zero: that is said beside the items (security review, acf_4edf5a97)
         too_big = _sent_bytes(result()) > RANGES_ROOM
+        blank.pop()
         results.pop()
         if too_big:
             stopped = "page_budget"
@@ -15189,7 +15206,7 @@ def _installs_cut(entry: dict[str, Any]) -> dict[str, Any]:
     out = {**entry, **({"commandline": _cut_middle(command, SYSTEM_COMMAND_CHARS)} if isinstance(command, str) else {})}
     if not isinstance(packages, str) or len(packages) <= SYSTEM_PACKAGES_CHARS:
         return out
-    named = set(command.split()) if isinstance(command, str) else set()
+    named = {word.split(":")[0] for word in command.split()} if isinstance(command, str) else set()  # libc6:i386 too
     every = sorted(packages.split(", "), key=lambda p: p.split(" ")[0].split(":")[0] not in named)
     kept = [_cut_middle(every[0], SYSTEM_PACKAGES_CHARS)]
     for package in every[1:]:
@@ -15416,10 +15433,10 @@ def _moved_places(clock_times: Any, name: str, now: dict[str, str | int]) -> Non
 def _newest_first(data: dict[str, Any]) -> None:
     """Each finding's timed lists (USB_TIMES), newest first, before a page's cut keeps their start; entries with no time
     last. The sort is stable: cdexp's order where times are equal."""
-    def latest(entry: Any, keys: frozenset[str]) -> int:
+    def latest(entry: Any, keys: frozenset[str]) -> float:
         times = [int(entry[k]) for k in keys if _is_ns(entry.get(k)) and entry.get(k) is not None] \
             if isinstance(entry, dict) else []
-        return max(times, default=0)
+        return max(times, default=-math.inf)  # a time before 1970 is below 0, and still a time
 
     for finding in data.get("found") or []:
         for name, keys in USB_TIMES.items():
@@ -15600,24 +15617,36 @@ def _event_address(row: dict[str, Any]) -> tuple[str, str | None] | None:
     return None if address.is_unspecified else (str(address), mac)
 
 
+# Security review, acf_79cd6dc4: each status of a finished job read all its rows again for these. The rows found and the place
+# reached are kept for each job (as cdexp gave them: they are scrubbed where they are shown), and a later call goes on from there.
+_address_rows_seen: dict[str, tuple[tuple[dict[str, Any], ...], int, bool]] = {}  # job ID -> (rows, rows read, to the end)
+ADDRESS_JOBS_KEPT = 16
+ADDRESS_ROW_FIELDS = ("data", "event_id", "provider", "file", "time_created")
+
+
 async def _address_job_rows(job_id: str) -> tuple[list[dict[str, Any]], bool]:
     """A finished evtx job's _address_row rows, and whether every row of it was read (at most JOB_ROWS_READ_MAX, within
-    ROW_COUNTS_SECONDS)."""
+    ROW_COUNTS_SECONDS a call)."""
     held = _row_counts_cache.get((await client.generation(), job_id))
     if held is not None and held[1] and not held[0].get("address_rows"):
         return [], True  # counted already: none
     number = await _job_in(job_id)
     deadline = time.monotonic() + ROW_COUNTS_SECONDS
-    found: list[dict[str, Any]] = []
-    read = 0
-    while read < JOB_ROWS_READ_MAX and time.monotonic() < deadline:
+    before, read, ended = _address_rows_seen.get(job_id, ((), 0, False))
+    found = list(before)
+    while not ended and read < JOB_ROWS_READ_MAX and time.monotonic() < deadline:
         page, _ = await client.get("jobs", number, "result", params={"offset": read, "limit": RESULT_MAX})
         rows = page.get("rows") or []
-        found += filter(_address_row, rows)
+        found += [{k: row.get(k) for k in ADDRESS_ROW_FIELDS} for row in rows if _address_row(row)]
         read += len(rows)
-        if not rows or read >= page["total"]:
-            return found, read >= page["total"]
-    return found, False
+        if read >= page["total"]:
+            ended = True
+        elif not rows:
+            return found, False
+        _address_rows_seen[job_id] = (tuple(found), read, ended)
+        while len(_address_rows_seen) > ADDRESS_JOBS_KEPT:
+            del _address_rows_seen[next(iter(_address_rows_seen))]
+    return found, ended
 
 
 async def _address_groups(job_id: str, limited: bool) -> dict[str, Any]:
@@ -17749,10 +17778,9 @@ def _messages_call(job_id: Any, asked: dict[str, Any], shown: list[Any]) -> dict
     repeats = len(texts) - len(set(texts))
     if repeats < COLLAPSE_REPEATS_MIN:
         return {}
-    return {"messages_call": {"tool": "cdexp_job_results", "arguments": {
-                "job_id": job_id, **({"where": asked["where"]} if asked.get("where") else {}), "distinct": "message",
-                "numbers_alike": True}},
-            "messages_note": MESSAGES_NOTE.format(n=repeats)}
+    return _call_told("messages_call", {"tool": "cdexp_job_results", "arguments": {
+        "job_id": job_id, **({"where": asked["where"]} if asked.get("where") else {}), "distinct": "message",
+        "numbers_alike": True}}, {"messages_note": MESSAGES_NOTE.format(n=repeats)})
 
 
 async def _collapse_call(job_id: Any, shown: list[Any]) -> dict[str, Any]:
@@ -20876,17 +20904,31 @@ def _estimate_read(rows: list[Any], summary: Any, cap: Any, into: bool) -> int |
     return None
 
 
+def _indexes_stand(listed: list[Any], number: str, sides: list[tuple[Any, Any]]) -> bool:
+    """Whether no index of these volumes was built, or is being built, since the job of this number began: its figures are of
+    the indexes it read (security review, acf_920e6326). False too where the job's start is not known."""
+    began = next((_number(job.get("started")) for job in listed if isinstance(job, dict) and str(job.get("id")) == str(number)), None)
+    if began is None or any(_index_newest.get(side, 0) >= began for side in sides):
+        return False
+    return not any(isinstance(job, dict) and job.get("kind") == "index" and (job.get("disk"), job.get("volume")) in sides
+                   and (_number(job.get("finished")) or began) >= began for job in listed)
+
+
 async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tuple[str, int] | None:
     """(job, bytes) of the newest finished hash_estimate job of this same diff that bounds what it reads, or None."""
     try:
         if not await _declared(DIFF_ESTIMATE_FEATURE):
             return None
         asked, cap = _diff_asks(options), options.get("hash_max_size")
+        sides = [(disk, volume), (options.get("other_disk") or disk, options.get("other_volume") or volume)]
+        listed, _ = await client.get("jobs")
         jobs = [run[0] for run in await _runs_known() if run[1:4] == (disk, volume, "diff") and run[5] == "done"
                 and isinstance(run[4], dict) and run[4].get("hash_estimate") is True and _diff_asks(run[4]) == asked
                 and _open_run(run[0]) is not None]
         for job_id in sorted(jobs, key=_job_order, reverse=True):
             number = await _job_in(job_id)
+            if not _indexes_stand(listed, number, sides):
+                continue
             page, _ = await client.get("jobs", number, "result", params={"offset": 0, "limit": 1})
             last, _ = await client.get("jobs", number, "result", params={
                 "offset": max(0, page["total"] - DIFF_ESTIMATE_LIMITS), "limit": DIFF_ESTIMATE_LIMITS})
@@ -27811,7 +27853,7 @@ def _window_counts(job_id: Any, asked: dict[str, Any], matched: Any, rows: list[
                                                          **({"rows_from": rows_from} if rows_from else {})}}
              for column in ("uid", "parent_dir")
              if column not in where and len({str(r.get(column)) for r in rows if isinstance(r, dict)}) > 1]
-    return {"window_counts": calls, "window_counts_note": WINDOW_COUNTS_NOTE} if calls else {}
+    return _call_told("window_counts", calls, {"window_counts_note": WINDOW_COUNTS_NOTE}) if calls else {}
 
 
 def _ext_shares(rows: list[Any]) -> dict[str, Any]:
@@ -30260,7 +30302,7 @@ async def cdexp_job_results(
             # their offsets were another where's next_offset or a guess within a narrowed where, and every log asked
             # for the offset to apply to the matches. It does, as in round r1104, and says first what it skipped.
             skipped = {"skipped_matches": offset, "offset_where_note": OFFSET_WHERE_NOTE.format(offset=offset),
-                       "skipped_call": _skipped_call(job_id, asked, offset, rows_from, max_cell_chars)}
+                       **_call_told("skipped_call", _skipped_call(job_id, asked, offset, rows_from, max_cell_chars), {})}
     if scan:
         # Only the page's matches are kept (the others counted), and matching runs in a thread, within a time bound.
         found = _Matched(0 if count_only else offset, 0 if count_only else offset + limit,
@@ -30475,7 +30517,7 @@ async def cdexp_job_results(
         rows, common_mac = _fold_mac(rows)
         extra.update(common_mac)
     asked_rows = len(rows)
-    fit_budget = PAGE_BUDGET - _sent_bytes(asked) - NEXT_PAGE_ROOM  # round r1113, item 6: room for next_page
+    fit_budget = PAGE_BUDGET - min(_sent_bytes(asked), NEXT_PAGE_MAX) - NEXT_PAGE_ROOM  # round r1113, item 6: room for next_page
     # Round r1110c, item 1: two of three runs read a clock-changes job only through this page (unread_jobs leads here,
     # not to the status), and never saw large_jumps with each change's process. The job's row counts (as its status
     # gives them, ROW_COUNTS_TOP) come first on its first page, with room kept for them.
@@ -31270,6 +31312,21 @@ JOINED_CALL_NOTE = ("where_joined_call is this call with that test in items: eve
                     "none does)")
 
 
+# Security review, acf_a5f12f5d and acf_8ade67b6: a ready call repeats this call's where and items, and long ones took the page
+# past PAGE_BUDGET. Past these many bytes a call is not repeated: its name is given instead.
+READY_CALL_MAX = 2000
+NEXT_PAGE_MAX = 8000
+CALLS_LEFT_OUT_NOTE = "too long to repeat here: this call's own where, items and columns are over {n} bytes"
+NEXT_PAGE_LONG_NOTE = ("next_page is left out, as this call's where, items and columns are over {n} bytes: give this call again with "
+                       "{at} {value}")
+
+
+def _call_told(name: str, call: Any, more: dict[str, Any]) -> dict[str, Any]:
+    """A ready call under its name, with its notes (more); where it is over READY_CALL_MAX, NAME_left_out in its place."""
+    return {name: call, **more} if _sent_bytes(call) <= READY_CALL_MAX else {
+        f"{name}_left_out": CALLS_LEFT_OUT_NOTE.format(n=READY_CALL_MAX)}
+
+
 def _joined_call(job_id: str, analysis: Any, asked: dict[str, Any], limit: int, max_cell_chars: Any,
                  known: Iterable[str]) -> dict[str, Any]:
     """The call whose items hold what this one's where tested on a joined column, from the agent's own arguments alone."""
@@ -31286,8 +31343,8 @@ def _joined_call(job_id: str, analysis: Any, asked: dict[str, Any], limit: int, 
                  **({"limit": limit} if limit != RESULT_DEFAULT else {}),
                  **({"max_cell_chars": max_cell_chars} if max_cell_chars is not None else {}),
                  **({"rows_as": "table"} if asked.get("rows_as") == "table" else {})}
-    return {"where_joined_call": {"tool": "cdexp_job_results", "arguments": json.loads(json.dumps(arguments))},
-            "where_joined_call_note": JOINED_CALL_NOTE}
+    return _call_told("where_joined_call", {"tool": "cdexp_job_results", "arguments": json.loads(json.dumps(arguments))},
+                      {"where_joined_call_note": JOINED_CALL_NOTE})
 
 
 def _joined_where(analysis: Any, where: dict[str, Any] | None, left_out: bool = True) -> dict[str, Any]:
@@ -31355,8 +31412,8 @@ def _names_call(job_id: str, asked: dict[str, Any], cut: list[dict[str, Any]], o
                                  **({"rows_from": rows_from} if rows_from else {}),
                                  "offset": offset + min(at), "limit": max(at) - min(at) + 1,
                                  "columns": ["names_outside_bin"]}
-    return {"names_outside_bin_call": {"tool": "cdexp_job_results", "arguments": arguments},
-            "names_outside_bin_call_note": NAMES_CALL_NOTE}
+    return _call_told("names_outside_bin_call", {"tool": "cdexp_job_results", "arguments": arguments},
+                      {"names_outside_bin_call_note": NAMES_CALL_NOTE})
 
 
 def _next_page(job_id: str, asked: dict[str, Any], next_offset: Any, next_rows_from: Any, rows_from: int, limit: int,
@@ -31384,6 +31441,9 @@ def _next_page(job_id: str, asked: dict[str, Any], next_offset: Any, next_rows_f
         arguments["rows_from"] = next_rows_from
     else:
         return {}
+    if _sent_bytes(arguments) > NEXT_PAGE_MAX:
+        at = "offset" if "offset" in arguments else "rows_from"
+        return {"next_page_note": NEXT_PAGE_LONG_NOTE.format(n=NEXT_PAGE_MAX, at=at, value=arguments[at])}
     return {"next_page": arguments, "next_page_note": NEXT_PAGE_NOTE}
 
 
@@ -33414,11 +33474,11 @@ def _stop_signals() -> list[int]:
 
 
 def _first_generation() -> int:
-    """Where this server's count of cdexp guis starts: tenths of a second since 2026, so that each server's job IDs are
-    past those of the one before (it counts one for each cdexp gui, and none starts in a tenth). A random start could
-    fall on them, one time in some 1,000,000; it is kept for a clock set before 2026."""
-    since = int((time.time() - 1767225600) * 10)
-    return since if since > 0 else random.randrange(1000, 1000000)
+    """Where this server's count of cdexp guis starts: tenths of a second since 2026, then six random digits. So each server's
+    job IDs are past those of the one before (it counts one for each cdexp gui), and two servers started in one tenth of a
+    second do not give the same IDs (security review, acf_acfabb6a: one's job ID was then taken for the other's). A clock set
+    before 2026 leaves the random part alone."""
+    return max(0, int((time.time() - 1767225600) * 10)) * 1_000_000 + random.randrange(1000, 1_000_000)
 
 
 def main() -> None:
