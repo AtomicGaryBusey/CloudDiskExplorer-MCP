@@ -77,6 +77,36 @@ async def test_what_is_refused_makes_nothing(call, indexed_ntfs, root, monkeypat
     assert not [p for p in root.rglob("*") if p.is_file()]
 
 
+async def test_a_job_with_no_csv_names_the_call_that_reads_it_whole(call, indexed_ntfs, root):
+    job_id = (await _job(call, indexed_ntfs, "check-volume"))["id"]
+    with pytest.raises(ToolFailed) as failed:
+        await call("cdexp_export_results", job_id=f" {job_id} ", purpose="test")
+    said = str(failed.value)
+    arguments = json.loads(said[said.index("cdexp_job_result_text ") + 22:said.index(", then again")])
+    assert arguments == {"job_id": job_id, "format": "txt"} and "next_offset" in said
+    text = await call("cdexp_job_result_text", **arguments)
+    assert text["bytes"] > 0 and text["truncated"] is False
+
+
+@pytest.mark.parametrize("formats, first", [
+    (["json", "txt"], "txt"), (["json"], "json"), (["bodyfile"], "bodyfile"), (["html"], None), ([], None), (None, None), ("txt", None), (7, None)])
+def test_the_format_named_is_one_that_the_job_has(formats, first):
+    said = srv._whole_as_text("1-2", {"result": {"formats": formats}})
+    assert (f'"format": "{first}"' in said) if first else said == ""
+    assert srv._whole_as_text("1-2", {"result": None}) == srv._whole_as_text("1-2", {}) == ""
+
+
+async def test_another_refusal_names_no_such_call(call, indexed_ntfs, root, monkeypatch):
+    checked = (await _job(call, indexed_ntfs, "check-volume"))["id"]
+
+    async def refused(*args, **kwargs):
+        raise srv.CdexpApiError(409, "not_ready", "the job has no result yet")
+    monkeypatch.setattr(srv.client, "post", refused)
+    with pytest.raises(ToolFailed) as failed:
+        await call("cdexp_export_results", job_id=checked, purpose="test")
+    assert "no result yet" in str(failed.value) and "cdexp_job_result_text" not in str(failed.value)
+
+
 async def test_nothing_is_overwritten(call, indexed_ntfs, root):
     job = (await _job(call, indexed_ntfs))["id"]
     first = await call("cdexp_export_results", job_id=job, purpose="test", folder="same", name="all.csv")

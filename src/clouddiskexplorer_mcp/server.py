@@ -22300,6 +22300,18 @@ class _CsvRows:
         return max(0, self.lines + self.open - 1)
 
 
+def _whole_as_text(job_id: str, job: dict[str, Any]) -> str:
+    """For a job with no csv: the call that reads its whole result, in the first of its formats that is text to read."""
+    result = job.get("result")
+    formats = result.get("formats") if isinstance(result, dict) else None
+    known = [f for f in ("txt", "json", "bodyfile") if isinstance(formats, list) and f in formats]
+    if not known:
+        return ""
+    call = json.dumps({"job_id": str(job_id).strip(), "format": known[0]})
+    return (f". Only csv is saved here. To read the whole result: cdexp_job_result_text {call}, then again with offset set "
+            "to each next_offset until that is null")
+
+
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
                                       open_world_hint=True))
 @cdexp_errors
@@ -22342,7 +22354,8 @@ async def cdexp_export_results(
     try:
         ticket = _ticket(await client.post("jobs", number, "result-ticket", body={"format": "csv"}))
     except CdexpApiError as exc:
-        raise ToolError(await _why_no_result(job_id, exc)) from None
+        raise ToolError(await _why_no_result(job_id, exc) + (_whole_as_text(job_id, job) if exc.code == "bad_format" else "")
+                        ) from None
     rows = _count_of(job.get("result"), "rows")
     partial = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE} if _partial(job) else {}
     noted = {**partial, **_read_failures(job, None), **await _no_rows_text(job)}

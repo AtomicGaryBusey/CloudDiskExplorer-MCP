@@ -6860,3 +6860,5 @@ export roots) brought up to date.
 - **The live tests behind a changed cdexp have a Windows form (2026-12-24; tests only).** tests/test_1224_kept_live.py and tests/test_1224_live_source.py (2 cases each) were skipped on Windows, since the cdexp they start was a `#!` script. conftest's
   `cdexp_wrapper` writes a .cmd there, as other tests do. Run on macOS, and on Windows x64
   (4 passed, no process left), where they still skipped until conftest's default for cdexp's Python ended in `.exe`.
+- **A job with no CSV names the call that reads it whole (2026-12-24, from the round on mcp-stable-20261224c).** cdexp_export_results refused a diff or a check report with the job's formats alone. The refusal now ends with the ready cdexp_job_result_text call
+  (the job's ID and its first format of txt, json, bodyfile), and says to go on from each next_offset. Any other refusal is as before. Tests: tests/test_1224_export_results.py (8 mutants, all caught). Not done: a diff's CSV itself (asked of cdexp).
