@@ -12866,6 +12866,9 @@ async def cdexp_search_files(
     scanned_files = scanned_bytes = total_matches = 0
     utf16_unmatched = 0  # files a regex found nothing in whose start looks like UTF-16LE
     zeros_unmatched = 0  # files without a match whose every byte read is zero
+    unsure: list[dict[str, Any]] = []  # files without a match of which some was not read as it was (_unsure_marks), as listed
+    unsure_marks: dict[str, int] = {}  # how many have each mark
+    unsure_files = 0
     log_time: dict[str, str] = {}  # the note for a time searched for, from a text log searched
     found = False  # whether any file matched: total_matches counts only the matches that fit the page
     stopped: str | None = None
@@ -12908,15 +12911,18 @@ async def cdexp_search_files(
             notes.append(REGEX_UTF16_FILES_NOTE)
         if zeros_unmatched:
             notes.append(SEARCHED_ZEROS_FILES_NOTE)
-        if any("recovery" in f for f in files):
+        marked = [*files, unsure_marks]
+        if unsure_files:
+            notes.append(NO_MATCH_UNSURE_NOTE)
+        if any("recovery" in f for f in marked):
             notes.append(RECOVERY_NOTE)
-        if any("second_fat" in f for f in files):
+        if any("second_fat" in f for f in marked):
             notes.append(SECOND_FAT_NOTE)
-        if any("never_read" in f for f in files):
+        if any("never_read" in f for f in marked):
             notes.append(NEVER_READ_NOTE)
-        if any("data_errors" in f for f in files):
+        if any("data_errors" in f for f in marked):
             notes.append(DATA_ERRORS_NOTE)
-        notes.extend(_damage_notes(files).values())
+        notes.extend(_damage_notes(marked).values())
         out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
                "incomplete": incomplete, "offset": offset, "files_scanned": scanned_files,
                "files_with_matches": sum(1 for f in files if f["matches"]), "bytes_scanned": scanned_bytes,
@@ -12926,6 +12932,8 @@ async def cdexp_search_files(
             out["utf16_files_without_matches"] = utf16_unmatched
         if zeros_unmatched:
             out["only_zeros_files"] = zeros_unmatched
+        if unsure_files:
+            out["no_match_unsure"] = {"files": unsure_files, "with": dict(unsure_marks), "first": list(unsure)}
         if noise == "exclude":
             out["noise_excluded"] = noise_excluded
         if name_note:
@@ -13026,10 +13034,28 @@ async def cdexp_search_files(
                     why = cut_run = "total_max_bytes"
                 # A first file cut at max_seconds (flow_by) is kept, and the loop's own time check stops the run before
                 # the next file; after the last one the selection is done (stopped None), the file's stopped says it.
+                await _damage_later(told, read, disk, volume, body)
+                marks = {**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told)}
+                if not (matches or why) and (doubts := _unsure_marks(marks)):  # no match in what was read is not none in the file
+                    unsure_files += 1
+                    for mark in doubts:
+                        unsure_marks[mark] = unsure_marks.get(mark, 0) + 1
+                    listed = len(unsure) < NO_MATCH_UNSURE_SHOWN
+                    if listed:
+                        unsure.append({"path": head["path"], "ref": head["ref"], **doubts})
+                    if too_big() and listed:
+                        unsure.pop()
+                    if too_big():  # its notes alone do not fit after what is here: it is searched again from next_offset
+                        unsure_files -= 1
+                        unsure_marks = {m: n - (m in doubts) for m, n in unsure_marks.items() if n > (m in doubts)}
+                        scanned_files, scanned_bytes = scanned_files - 1, scanned_bytes - read
+                        utf16_unmatched -= utf16_here
+                        zeros_unmatched -= zeros_here
+                        stopped, next_offset = "page_budget", index
+                        break
                 if matches or why:
-                    await _damage_later(told, read, disk, volume, body)
                     item, into = {**head, "scanned_bytes": read, "reached_end": reached_end, "stopped": why,
-                                  **_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told), **_cut_fields(more, note=False), "matches": matches}, files
+                                  **marks, **_cut_fields(more, note=False), "matches": matches}, files
                     if why == "read_error":  # cdexp's code only: its message can name the source
                         item["read_error"] = (more["read_error"] if re.fullmatch(r"[a-z_]{1,32}",
                                                                                  str(more.get("read_error")))
@@ -13071,6 +13097,20 @@ async def cdexp_search_files(
             and not watch.stalled):  # this disk's pace, for the next estimate; never one across a stall
         _keep_files_pace(disk, volume, scanned_files, scanned_bytes, spent)
     return result(stopped)
+
+
+# Security review of 2026-12-25 (acf_8cdbb4ac, acf_90664424, acf_5a544774): the marks of a file's download were given with
+# its matches only, so one read damaged, or not as it was, without a match counted among the files searched and no more.
+NO_MATCH_UNSURE_SHOWN = 10
+NO_MATCH_UNSURE_NOTE = ("no_match_unsure: files searched without a match of which some was not read as the file was (with: how many "
+                        "have each mark; first: the first of them). Their no match says nothing of that part: do not report the "
+                        "text as absent from them")
+
+
+def _unsure_marks(marks: dict[str, Any]) -> dict[str, Any]:
+    """Of a file's marks, those under which no match proves nothing: all but a sound second copy's, and a deleted file's whose
+    clusters are all free."""
+    return {k: v for k, v in marks.items() if k != "second_copy_read" and not (k == "recovery" and v["in_use_now"] == 0)}
 
 
 # Round 29, item 1: a search_files call over a browser profile's 2,398 files (500 at a time) stopped at max_seconds
@@ -22549,17 +22589,24 @@ CARVE_CHECK_BAD = ("carve_check: NOT every carved file could be confirmed. not_v
                    "cdexp-manifest.csv records, or could not be read (not_verified_names has the first); check_failed says that "
                    "the check itself stopped; fewer files_checked than carved_files were not all checked. Do not use such a file "
                    "as evidence: the provenance log has each file's hashes. Carve again into a new folder")
+CARVE_CHECK_UNKNOWN = ("carve_check: how many files were carved is not known: this server lost sight of the job before its end (reason). "
+                       "verified counts the files that cdexp-manifest.csv listed at the last look and that are what it records; a file "
+                       "carved after that is not checked, and one can be in the folder unlisted or cut short. Do not take the folder "
+                       "for the whole result, nor a file without a carved_file record in the provenance log as evidence: carve "
+                       "again into a new folder")
 CARVE_CHECKING = "carve_check: this server is still hashing the carved files: ask cdexp_job_status again for the result"
 CARVE_BAD_NAMES = 10
 
 
 def _carve_summary(end: dict[str, Any], checked: dict[str, Any], bad: list[str]) -> dict[str, Any]:
-    short = end.get("status") == "done" and end.get("carved_files") != checked["files_checked"]
+    carved, done = end.get("carved_files"), end.get("status") == "done"
+    # A job that did not finish can have written a file more than the rows it told of.
+    short = carved != checked["files_checked"] if done else carved is not None and carved > checked["files_checked"]
     wrong = bool(bad or short or "check_failed" in checked)
     return {"carve_check": {**{k: end[k] for k in ("status", "reason", "carved_files") if k in end}, **checked,
                             **({"not_verified": len(bad), "not_verified_names": [_scrub(_visible(n[:200])) for n in bad[:CARVE_BAD_NAMES]]}
                                if bad else {})},
-            "carve_check_note": CARVE_CHECK_BAD if wrong else CARVE_CHECK_NOTE}
+            "carve_check_note": CARVE_CHECK_BAD if wrong else CARVE_CHECK_UNKNOWN if carved is None else CARVE_CHECK_NOTE}
 
 
 async def _carve_result(job_id: str, wait_seconds: float) -> dict[str, Any]:
