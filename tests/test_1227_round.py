@@ -198,3 +198,48 @@ async def test_an_offer_with_no_volume_has_no_other_view():
     assert srv._ran_on_other_view({"disk": "lx", "kind": "check-disk"}, []) == {}
     assert srv._ran_on_other_view({"disk": "lx", "volume": "", "kind": "check-disk"},
                                   [("1-1", "lx", "@replayed", "check-disk", {}, "done")]) == {}
+
+
+# -- cdexp_find's by_folder at a depth ----------------------------------------------------------------------------------
+
+def _found(monkeypatch, paths):
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[-1] == "find":
+            return [{"path": p, "name": p.rsplit("/", 1)[-1], "kind": "file", "size": 10, "ref": i} for i, p in enumerate(paths)], {}
+        return await real(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+
+
+TREE = ["/t.txt", "/d/x.txt", "/d/a/1", "/d/a/2", "/d/a/k/3", "/d/a/k/l/4", "/d/b/5"]
+
+
+@pytest.mark.parametrize("more, counts", [
+    ({"by_folder": True}, {"/d": 6, "/": 1}),
+    ({"folder_depth": 2}, {"/d/a": 4, "/": 1, "/d/": 1, "/d/b": 1}),
+    ({"by_folder": True, "folder_depth": 3}, {"/d/a/": 2, "/d/a/k": 2, "/": 1, "/d/": 1, "/d/b/": 1}),
+    ({"folder_depth": 64}, {"/d/a/": 2, "/": 1, "/d/": 1, "/d/a/k/": 1, "/d/a/k/l/": 1, "/d/b/": 1})])
+async def test_find_counts_by_folder_at_a_depth(call, indexed_ntfs, monkeypatch, more, counts):
+    _found(monkeypatch, TREE)
+    out = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*", **more)
+    assert {k: v["entries"] for k, v in out["by_folder"].items()} == counts and "entries" not in out
+    assert all(v["bytes"] == 10 * v["entries"] for v in out["by_folder"].values())
+    assert out["by_folder_note"] == srv.BY_FOLDER_KEYS_NOTE and "by_folder_total" not in out
+
+
+async def test_the_depth_is_counted_from_under(call, indexed_ntfs, monkeypatch):
+    _found(monkeypatch, [p for p in TREE if p.startswith("/d/")])
+    out = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*", under="/d", folder_depth=2)
+    assert {k: v["entries"] for k, v in out["by_folder"].items()} == {"/d/a/": 2, "/d/a/k": 2, "/d/": 1, "/d/b/": 1}
+
+
+@pytest.mark.parametrize("chars, most", [(4, srv.BY_FOLDER_MAX), (900, 60)])
+async def test_a_map_of_many_folders_stays_within_the_page(call, indexed_ntfs, monkeypatch, chars, most):
+    _found(monkeypatch, [f"/{'f' * chars}{i:03}/{j}" for i in range(250) for j in range(1 + (i == 249))])
+    out = await call("cdexp_find", disk=indexed_ntfs, volume="0", pattern="*", by_folder=True)
+    assert 0 < len(out["by_folder"]) <= most and out["by_folder_total"] == 250
+    assert next(iter(out["by_folder"])) == f"/{'f' * chars}249"  # the most entries first
+    assert out["by_folder_note"] == srv.BY_FOLDER_KEYS_NOTE + srv.BY_FOLDER_CUT_NOTE
+    assert srv._sent_bytes(out) <= srv.PAGE_BUDGET and (chars > 4 or len(out["by_folder"]) == most)

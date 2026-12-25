@@ -114,6 +114,11 @@ LOCAL_READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 LS_DEFAULT, LS_MAX = 200, 10_000
 BY_FOLDER_MAX = 200  # folders in one by_folder answer
+BY_FOLDER_ROOM = 1200  # bytes kept for its notes
+BY_FOLDER_KEYS_NOTE = ("a key that ends in / counts the entries directly in that folder; each other key, all entries below that "
+                       "folder")
+BY_FOLDER_CUT_NOTE = (". by_folder_total counts every folder: those with the most entries are given here; a narrower under or a "
+                      "lower folder_depth gives the others")
 OS_NOISE = ("/.Spotlight-V100", "/.fseventsd", "/System Volume Information", "/$Extend")
 FIND_DEFAULT = 200
 READ_DEFAULT, READ_MAX = 64 * 1024, 1024 * 1024
@@ -3457,7 +3462,7 @@ def _heaviest_field(page: list[Any] | None) -> tuple[str, int, int] | None:
 
 
 FIND_BY_FOLDER_SENTENCE = ("; the same find with by_folder: true counts the matches (and their bytes) in each folder "
-                           "below under first, in one short page, to choose which folder to list")
+                           "below under first (folder_depth: more levels), in one short page, to choose which folder to list")
 
 
 # Round r1225, item 11 (5 pages stopped by the budget with 1 to 9 rows left; 3 of the 5 were never gone on from, one short
@@ -8282,6 +8287,8 @@ async def cdexp_find(
     by_folder: Annotated[bool, Field(description=(
         "Instead of entries, how many match in each folder directly inside `under`, and their bytes: a map of "
         "a large tree before listing it"))] = False,
+    folder_depth: Annotated[int, Field(ge=1, le=64, description=(
+        "by_folder: how many levels below `under` the folders counted go (default 1). Above 1, it means by_folder"))] = 1,
     noise: Noise = "include",
     created_after: FindTime = "",
     created_before: FindTime = "",
@@ -8396,12 +8403,13 @@ async def cdexp_find(
     if first := _journal_fields(disk, volume):  # an empty answer here is no absence
         result = {"_untrusted": UNTRUSTED, **first, **{k: v for k, v in result.items() if k not in first}}
     result.update(await _next_calls(rows, disk, volume))
-    if by_folder:
+    if by_folder or folder_depth > 1:
         base = "/" + under.strip("/") if not _same_path(under, "/") else ""
         folders: dict[str, dict[str, int]] = {}
         for row in rows:
             rest = str(row.get("path", ""))[len(base):].strip("/")
-            top = base + "/" + rest.split("/")[0] if "/" in rest else base + "/"
+            above = rest.split("/")[:-1]  # round r1227 (HC 3/3: one level hid which tool folders there were)
+            top = "/".join([base, *above[:folder_depth]]) + ("" if len(above) >= folder_depth else "/")
             group = folders.setdefault(top, {"entries": 0, "bytes": 0})
             group["entries"] += 1
             size = _taken_off(row.get("size"))
@@ -8410,11 +8418,19 @@ async def cdexp_find(
             else:
                 group["bytes"] += size
         ordered = sorted(folders.items(), key=lambda kv: -kv[1]["entries"])
-        result["by_folder"] = dict(ordered[:BY_FOLDER_MAX])
-        if len(ordered) > BY_FOLDER_MAX:
+        note = BY_FOLDER_KEYS_NOTE
+        shown: dict[str, dict[str, int]] = {}
+        room = PAGE_BUDGET - _sent_bytes(result) - BY_FOLDER_ROOM
+        for folder, group in ordered[:BY_FOLDER_MAX]:
+            room -= _sent_bytes({"by_folder": {folder: group}})  # as deep as it is sent
+            if room < 0:
+                break
+            shown[folder] = group
+        result["by_folder"] = shown
+        if len(ordered) > len(shown):
             result["by_folder_total"] = len(ordered)
-        result["by_folder_note"] = (f"{base or '/'} itself counts the entries directly in it; each other key, all "
-                                    "entries below that folder")
+            note += BY_FOLDER_CUT_NOTE
+        result["by_folder_note"] = note
         if any("unsized" in group for group in result["by_folder"].values()):
             result["by_folder_note"] += FIND_UNSIZED_NOTE
         return result
