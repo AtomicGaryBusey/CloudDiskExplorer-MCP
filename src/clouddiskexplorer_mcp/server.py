@@ -30916,7 +30916,7 @@ WHERE_WHOLE_NOTE = ("an eq or in test of where_whole_value_columns matched no ro
                     "(one text, contained, ignoring case) or a prefix test")
 INSIDE_VALUES_SHOWN, INSIDE_VALUE_CHARS = 10, 64
 VALUES_SEEN_MAX, VALUES_SEEN_SHOWN, VALUE_SEEN_CHARS = 20, 10, 64
-WHERE_VALUES_SEEN_NOTE = ("where_values_seen: for each eq or in column that matched no row read, the text values its "
+WHERE_VALUES_SEEN_NOTE = ("where_values_seen: for each eq or in column that matched no row read (and each of where_bool_not_columns), the text values its "
                           "cells read hold (where they are at most 20; each cut to 64 characters, nearest the values "
                           "tested first, at most 10): evidence, under _untrusted. A value written otherwise (a space "
                           "for an underscore, another case with case_sensitive) matches none of those tested: test "
@@ -30948,9 +30948,13 @@ WHERE_CONTAINS_ALL_NOTE = ("no row matched, and where_contains_all_columns were 
                            "equal to each, on a text cell each text inside it). For rows having any one of them, give "
                            "{\"any\": [\"A\", \"B\"]} (containing any of the texts, ignoring case)")
 # Round 21 review: {"recovered": true} on a text column matched nothing, silently.
-WHERE_BOOL_NOTE = ("an eq test of true or false matched no row, and the cells read in where_bool_columns hold no "
+WHERE_BOOL_NOTE = ("an eq or in test of true or false matched no row, and the cells read in where_bool_columns hold no "
                    "true or false: true and false match only true and false cells. For a cell that is set (not "
                    "null), test {\"exists\": true}")
+# Round r1227 (W10 r1, r3): search-index's on_volume says "live", so {"not_in": [true]} left nothing out, silently.
+WHERE_BOOL_NOT_NOTE = ("a not_in test of true or false left out no row, and the cells read in where_bool_not_columns hold no "
+                       "true or false: true and false match only true and false cells. where_values_seen has the texts "
+                       "that those cells hold, where they are few: test those")
 WHERE_LIST_NOTE = ("the cells of where_list_columns are lists, and a text test (a plain string, not, prefix, "
                    "not_prefix, eq, in, not_in) reads a list as its JSON text, [\"A\", \"B\"]: a plain string finds an "
                    "element containing it, but text written as \"A | B\" or \"A, B\" matches nothing. Test elements "
@@ -31048,7 +31052,11 @@ class _Matched:
                               if isinstance(t, WhereTest) and isinstance(t.contains, list) and len(t.contains) > 1}
         self.contained_lists: set[str] = set()
         # Columns tested with eq true or false, and whether a cell read there was a boolean, or not null.
-        self.bools = {k for k, t in self.whole.items() if isinstance(t.eq, bool)}
+        self.bools = {k for k, t in self.whole.items()
+                      if isinstance(t.eq, bool) or (t.eq is None and all(isinstance(v, bool) for v in t.in_ or []))}
+        self.not_bools = {k for k, t in where.items() if isinstance(t, WhereTest) and k not in self.whole
+                          and t.not_in and all(isinstance(v, bool) for v in t.not_in)}
+        self.seen |= {k: {} for k in self.not_bools}
         self.bool_cells: set[str] = set()
         self.set_cells: set[str] = set()
         # Columns tested with not or not_prefix alone (no test a null cell could fail anyway): rows dropped there
@@ -31097,6 +31105,14 @@ class _Matched:
         cell = self._get(row, key)
         return _passes(cell, test) if self.scrub is None else _passes(cell, test, self.scrub)
 
+    def _see(self, key: str, cell: Any) -> None:
+        """Keep a column's text value, while there are at most VALUES_SEEN_MAX of them."""
+        seen = self.seen.get(key)
+        if seen is not None and isinstance(cell, str) and cell[:VALUE_SEEN_CHARS] not in seen:
+            seen[cell[:VALUE_SEEN_CHARS]] = None
+            if len(seen) > VALUES_SEEN_MAX:
+                self.seen[key] = None
+
     def _diagnose(self, row: dict[str, Any], where: dict[str, Any], passed: bool) -> None:
         for key in self.texted - self.list_cells:
             if isinstance(self._get(row, key), list):
@@ -31113,17 +31129,18 @@ class _Matched:
                                                                      else test.in_ or [])):
                 self.whole_hit.add(key)
             else:
-                seen = self.seen.get(key)
-                if seen is not None and isinstance(cell, str) and cell[:VALUE_SEEN_CHARS] not in seen:
-                    seen[cell[:VALUE_SEEN_CHARS]] = None
-                    if len(seen) > VALUES_SEEN_MAX:
-                        self.seen[key] = None
+                self._see(key, cell)
                 found = self.inside.setdefault(key, [])
                 values = [test.eq] if test.eq is not None else test.in_ or []
                 left = [v for v in values if isinstance(v, str) and v and v not in found]
                 if left:
                     inside = _finder(cell, True, self.scrub)
                     found += [v for v in left if inside(v)]
+        for key in self.not_bools - self.bool_cells:
+            cell = self._get(row, key)
+            if cell is not None:
+                (self.bool_cells if isinstance(cell, bool) else self.set_cells).add(key)
+                self._see(key, cell)
         for key in self.contained_all - self.contained_lists:
             if isinstance(self._get(row, key), (list, str)):
                 self.contained_lists.add(key)
@@ -31259,7 +31276,9 @@ class _Matched:
         if absent:
             out["where_absent_columns"] = absent
             out["where_absent_note"] = WHERE_ABSENT_NOTE
-        seen = self.values_seen([*inside, *absent])
+        bools = sorted(k for k in self.bools if k in self.set_cells and k not in self.bool_cells | self.whole_hit)
+        not_bools = sorted(k for k in self.not_bools & self.set_cells - self.bool_cells)
+        seen = self.values_seen([*inside, *absent, *bools, *not_bools])
         if seen:
             out["where_values_seen"] = {"_untrusted": UNTRUSTED, **seen}
             out["where_values_seen_note"] = WHERE_VALUES_SEEN_NOTE
@@ -31285,10 +31304,12 @@ class _Matched:
         if every:
             out["where_contains_all_columns"] = every
             out["where_contains_all_note"] = WHERE_CONTAINS_ALL_NOTE
-        bools = sorted(k for k in self.bools if k in self.set_cells and k not in self.bool_cells | self.whole_hit)
         if bools:
             out["where_bool_columns"] = bools
             out["where_bool_note"] = WHERE_BOOL_NOTE
+        if not_bools:
+            out["where_bool_not_columns"] = not_bools
+            out["where_bool_not_note"] = WHERE_BOOL_NOT_NOTE
         if self.list_cells:
             out["where_list_columns"] = sorted(self.list_cells)
             out["where_list_note"] = WHERE_LIST_NOTE
@@ -31315,8 +31336,9 @@ class _Matched:
             seen = self.seen.get(key)
             if not seen:
                 continue
-            test = self.whole[key]
-            tested = [v.casefold() for v in ([test.eq] if test.eq is not None else test.in_ or []) if isinstance(v, str)]
+            test = self.whole.get(key)
+            values = [] if test is None else [test.eq] if test.eq is not None else test.in_ or []
+            tested = [v.casefold() for v in values if isinstance(v, str)]
 
             def near(value: str) -> float:
                 return max((difflib.SequenceMatcher(None, value.casefold(), t).ratio() for t in tested), default=0.0)
