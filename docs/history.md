@@ -6847,3 +6847,6 @@ export roots) brought up to date.
   `path_note`, and `runs` bring `size` and `note`. Its rows offer no analysis (`_wanted_groups`): they name files as old records say they were, perhaps before a format, not files that a call here could read.
   Tests: tests/test_1224_mft_search.py, with cdexp's own NTFS image and its first record overwritten (16 mutants, all caught). Against a cdexp without the kind, the live test and the help's column checks skip.
   Not done: cdexp_search_bytes' and cdexp_hash_range's `recovered` do not take this kind's jobs, and its time is not kept as a pace.
+- **The folders offered where one user's folder is refused, on Windows XP and for doc-meta (round r1226, item 9's rest; 2026-12-24).** exif also offers `My Documents/My Pictures` and `My Documents/Downloads` where the user's folder has a live
+  `My Documents` (one more listing, inside the same 5 s). doc-meta by_content, refused the same way, now offers the user's Documents, My Documents, Downloads and Desktop (`PICTURE_FOLDERS`, by kind). Both say what is not in them.
+  Tests: tests/test_1226_round.py (11 mutants, all caught).

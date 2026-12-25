@@ -305,10 +305,39 @@ async def test_no_folder_found_offers_none_and_still_refuses(monkeypatch, listin
 
 @pytest.mark.parametrize("kind, options", [("exif", {}), ("exif", {"path": "/Users"}), ("exif", {"path": "/"}),
                                            ("exif", {"path": ["/Users/u", "/DCIM/a"]}),
-                                           ("doc-meta", {"by_content": True, "path": "/Users/u"})])
+                                           ("doc-meta", {"by_content": True, "path": ["/Users/u", "/DCIM/a"]})])
 async def test_nothing_is_listed_for_other_refusals(monkeypatch, kind, options):
     asked = _wide(monkeypatch, {"/Users/u": HOME})
     assert "are not in it" not in await srv._too_costly("pc", "2", kind, options) and asked == []
+
+
+XP = "/Documents and Settings/u"
+
+
+async def test_windows_xps_folders_are_offered(monkeypatch):
+    asked = _wide(monkeypatch, {XP: [_dir("Desktop"), _dir("My Documents")],
+                                XP + "/My Documents": [_dir("My Pictures"), _dir("Downloads", deleted=True), _dir("Old")]})
+    offered = _offered(await srv._too_costly("pc", "2", "exif", {"path": XP}))["arguments"]["options"]
+    assert offered == {"path": [XP + "/Desktop", XP + "/My Documents/My Pictures"]}
+    assert asked == [XP, XP + "/My Documents"]
+    assert await srv._too_costly("pc", "2", "exif", offered) is None
+
+
+async def test_what_was_found_before_a_folder_that_cannot_be_listed_is_offered(monkeypatch):
+    _wide(monkeypatch, {"/Users/a": HOME, XP: [_dir("My Documents")], XP + "/My Documents": srv.ToolError("x")})
+    text = await srv._too_costly("pc", "2", "exif", {"path": ["/Users/a", XP]})
+    assert _offered(text)["arguments"]["options"]["path"] == ["/Users/a/Pictures", "/Users/a/Desktop"]
+
+
+async def test_a_refused_doc_meta_by_content_offers_its_document_folders(monkeypatch):
+    asked = _wide(monkeypatch, {"/Users/u": [*HOME, _dir("Documents")], XP: [_dir("My Documents")]})
+    options = {"by_content": True, "path": ["/Users/u", XP]}
+    text = await srv._too_costly("pc", "2", "doc-meta", options)
+    offered = json.loads(text.split("are not in it: ", 1)[1].split(". To run it anyway", 1)[0])["arguments"]
+    assert offered == {"disk": "pc", "volume": "2", "kind": "doc-meta", "options": {
+        "by_content": True, "path": ["/Users/u/Documents", "/Users/u/Desktop", XP + "/My Documents"]}}
+    assert asked == ["/Users/u", XP] and "find_call" not in text and "documents kept anywhere else" in text
+    assert await srv._too_costly("pc", "2", "doc-meta", offered["options"]) is None
 
 
 # -- item 6: a count with owners names the files of its first matches ---------------------------------------------------

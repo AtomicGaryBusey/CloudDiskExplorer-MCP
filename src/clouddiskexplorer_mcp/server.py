@@ -20551,7 +20551,7 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return COST_REFUSED[kind] + launched \
             + _prefetch_estimate(disk, count, volume, await _declared(PREFETCH_LIST_FEATURE)) + PREFETCH_ANYWAY
     if kind in ("exif", "doc-meta"):
-        folders = await _picture_folders(disk, volume, options.get("path")) if kind == "exif" else []
+        folders = await _picture_folders(disk, volume, options.get("path"), kind)
         return _wide_paths_words(disk, volume, kind, options, COST_REFUSED[kind], folders)
     return COST_REFUSED[kind]
 
@@ -20573,15 +20573,22 @@ WIDE_FIND = (" To see where its pictures are first, find_call lists the JPEG fil
 # Round r1226, item 9 (W10 r1 and r3: refused over one user's folder, each then looked for the folders by hand): where a
 # path is one user's folder, the same call over those of these folders that it has. The names are these words, never the
 # disk's, so one spelt otherwise is left out.
-PICTURE_FOLDERS = ("Pictures", "Downloads", "Desktop")
-PICTURE_USERS = 5  # users' folders looked at for it, one ls each
+# doc-meta by_content's, and Windows XP's (My Documents, with My Pictures in it), since 2026-12-24.
+XP_DOCUMENTS = "My Documents"
+PICTURE_FOLDERS = {"exif": ("Pictures", "Downloads", "Desktop", f"{XP_DOCUMENTS}/My Pictures", f"{XP_DOCUMENTS}/Downloads"),
+                   "doc-meta": ("Documents", "Downloads", "Desktop", XP_DOCUMENTS)}
+PICTURE_USERS = 5  # users' folders looked at for it, one ls each (two on Windows XP)
 PICTURE_FOLDERS_SECONDS = 5.0
-PICTURE_FOLDERS_WORDS = (" next_call starts at once and reads only the folders there named Pictures, Downloads or Desktop, so "
-                         "pictures kept anywhere else (a synced folder, an app's own) are not in it: {call}.")
+PICTURE_FOLDERS_WORDS = {
+    "exif": (" next_call starts at once and reads only the folders there named Pictures, Downloads or Desktop (on Windows XP "
+             "those named My Pictures or Downloads in My Documents, and Desktop), so pictures kept anywhere else (a synced "
+             "folder, an app's own) are not in it: {call}."),
+    "doc-meta": (" next_call starts at once and reads only the folders there named Documents, My Documents, Downloads or "
+                 "Desktop, so documents kept anywhere else (a synced folder, an app's own) are not in it: {call}.")}
 
 
-async def _picture_folders(disk: str, volume: str, paths: Any) -> list[str]:
-    """The live PICTURE_FOLDERS in the users' folders among these paths; none of one that cannot be listed."""
+async def _picture_folders(disk: str, volume: str, paths: Any, kind: str) -> list[str]:
+    """The live PICTURE_FOLDERS of this kind in the users' folders among these paths; none of one that cannot be listed."""
     paths = [paths] if isinstance(paths, str) else paths if isinstance(paths, list) else []
     paths = [p for p in paths if isinstance(p, str)]
     if not all(_exif_wide([p]) for p in paths):
@@ -20591,12 +20598,19 @@ async def _picture_folders(disk: str, volume: str, paths: Any) -> list[str]:
     try:
         async with asyncio.timeout(PICTURE_FOLDERS_SECONDS):
             for user in users[:PICTURE_USERS]:
-                rows, _ = await client.get("disks", disk, "volumes", volume, "ls", params={"path": user, "limit": 1000})
-                names = {r.get("name") for r in rows if isinstance(r, dict) and r.get("kind") == "dir" and not r.get("deleted")}
-                found += [f"{user.strip().rstrip('/')}/{name}" for name in PICTURE_FOLDERS if name in names]
+                names = await _live_folders(disk, volume, user)
+                if kind == "exif" and XP_DOCUMENTS in names:
+                    inside = await _live_folders(disk, volume, f"{user.strip().rstrip('/')}/{XP_DOCUMENTS}")
+                    names |= {f"{XP_DOCUMENTS}/{name}" for name in inside}
+                found += [f"{user.strip().rstrip('/')}/{name}" for name in PICTURE_FOLDERS[kind] if name in names]
     except (CdexpApiError, ToolError, TimeoutError):
         pass  # a pointer never makes a call fail: what was found until then
     return found
+
+
+async def _live_folders(disk: str, volume: str, path: str) -> set[Any]:
+    rows, _ = await client.get("disks", disk, "volumes", volume, "ls", params={"path": path, "limit": 1000})
+    return {r.get("name") for r in rows if isinstance(r, dict) and r.get("kind") == "dir" and not r.get("deleted")}
 
 
 def _wide_paths_words(disk: str, volume: str, kind: str, options: dict[str, Any], refusal: str,
@@ -20612,11 +20626,11 @@ def _wide_paths_words(disk: str, volume: str, kind: str, options: dict[str, Any]
         call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": kind,
                                                             "options": {**options, "path": rest}}}
         words += WIDE_PATHS_REST.format(call=json.dumps(call))
-    elif kind == "exif":  # round r1215, item 10
-        if folders:
-            call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": kind,
-                                                                "options": {**options, "path": folders}}}
-            words += PICTURE_FOLDERS_WORDS.format(call=json.dumps(call))
+    elif folders:
+        call = {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": kind,
+                                                            "options": {**options, "path": folders}}}
+        words += PICTURE_FOLDERS_WORDS[kind].format(call=json.dumps(call))
+    if kind == "exif" and not rest:  # round r1215, item 10
         call = {"tool": "cdexp_find", "arguments": {"disk": disk, "volume": volume, "pattern": "*.jpg",
                                                      "under": wide[0], "deleted": "exclude", "limit": 1000,
                                                      "fields": ["path", "size", "mtime"]}}
