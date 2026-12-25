@@ -24437,7 +24437,7 @@ CLOCK_CALLS_NOTE = ("clock_corrected_calls: analyses of this volume run without 
                     "by a large step (affected_windows on the clock-changes job): each call is the same run with "
                     "clock_corrected, which gives time_corrected and clock_note beside each time it can judge. Run it before "
                     "you report times from that analysis")
-# Round r1227 (three runs were offered six to nine such calls and ran none; two of the three asked check_times nothing either).
+# Round r1227: four runs were offered six to nine such calls and ran none; two of the four asked check_times.
 CLOCK_CALLS_FEW_NOTE = (". To report a few times, one clock-changes run with check_times: [those times] judges them all, from any "
                         "analysis: a call here is for a whole list of times, or for one that check_times cannot tell")
 CHECK_TIMES_CALL_NOTE = ("check_times_call: put the times your report gives in its check_times (ISO 8601, at most {n}): it "
