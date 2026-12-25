@@ -178,6 +178,36 @@ async def test_matches_are_placed_in_the_records_files(monkeypatch):
     assert "runs" in rows[0] and "data_map" not in rows[0]  # cdexp's own rows are left as they are
 
 
+async def test_a_match_in_a_record_names_its_file_first(monkeypatch):
+    mft = {**RUNNING, "path": "/$MFT", "runs": "4096+8192", "offset": 4096, "record_size": 1024, "path_whole": True}
+    small = {**RUNNING, "path": "/small.txt", "data": "in the record", "runs": None, "offset": "5120", "record_size": 1024}
+    odd = [{**small, "path": "/odd", "offset": at, "record_size": size} for at, size in ((None, 1024), (5120, None), ("x", 1024), (5120, 0), (0, None))]
+
+    async def get(*segments, params=None):
+        return {"total": 7, "rows": [mft, *odd, small]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    matches = [{"offset": at} for at in (5, 5119, 5120, 6143, 6144)]
+    out = await srv._recovered_in({"id": "1-1", "number": "1", "analysis": KIND, "volume": "0", "base": None}, matches, 10 ** 6)
+    record = {"row": 6, "path": "/small.txt", "kind": "file", "in_record": True, "record_offset": 5120, "data": "in the record",
+              "state": "not in use", "path_whole": False}
+    assert matches[2]["recovered"][0] == record == matches[3]["recovered"][0]
+    assert [[r["path"] for r in m["recovered"]] for m in matches] == [
+        [], ["/$MFT", "/$MFT"], ["/small.txt", "/$MFT"], ["/small.txt", "/$MFT"], ["/$MFT"]]
+    assert matches[2]["recovered"][1]["offset_in_file"] == 1024 and "offset_in_file" not in record
+    assert "in_record" in out["assumption"] and "in_record" in out["rows_without_runs_note"]
+
+
+async def test_another_kinds_row_has_no_record(monkeypatch):
+    async def get(*segments, params=None):
+        return {"total": 1, "rows": [{"path": "/a", "kind": "file", "offset": 0, "record_size": 1024}]}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    matches = [{"offset": 5}]
+    await srv._recovered_in({"id": "1-1", "number": "1", "analysis": "udf-history", "volume": "0", "base": None}, matches, 10 ** 6)
+    assert matches[0]["recovered"] == []
+
+
 def test_its_records_are_not_counted_as_what_was_recovered():
     assert KIND in srv.RECOVERED_ASSUMPTIONS and KIND not in srv.NOT_RECOVERED_KINDS
 
@@ -202,3 +232,9 @@ async def test_a_search_of_a_volume_whose_mft_is_lost_names_the_file(call, cdexp
     assert named["offset_in_file"] == at - start and "state" in named and found["recovered"]["analysis"] == KIND
     hinted = await call("cdexp_search_bytes", **where, pattern=whole[at:at + 16].hex(), hex=True)
     assert hinted["recovered_job"] == job["id"]
+    small = next(r for r in (await call("cdexp_job_results", job_id=job["id"], limit=500, columns=["path", "data", "offset", "kind"],
+                                        where={"data": "in the record", "path": {"exists": True}, "kind": "file"}))["rows"])
+    name = small["path"].rsplit("/", 1)[-1]
+    found = await call("cdexp_search_bytes", **where, pattern=name, encodings=["utf-16le"], start=int(small["offset"]), recovered=job["id"])
+    first = found["matches"][0]["recovered"][0]
+    assert first["in_record"] and first["path"] == small["path"] and first["record_offset"] == int(small["offset"])

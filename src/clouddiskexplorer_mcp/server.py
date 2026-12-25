@@ -9600,7 +9600,9 @@ RECOVERED_ASSUMPTIONS = {
     "mft-search": ("mft-search's runs are what each file record said of its data when it was last written, perhaps before a "
                    "format: what lies there now may be another file's, and several records can name the same place. state is "
                    "the record's own word of then. path without a leading / is a name whose folder is not known; path_whole "
-                   "false: the path stops at a record that is missing"),
+                   "false: the path stops at a record that is missing. in_record: the match is in the file's record itself, not "
+                   "in its runs: in its name or other metadata, or, where data is \"in the record\", perhaps in its contents, "
+                   "which cdexp_read_bytes at record_offset shows"),
 }
 RECOVERED_NOTE = ("each match lists the job's rows whose data covers its first byte, with offset_in_file; a match "
                   "with none is outside the rows read, which is not proof that it is outside every file")
@@ -9626,8 +9628,8 @@ RUNS_ONLY_PART = frozenset({"f2fs-deleted", "reiserfs-deleted", "mft-search"})
 # Notes of an mft-search row under which the sum of the runs before a byte is not its place in the file.
 _MFT_OFFSET_UNKNOWN = re.compile(r"compressed: the runs hold|these runs are of the data from cluster ")
 MFT_NO_RUNS_NOTE = ("rows_without_runs counts records that give no place of their file's data in bytes, which are not placed: a small "
-                    "file's contents are in its record itself (data \"in the record\", at the row's offset), other records "
-                    "have no data, or do not say how large a cluster is. A match in one lists none of these rows")
+                    "file's contents are in its record itself (a match there says in_record), other records have no data, or do "
+                    "not say how large a cluster is")
 
 
 def _mft_recovered(row: dict[str, Any]) -> dict[str, Any]:
@@ -9846,6 +9848,10 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
     extents, counts = [], {"unplaced": 0, "no_geometry": 0, "directories": 0, "too_many_runs": 0, "unknown_offset": 0,
                            "partial": 0,
                            "left": 0, "unread": 0}
+    for index, row in enumerate(rows if place["analysis"] == "mft-search" else ()):  # the records themselves: at -1
+        start, length = _number(row.get("offset")), _number(row.get("record_size"))
+        if start is not None and length is not None:
+            extents.append((start, start + length, -1, index))
     whole: set[int] = set()  # rows whose place in the file is known: a data_map, or runs that are the whole file
     by_row: dict[int, int] = place.setdefault("by_row", {})  # row index -> matches its data covers (every match)
     partial: set[int] = set()  # rows whose runs, cdexp says, leave part of the file out (runs_complete false)
@@ -9902,10 +9908,18 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
             heapq.heappop(active)
         if full:
             continue
-        hits = heapq.nsmallest(RECOVERED_SHOWN, ((index, at + x - start) for _, start, at, index in active))
+        # A match in a record first: that names one file, where the runs of $MFT hold every record.
+        hits = heapq.nsmallest(RECOVERED_SHOWN, ((at >= 0, index, start if at < 0 else at + x - start)
+                                                 for _, start, at, index in active))
         found = []
-        for index, in_file in hits:
+        for in_data, index, in_file in hits:
             row = rows[index]
+            if not in_data:
+                found.append({k: v for k, v in (
+                    ("row", index), ("path", _recovered_path(row)), ("kind", row.get("kind")), ("in_record", True),
+                    ("record_offset", in_file), ("data", row.get("data")), ("state", row.get("state")),
+                    ("path_whole", row.get("path_whole"))) if v is not None})
+                continue
             path = _recovered_path(row)
             # udf-history's data_runs leave out the extents it found no place for (contents "not recorded"): where a
             # match is in such a file is not known.
