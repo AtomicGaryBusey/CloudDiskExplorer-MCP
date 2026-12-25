@@ -9597,6 +9597,10 @@ RECOVERED_ASSUMPTIONS = {
     "reiserfs-deleted": ("reiserfs-deleted's data_runs are the blocks a deleted file's logged items name: an indirect "
                          "item's blocks may have been reused since (live_overlap), and a direct item's bytes, held in "
                          "the journal's copy of its leaf, have no runs and are not placed"),
+    "mft-search": ("mft-search's runs are what each file record said of its data when it was last written, perhaps before a "
+                   "format: what lies there now may be another file's, and several records can name the same place. state is "
+                   "the record's own word of then. path without a leading / is a name whose folder is not known; path_whole "
+                   "false: the path stops at a record that is missing"),
 }
 RECOVERED_NOTE = ("each match lists the job's rows whose data covers its first byte, with offset_in_file; a match "
                   "with none is outside the rows read, which is not proof that it is outside every file")
@@ -9609,7 +9613,8 @@ RECOVERED_NO_GEOMETRY_NOTE = ("rows_of_no_known_geometry counts fat-orphans' fil
 RECOVERED_RUNS_NOTE = ("rows with more than 4096 data_runs are not placed: a match in one lists none of these rows "
                        "(cdexp_job_results gives their runs)")
 RECOVERED_OFFSET_NOTE = ("offset_in_file is null where a row's data_runs can leave pieces of the file out and say "
-                         "nothing of where the rest sits: udf-history contents not \"recorded\", f2fs-deleted and "
+                         "nothing of where the rest sits: mft-search rows whose note says that the runs are compressed or are of the "
+                         "data from a later cluster on, udf-history contents not \"recorded\", f2fs-deleted and "
                          "reiserfs-deleted rows with no data_map (cdexp before 6b8556f), and any row whose runs total "
                          "less than its size. The match is in that file, but where in it is not known")
 RECOVERED_PARTIAL_NOTE = ("partial marks a row whose runs, cdexp says (runs_complete false), leave part of the file out "
@@ -9617,7 +9622,34 @@ RECOVERED_PARTIAL_NOTE = ("partial marks a row whose runs, cdexp says (runs_comp
                           "file cannot be read whole from its runs")
 # Review of 9be56b7: kinds whose rows can have data and no runs (F2FS inline data, a ReiserFS direct item's bytes) and
 # whose runs can skip pieces.
-RUNS_ONLY_PART = frozenset({"f2fs-deleted", "reiserfs-deleted"})
+RUNS_ONLY_PART = frozenset({"f2fs-deleted", "reiserfs-deleted", "mft-search"})
+# Notes of an mft-search row under which the sum of the runs before a byte is not its place in the file.
+_MFT_OFFSET_UNKNOWN = re.compile(r"compressed: the runs hold|these runs are of the data from cluster ")
+MFT_NO_RUNS_NOTE = ("rows_without_runs counts records that give no place of their file's data in bytes, which are not placed: a small "
+                    "file's contents are in its record itself (data \"in the record\", at the row's offset), other records "
+                    "have no data, or do not say how large a cluster is. A match in one lists none of these rows")
+
+
+def _mft_recovered(row: dict[str, Any]) -> dict[str, Any]:
+    """An mft-search row as `recovered` places rows: its runs as data_runs, and as data_map (a hole+LENGTH moves the place in the
+    file and has none on the volume) where they tell the place in the file. Runs not well formed are not placed."""
+    out = {**row, "data_runs": None, "data_map": None, "data_offset": None, "path": row.get("path") or row.get("name") or "(no name)"}
+    runs = row.get("runs")
+    at, pieces, plain = 0, [], []
+    for part in runs.split(";") if isinstance(runs, str) and runs else ():
+        start, _, length = part.partition("+")
+        if not (length.isascii() and length.isdigit() and (start == "hole" or start.isascii() and start.isdigit())):
+            return out
+        if start != "hole":
+            pieces.append(f"{at}@{part}")
+            plain.append(part)
+        at += int(length)
+    out["data_runs"] = ";".join(plain) or None
+    if not _MFT_OFFSET_UNKNOWN.search(str(row.get("note") or "")):
+        out["data_map"] = ";".join(pieces) or None
+    return out
+
+
 RECOVERED_NO_RUNS_NOTE = ("rows_without_runs counts rows with no data_runs, which are not placed: a file with no "
                           "data, or one held inline (in an F2FS inode copy, or a ReiserFS direct item in the journal's "
                           "copy of its leaf), whose bytes are not at a place of their own on the volume")
@@ -9629,7 +9661,7 @@ async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = Fals
     job = await _job(job_id)
     kind = job.get("analysis")
     if kind not in RECOVERED_ASSUMPTIONS:
-        raise ToolError("recovered: a fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job "
+        raise ToolError("recovered: a fat-orphans, udf-history, f2fs-deleted, reiserfs-deleted or mft-search job "
                         "(cdexp_run_analysis), not another kind")
     if job.get("status") != "done":
         raise ToolError("recovered: that job has not finished with results (status done): wait with "
@@ -9657,7 +9689,7 @@ async def _recovered_job(disk: str, volume: str, job_id: str, owner: bool = Fals
 RECOVERED_REMEMBERED = 20  # fat-orphans and udf-history jobs this server started, newest kept, for _recovered_hint
 _recovered_started: list[str] = []
 # Round 22: an agent mapped 10 search_bytes offsets to recovered files by hand, with a finished fat-orphans job there.
-RECOVERED_HINT_NOTE = ("recovered_job is a finished fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job "
+RECOVERED_HINT_NOTE = ("recovered_job is a finished fat-orphans, udf-history, f2fs-deleted, reiserfs-deleted or mft-search job "
                        "of this disk (and volume) that this "
                        "server started: pass recovered: that job ID to this search to list, on each match, the "
                        "recovered file whose data holds it (path, offset_in_file), which owners cannot name")
@@ -9881,6 +9913,8 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
                                         or str(row.get("contents") or "").startswith("recorded"))
             item = {"row": index, "path": path, "kind": row.get("kind"), "offset_in_file": in_file if known else None,
                     "contents": row.get("contents")}
+            if place["analysis"] == "mft-search":
+                item.update(state=row.get("state"), path_whole=row.get("path_whole"))
             try:
                 if known and in_file >= int(row.get("size")):
                     item["past_size"] = True
@@ -10224,6 +10258,8 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         rows += page.get("rows", [])
         if not page.get("rows") or len(rows) >= page.get("total", 0):
             break
+    if place["analysis"] == "mft-search":
+        rows = await asyncio.to_thread(lambda: [_mft_recovered(row) for row in rows])
     capped = len(rows) >= RECOVERED_ROWS_MAX and len(rows) < page.get("total", 0)
     place = {**place, "by_row": {}}
     frame = 0 if place["base"] is None else len(RECOVERED_FRAME_NOTE) + 40  # the note's room, with its key
@@ -10235,7 +10271,8 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         # Round r1224, item 9 (DL r3 item 2: an agent worked out the 65536 between the two offsets by hand).
         out["volume_disk_offset"], out["volume_disk_offset_note"] = place["base"], RECOVERED_FRAME_NOTE
     if placed["unplaced"] and place["analysis"] in RUNS_ONLY_PART:
-        out["rows_without_runs"], out["rows_without_runs_note"] = placed["unplaced"], RECOVERED_NO_RUNS_NOTE
+        out["rows_without_runs"], out["rows_without_runs_note"] = placed["unplaced"], (
+            MFT_NO_RUNS_NOTE if place["analysis"] == "mft-search" else RECOVERED_NO_RUNS_NOTE)
     elif placed["unplaced"]:
         out["rows_without_data"] = placed["unplaced"]  # no data_runs, nor data_offset and size: a file with no data
     if placed.get("no_geometry"):
@@ -11640,7 +11677,7 @@ async def cdexp_search_bytes(
         "there gets volume_offset (its offset in that volume); otherwise it must be the volume searched. With "
         "count_only, the first matches only (first_matches)"))] = None,
     recovered: Annotated[JobId | None, Field(description=(
-        "A finished fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job of this disk (of the volume searched, or any volume with volume "
+        "A finished fat-orphans, udf-history, f2fs-deleted, reiserfs-deleted or mft-search job of this disk (of the volume searched, or any volume with volume "
         "empty): list on each match the job's rows whose data_runs (or data_offset and size) cover it, with path, "
         "offset_in_file and contents, which owners cannot name. Up to 50,000 rows. With count_only, the first matches "
         "only (first_matches)"))] = None,
@@ -19114,7 +19151,8 @@ _help_more("mft-search", (  # cdexp 47747122
     "(\"names taken from record N at byte M\", \"main data taken from ...\"), with \"in another piece, taken to be of the same "
     "table\" where that is likely, not proved; \"no main data is in this record\" where those that hold it were not found. "
     "path_note and note say where a name is only the short (8.3) one. path_note's \"made after what it holds was last changed\" "
-    "is an inference from times: a program probably set them. An older cdexp leaves such names, sizes and paths empty or cut."))
+    "is an inference from times: a program probably set them. An older cdexp leaves such names, sizes and paths empty or cut."
+    " To name the file that a cdexp_search_bytes match lies in, pass this job as its recovered."))
 _help_more("udf-history", (
     "With feature udf-history-unread-bytes (cdexp f84b8b8+), unread_bytes: how many bytes of a row's runs lie in "
     "sectors the disk image says its acquisition could not read (EWF, AFF, AFF4), which the image holds as zeros: "
@@ -19312,7 +19350,7 @@ async def cdexp_owner(
         "unplaced@BYTE row's, which are not this volume's), not byte offsets (cdexp 1ffcf63+)"))] = False,
     wait_seconds: WaitSeconds = 30,
     recovered: Annotated[JobId | None, Field(description=(
-        "A finished fat-orphans, udf-history, f2fs-deleted or reiserfs-deleted job of this volume: list on each offset the job's rows whose "
+        "A finished fat-orphans, udf-history, f2fs-deleted, reiserfs-deleted or mft-search job of this volume: list on each offset the job's rows whose "
         "data_runs (or data_offset and size) cover it, as cdexp_search_bytes's recovered does, for the files "
         "the index no longer has. Up to 50,000 rows"))] = None,
     ctx: Context | None = None,
@@ -25885,7 +25923,8 @@ def _nonzero_next(disk: Any, volume: Any, rows: Any, summary: Any) -> dict[str, 
 # here with the finished recovery jobs of its disk and volume (any started in this cdexp gui): the non-zero bytes that
 # no recovered row's data covers, by interval arithmetic over the rows, numbers only. Each job is read whole (at most
 # RECOVERED_ROWS_MAX rows) within NOT_RECOVERED_SECONDS, or nothing is compared; a result is kept per map and jobs.
-NOT_RECOVERED_KINDS = frozenset({*RECOVERED_ASSUMPTIONS, "ext-deleted"})
+# mft-search is none of them: its records can name live files' clusters, and an older file system's.
+NOT_RECOVERED_KINDS = frozenset({*RECOVERED_ASSUMPTIONS, "ext-deleted"} - {"mft-search"})
 NOT_RECOVERED_SHOWN = 20  # runs listed
 NOT_RECOVERED_SECONDS = 20.0
 NOT_RECOVERED_KEPT = 64

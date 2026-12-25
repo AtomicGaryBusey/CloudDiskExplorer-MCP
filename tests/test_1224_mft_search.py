@@ -97,16 +97,22 @@ def test_the_disk_names_the_search_only_where_a_volume_does_not_open():
     assert len(many["mft_search_calls"]) == srv.MFT_SEARCH_CALLS
 
 
-async def test_a_volume_whose_mft_is_lost(call, cdexp_env, tmp_path):
+def _lost() -> bytearray:
     """cdexp's own NTFS image, with record 0 of $MFT and its copy in $MFTMirr overwritten with zeros."""
-    if KIND not in (await srv._features() or []):
-        pytest.skip("this cdexp has no mft-search")
     data = bytearray(gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "ntfs-traps.img.gz").read_bytes()))
     sector, per_cluster = struct.unpack_from("<HB", data, 11)
     for at in struct.unpack_from("<QQ", data, 48):  # the clusters of $MFT and of $MFTMirr
         place = at * sector * per_cluster
         assert data[place:place + 4] == b"FILE"
         data[place:place + 1024] = bytes(1024)
+    return data
+
+
+async def test_a_volume_whose_mft_is_lost(call, cdexp_env, tmp_path):
+    """cdexp's own NTFS image, with record 0 of $MFT and its copy in $MFTMirr overwritten with zeros."""
+    if KIND not in (await srv._features() or []):
+        pytest.skip("this cdexp has no mft-search")
+    data = _lost()
     image = tmp_path / "lost.img"
     image.write_bytes(data)
     subprocess.run([str(CDEXP), "add", "lostmft", str(image)], env=cdexp_env, check=True, capture_output=True)
@@ -120,3 +126,79 @@ async def test_a_volume_whose_mft_is_lost(call, cdexp_env, tmp_path):
     assert "next_calls" not in page
     whole = [r["path"] for r in page["rows"] if r["path_whole"]]
     assert whole and all(p.startswith("/") for p in whole)
+
+
+# -- its job as cdexp_search_bytes' recovered (2026-12-25) ----------------------------------------------------------------
+
+RUNNING = {"path": "/a", "kind": "file", "size": "9000", "data": "in runs", "state": "not in use", "path_whole": False}
+
+
+def test_a_hole_moves_the_place_in_the_file_and_has_none_on_the_volume():
+    row = srv._mft_recovered({**RUNNING, "runs": "4096+4096;hole+8192;65536+512"})
+    assert (row["data_runs"], row["data_map"]) == ("4096+4096;65536+512", "0@4096+4096;12288@65536+512")
+    assert srv._data_map(row) == [(0, 4096, 4096), (12288, 65536, 512)]
+
+
+@pytest.mark.parametrize("note", ["compressed: the runs hold compressed units", "x; these runs are of the data from cluster 16 of the file on"])
+def test_where_the_place_in_the_file_is_not_told_there_is_no_map(note):
+    row = srv._mft_recovered({**RUNNING, "runs": "4096+4096", "note": note})
+    assert row["data_map"] is None and row["data_runs"] == "4096+4096"
+    sparse = srv._mft_recovered({**RUNNING, "runs": "4096+4096", "note": "sparse; encrypted (EFS): the runs hold ciphertext"})
+    assert sparse["data_map"] == "0@4096+4096"
+
+
+@pytest.mark.parametrize("runs", [None, "", "hole+4096", "4096", "x+5", "4096+", "4096+y", "4096+512;", "-1+5", 7, "\u0661+5", "5+\u0661"])
+def test_runs_that_give_no_place_or_are_not_well_formed_place_nothing(runs):
+    row = srv._mft_recovered({**RUNNING, "runs": runs, "data_offset": 1})
+    assert row["data_runs"] is None and row["data_map"] is None and srv._row_extents(row) is None
+
+
+@pytest.mark.parametrize("given, path", [({"path": "/d/a"}, "/d/a"), ({"path": None, "name": "a"}, "a"), ({"path": None}, "(no name)")])
+def test_a_name_with_no_folder_is_not_shown_as_one_in_the_root(given, path):
+    assert srv._recovered_path(srv._mft_recovered({"runs": "0+1", **given})) == path
+
+
+async def test_matches_are_placed_in_the_records_files(monkeypatch):
+    rows = [{**RUNNING, "runs": "4096+4096;hole+8192;65536+512"},
+            {**RUNNING, "path": "/packed", "runs": "131072+4096", "note": "compressed: the runs hold compressed units", "path_whole": True},
+            {**RUNNING, "path": "/small", "data": "in the record", "runs": None}]
+
+    async def get(*segments, params=None):
+        return {"total": 3, "rows": rows}, {}
+
+    monkeypatch.setattr(srv.client, "get", get)
+    matches = [{"offset": 65540}, {"offset": 131080}, {"offset": 262144}]
+    out = await srv._recovered_in({"id": "1-1", "number": "1", "analysis": KIND, "volume": "0", "base": None}, matches, 10 ** 6)
+    assert [m["recovered"] for m in matches] == [
+        [{"row": 0, "path": "/a", "kind": "file", "offset_in_file": 12292, "state": "not in use", "path_whole": False,
+          "past_size": True}],
+        [{"row": 1, "path": "/packed", "kind": "file", "offset_in_file": None, "state": "not in use", "path_whole": True}], []]
+    assert out["rows_without_runs"] == 1 and out["rows_without_runs_note"] == srv.MFT_NO_RUNS_NOTE
+    assert out["assumption"] == srv.RECOVERED_ASSUMPTIONS[KIND] and out["offset_in_file_note"] == srv.RECOVERED_OFFSET_NOTE
+    assert "runs" in rows[0] and "data_map" not in rows[0]  # cdexp's own rows are left as they are
+
+
+def test_its_records_are_not_counted_as_what_was_recovered():
+    assert KIND in srv.RECOVERED_ASSUMPTIONS and KIND not in srv.NOT_RECOVERED_KINDS
+
+
+async def test_a_search_of_a_volume_whose_mft_is_lost_names_the_file(call, cdexp_env, tmp_path):
+    if KIND not in (await srv._features() or []):
+        pytest.skip("this cdexp has no mft-search")
+    data = _lost()
+    image = tmp_path / "lostr.img"
+    image.write_bytes(data)
+    subprocess.run([str(CDEXP), "add", "lostrec", str(image)], env=cdexp_env, check=True, capture_output=True)
+    where = {"disk": "lostrec", "volume": "0"}
+    job = (await call("cdexp_run_analysis", **where, kind=KIND, wait_seconds=60))["job"]
+    page = await call("cdexp_job_results", job_id=job["id"], columns=["path", "runs", "kind", "data"], limit=500)
+    whole = bytes(data)
+    row, start, at = next((r, start, at) for r in page["rows"] if r["kind"] == "file" and r["runs"] and r["runs"][0].isdigit()
+                          and "compressed" not in str(r["note"]) for start in [int(r["runs"].split("+")[0])]
+                          for at in range(start + 40, start + 4000, 8) if whole.find(whole[at:at + 16]) == at and whole.find(whole[at:at + 16], at + 1) < 0)
+    found = await call("cdexp_search_bytes", **where, pattern=whole[at:at + 16].hex(), hex=True, recovered=job["id"])
+    match = next(m for m in found["matches"] if m["offset"] == at)
+    named = next(r for r in match["recovered"] if r["path"] == (row["path"] or row["name"]))
+    assert named["offset_in_file"] == at - start and "state" in named and found["recovered"]["analysis"] == KIND
+    hinted = await call("cdexp_search_bytes", **where, pattern=whole[at:at + 16].hex(), hex=True)
+    assert hinted["recovered_job"] == job["id"]
