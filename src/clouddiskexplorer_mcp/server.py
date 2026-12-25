@@ -8894,14 +8894,15 @@ def _data_errors(told: dict[str, str]) -> dict[str, Any]:
 
 
 # cdexp 9c84d85d (damage-passed): a Btrfs file read through tree blocks damaged in every copy, or an NTFS file whose MFT record
-# is damaged. cdexp's sentence (cdexp_stat's entry_note has it) has the place; here only that it is so.
+# is damaged; from bccfce8e (xfs-checksums-said) an XFS file whose inode or list of extents is. cdexp's sentence (cdexp_stat's entry_note has it) has the place; here only that it is so.
 # cdexp e9a1adac (btrfs-contents-checked) also holds each sector of a Btrfs file against its checksum, and says in the same
 # header where the first copy was wrong and a sound second one was read, and where no checksum could be read. Neither
 # says that the contents are wrong, so each has a mark of its own. Words of any other form are damage passed.
 DAMAGE_PASSED_FEATURE = "damage-passed"
 BTRFS_CONTENTS_FEATURE = "btrfs-contents-checked"
 DAMAGE_PASSED_NOTE = ("damage_passed: what the file system keeps of this file (its record of what it holds and where, or the checksums of its "
-                      "contents) shows damage, or a change made outside the file system, and cdexp read past it. The file's size and "
+                      "contents) shows damage, or a change made outside the file system (or, where entry_note says so, changes its log still "
+                      "holds), and cdexp read past it. The file's size and "
                       "contents, with any hash, type, match or no match taken from them, "
                       "can be wrong. cdexp_stat's entry_note says what is damaged. Say so with what you report from the file")
 SECOND_COPY_NOTE = ("second_copy_read: some of this file's sectors are damaged in the first of the volume's two copies, and were read "
@@ -21906,11 +21907,12 @@ def _row_not_whole(row: dict[str, str]) -> dict[str, str]:
 
 
 # A manifest row's notes hold, among others, what damage the file was read past (cdexp's damage_passed_said, joined by "; "):
-# its MFT record's, its Btrfs tree blocks' or sectors', its FAT chain's, or a floppy's data errors. No column has it. A name
+# its MFT record's, its XFS inode's or list of extents', its Btrfs tree blocks' or sectors', its FAT chain's, or a floppy's data errors. No column has it. A name
 # quoted from the evidence can hold such words too: a copy is then said to be damaged that is not, never the reverse.
 EXPORT_DAMAGE = re.compile(
     r"its MFT record [0-9]+ is damaged from byte |(?:at least )?[0-9]+ of the sectors read of this file |"
     r"sectors of more than [0-9]+ files fail their checksum|[0-9]+ of the tree blocks that say what this file holds |"
+    r"inode [0-9]+(?: at byte [0-9]+ of the volume|: (?:a block of )?its |: an extent of )|"  # XFS (cdexp bccfce8e)
     r"the first FAT is damaged at |this image has sectors recorded with a data error |"
     r"[0-9]+ of (?:its [0-9]+ bytes|the bytes it is stored in) lie on sectors recorded with a data error ")
 EXPORT_DAMAGE_NOTE = ("read_past_damage: this many files were read past damage on the volume or in the image, each with cdexp's words in "

@@ -533,6 +533,7 @@ It was last checked against cdexp `8302027`.
 | a damaged or wiped GPT read from its second copy: `partition_table` entries `in` `GPT backup`, and `check-disk`'s regions for what no GPT keeps | `9255b980`, `36516c16` (feature `gpt-backup`) |
 | `fat-orphans`' `end_check`: whether a recovered file ends as its type does | `3bd61328` (feature `fat-orphans-end-check`) |
 | `fat-orphans`' rows `unplaced@BYTE`: directories that do not fit the volume's geometry, by name and time, nothing read by their cluster numbers | `f719cc7f` (feature `fat-orphans-unplaced`) |
+| An XFS file whose inode or list of extents fails its checksum is marked as read past damage (`damage_passed`, and `read_past_damage` in an export) | `bccfce8e` (feature `xfs-checksums-said`) |
 | `check-disk`'s `placed` (a region in a file system the partition table does not list) and `fill_pattern` with `by_sector`, `runs` and `runs_total` | `f367459d`, `0559a643` (feature `check-disk-placed`) |
 | `owner`'s shared sentences whole on their first row, "(same as [N] above: ...)" on later ones; a note where more than one live entry holds the byte | `58fd313b` |
 | errors where a damaged VHDX, qcow2, VDI or DMG read as zeros or other bytes; a split set with a part missing, and a VHD whose end is cut, said on the image line | `36cd81c1`, `cbc21e1e`, `04896bc6`, `3c108659`, `54913c5c`, `7a159da9` |

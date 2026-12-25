@@ -6643,8 +6643,7 @@ export roots) brought up to date.
 - **cdexp_hash_files says which files are only zeros, or empty (2026-12-24; from cdexp's feature only-zeros).** data_is (only_zeros or empty) on each such
   item, and data_is_note once: their hashes are those of every such file, so a match tells nothing. It is found from the bytes as they are hashed, so it
   needs no newer cdexp and holds for live files too; cdexp's X-Cdexp-Only-Zeros comes only for a deleted file sent whole, and can speak of its first bytes
-  alone. Tests: tests/test_1224_hashed_zeros.py; 7 mutants, all caught. Not done: cdexp_hash_range and cdexp_hash_ranges (a range is not a file, and a full
-  page of ranges has no room for it); cdexp_read_file gives nonzero, which says it of what was read.
+  alone. Tests: tests/test_1224_hashed_zeros.py; 7 mutants, all caught. Not done then: cdexp_hash_range and cdexp_hash_ranges (both say it now: RANGE_ZEROS_NOTE, only_zeros_items); cdexp_read_file gives nonzero, which says it of what was read.
 - **cdexp 43e68b59: XFS volumes have a replayed view too, and a ZIP over a disk's start is no longer said to be near its end (2026-12-24).** The view's code
   needed no change for XFS (feature replayed-view-xfs), only its advice, which now names xfs-deleted and xfs-log. cdexp lists a ZIP over the start of a disk
   with no partition table as 0:zip, and then one near its end as 0:zip-end; zip_beside_note took every 0:zip for the one near the end. Where it lies decides
@@ -6862,8 +6861,8 @@ export roots) brought up to date.
   (the job's ID and its first format of txt, json, bodyfile), and says to go on from each next_offset. Any other refusal is as before. Tests: tests/test_1224_export_results.py (8 mutants, all caught). Not done: a diff's CSV itself (asked of cdexp).
 - **The evaluation round on mcp-stable-20261224d (r1227, 2026-12-24).** Three sets of six cases: 26 of 26 asked rows in every set (25.67 the round before); unasked rows 2.0 of 4 (3.17). First fix from it: two agents tested a column of words (search-index's
   on_volume, "live") with {"not_in": [true]}, which left nothing out and said nothing. where_bool_not_columns now names such a column, and where_values_seen gives its words, there and where an eq or in of true or false matched nothing
-  (in was silent too). Tests: tests/test_1227_round.py (11 mutants; one showed a condition that did nothing, removed; the others caught). Not done, from the same round: cdexp_search_bytes count_only refuses recovered, and owners does not
-  offer it; cdexp_system's typed_installs is cut inside a name; cdexp_flagged counts a run on @replayed apart from its base volume; browser-history's state fills a page unasked; by_folder is one level deep.
+  (in was silent too). Tests: tests/test_1227_round.py (11 mutants; one showed a condition that did nothing, removed; the others caught). Not done, from the same round (count_only with recovered, and typed_installs cut inside a name, were built the same day: below): owners does not
+  offer recovered; cdexp_flagged counts a run on @replayed apart from its base volume; browser-history's state fills a page unasked; by_folder is one level deep.
 - **cdexp_system's package lists are cut between packages (2026-12-24, r1227, all three Linux runs).** typed_installs' packages were cut in the middle of the text, which joined the start of one package to the end of another ("build-essent[...cut]ux-libc-dev
   3.13.0"), so a version could be read on the wrong package. A long list now gives whole packages, those that the command names first, and packages_left_out counts the rest. Tests: tests/test_1227_round.py (11 mutants, all caught, one after
   a case was added). Also a test that a journal's wipe_renames of null, which cdexp will give where nothing was renamed, makes no flag.
@@ -6952,3 +6951,5 @@ export roots) brought up to date.
   one with a real cdexp killed (11 mutants, all caught).
 - **fat-orphans' geometries and clock-changes' `until_earlier_seconds`, ahead of the next candidate (2026-12-25; cdexp 7bd57f33 and f48637d1, both asked for here).** Texts only. "Fits no known FAT geometry" was wrong: cdexp had only tried this volume's, and this server's note and help repeated it. They say "does not fit this volume's geometry" now, true of the
   older cdexp too, and the help tells of summary.unplaced_geometries and until_earlier_seconds. The keys rows_of_no_known_geometry and no_known_geometry_note keep their names. r1226's "23 entries, 22 rows" was the agent's own miscount: the kept page has 23 file rows and the directory's, and this server counted 23. Tests: tests/test_1225_cdexp_7bd57f33.py.
+- **An exported XFS file whose inode or list of extents fails its checksum is said to be read past damage (2026-12-25, ahead of the next candidate; cdexp bccfce8e, feature xfs-checksums-said).** Reads and hashes had the mark already, as any words of X-Cdexp-Damage-Passed that are not known to be milder count as damage. An export's report goes by the beginnings of cdexp's
+  sentences, and the XFS ones were not among them: such a copy was `verified` with nothing said. damage_passed_note now also allows for changes that the file system's log still holds, which cdexp then says in the entry_note. Tests: tests/test_1225_xfs_said.py, on a real image with a byte of an inode changed (6 mutants, all caught).
