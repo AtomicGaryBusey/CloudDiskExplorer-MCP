@@ -2969,6 +2969,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         data["image_incomplete_note"] = IMAGE_INCOMPLETE_NOTE
     if VHD_BY_COPY in image:
         data["image_cut_note"] = VHD_BY_COPY_NOTE
+    if not data.get("source_waiting"):
+        data.update(await _acquisition_unread(disk))
     table = data.get("partition_table")
     if isinstance(table, dict) and any(isinstance(e, dict) and e.get("in") == GPT_BACKUP
                                        for e in table.get("entries") or []):
@@ -3003,6 +3005,35 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     return {"_untrusted": UNTRUSTED, **({"journal_warning": JOURNAL_WARNING, "journal_warning_volumes": behind}
                                         if behind else {}),
             **({"replayed_volumes": views, "replayed_volumes_note": REPLAYED_LISTED} if views else {}), **data}
+
+
+# cdexp's unread route, asked of the whole disk, tells an image with a record of what its acquisition could not read from
+# one that keeps none (its session, 2026-12-24): never_read's absence means something only with the first. It reads no evidence.
+ACQUISITION_NOTES = {
+    "none": ("acquisition_unread: this image's format can record the sectors its acquisition could not read, and this image records none"),
+    "some": ("acquisition_unread: this image records unread_bytes bytes that its acquisition could not read. It holds something "
+             "else there, mostly zeros, that is not the evidence's; a file partly there says so (never_read) where cdexp can tell"),
+    "no record": ("acquisition_unread: this image keeps no record of sectors its acquisition could not read, so whether there "
+                  "were any is not known, and nothing here can mark a file for it"),
+}
+
+
+async def _acquisition_unread(disk: str) -> dict[str, Any]:
+    """For cdexp_disk_info: acquisition_unread and its note; {} where cdexp gives no answer to rely on."""
+    try:
+        if not await _declared(UNREAD_ROUTE_FEATURE):
+            return {}
+        async with asyncio.timeout(UNREAD_ROUTE_SECONDS):
+            data, _ = await client.get("disks", disk, "unread", params={"offset": "0"})
+        if data["known"] is False:
+            return {"acquisition_unread": {"recorded": False}, "acquisition_unread_note": ACQUISITION_NOTES["no record"]}
+        total, count = _taken_off(data["unread_bytes"]), _taken_off(data["range_count"])
+        if data["known"] is not True or total is None or count is None or bool(total) != bool(count):
+            return {}
+    except Exception:  # noqa: BLE001 - said beside the answer, never the reason it fails
+        return {}
+    return {"acquisition_unread": {"recorded": True, "unread_bytes": total, "range_count": count},
+            "acquisition_unread_note": ACQUISITION_NOTES["some" if total else "none"]}
 
 
 CHECK_IMAGE_CONFIRMED = ("; this one is over the cost gate's bound: check_image_cost says how long it would take, and "
@@ -8691,7 +8722,8 @@ NEVER_READ_NOTE = ("never_read: some of this file (of the range read, where cdex
                    "the file's, and equal or different hashes, a type, or no match prove nothing for those bytes. Reading again "
                    "gives the same. bytes: how many (at_most: true where whole blocks were counted); null: it may be so, not "
                    "known. cdexp_stat's never_read has the places, so whether bytes shown here are among them. Say so with what you report from the file. A file without "
-                   "never_read is no proof of the contrary: many image formats keep no such record, and cdexp cannot mark every file (cdexp_analysis_help "
+                   "never_read is no proof of the contrary: many image formats keep no such record (cdexp_disk_info's "
+                   "acquisition_unread says whether this one does), and cdexp cannot mark every file (cdexp_analysis_help "
                    "kind hashset says which)")
 
 

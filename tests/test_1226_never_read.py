@@ -133,10 +133,70 @@ def test_an_empty_list_is_not_shown_as_all_read():
 
 
 async def test_a_missing_mark_is_not_called_a_proof(call):
+    assert "acquisition_unread says whether this one does" in srv.NEVER_READ_NOTE
     assert "no proof of the contrary" in srv.NEVER_READ_NOTE and "cdexp_analysis_help kind hashset" in srv.NEVER_READ_NOTE
     text = str(await call("cdexp_analysis_help", kind="hashset"))
     for case in ("are not marked", "a solid 7z, a cab", "APFS", "MFT record, inode, FAT chain", "missing sectors, which are only counted"):
         assert case in text, case
+
+
+def _unread(monkeypatch, answer, features=(srv.UNREAD_ROUTE_FEATURE,)):
+    asked = []
+
+    async def declared():
+        return list(features)
+
+    async def get(*segments, params=None):
+        asked.append((segments, params))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, {}
+
+    monkeypatch.setattr(srv, "_features", declared)
+    monkeypatch.setattr(srv.client, "get", get)
+    return asked
+
+
+@pytest.mark.parametrize("answer, said, words", [
+    ({"known": False, "unread_bytes": None, "range_count": 0}, {"recorded": False}, "no record"),
+    ({"known": True, "unread_bytes": 0, "range_count": 0}, {"recorded": True, "unread_bytes": 0, "range_count": 0}, "none"),
+    ({"known": True, "unread_bytes": "1024", "range_count": 2}, {"recorded": True, "unread_bytes": 1024, "range_count": 2}, "some")])
+async def test_a_disk_says_whether_its_image_records_what_was_not_read(monkeypatch, answer, said, words):
+    asked = _unread(monkeypatch, answer)
+    assert await srv._acquisition_unread("pc") == {"acquisition_unread": said,
+                                                   "acquisition_unread_note": srv.ACQUISITION_NOTES[words]}
+    assert asked == [(("disks", "pc", "unread"), {"offset": "0"})]  # the disk's, never a volume's
+
+
+@pytest.mark.parametrize("answer", [
+    {}, [], None, {"known": None}, {"known": 1, "unread_bytes": 0, "range_count": 0}, {"known": True, "unread_bytes": None, "range_count": 0},
+    {"known": True, "unread_bytes": 5, "range_count": 0}, {"known": True, "unread_bytes": 0, "range_count": 1},
+    {"known": True, "unread_bytes": 0, "range_count": None}, srv.CdexpApiError(500, "internal", "no"), TimeoutError()])
+async def test_an_answer_not_to_be_relied_on_says_nothing(monkeypatch, answer):
+    _unread(monkeypatch, answer)
+    assert await srv._acquisition_unread("pc") == {}
+
+
+async def test_a_cdexp_without_the_route_is_not_asked(monkeypatch):
+    asked = _unread(monkeypatch, {"known": False}, features=())
+    assert await srv._acquisition_unread("pc") == {} and not asked
+
+
+@pytest.mark.parametrize("waiting", [None, {"seconds": 5}])
+async def test_the_disk_is_not_asked_while_its_source_waits(call, monkeypatch, waiting):
+    asked = []
+
+    async def told(disk):
+        asked.append(disk)
+        return {"acquisition_unread": {"recorded": False}}
+
+    async def get(*segments, params=None):
+        return {"name": "pc", "size": 512, "volumes": [], **({"source_waiting": waiting} if waiting else {})}, {}
+
+    monkeypatch.setattr(srv, "_acquisition_unread", told)
+    monkeypatch.setattr(srv.client, "get", get)
+    out = await call("cdexp_disk_info", disk="pc")
+    assert ("acquisition_unread" in out) is (waiting is None) and asked == ([] if waiting else ["pc"])
 
 
 async def test_undetermined_needs_the_feature(call, monkeypatch):
@@ -168,6 +228,9 @@ async def test_a_real_image_with_a_sector_nobody_read(call, cdexp_env, tmp_path)
     subprocess.run([str(CDEXP), "add", "badimage", str(image)], env=cdexp_env, check=True, capture_output=True)
     bad = {"disk": "badimage", "volume": "0"}
     await call("cdexp_index_volume", **bad, wait_seconds=60)
+    told = {disk: (await call("cdexp_disk_info", disk=disk)).get("acquisition_unread") for disk in ("badimage", "wholeimage", "fat")}
+    assert told == {"badimage": {"recorded": True, "unread_bytes": 512, "range_count": 1},
+                    "wholeimage": {"recorded": True, "unread_bytes": 0, "range_count": 0}, "fat": {"recorded": False}}
     hashed = await call("cdexp_hash_files", **bad, paths=[path])
     assert hashed["items"][0]["never_read"] == COUNTED and hashed["never_read_note"] == srv.NEVER_READ_NOTE
     assert (await call("cdexp_read_file", **bad, path=path, max_bytes=8))["never_read"] == COUNTED  # from 0: the whole file's

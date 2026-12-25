@@ -6850,3 +6850,7 @@ export roots) brought up to date.
 - **The folders offered where one user's folder is refused, on Windows XP and for doc-meta (round r1226, item 9's rest; 2026-12-24).** exif also offers `My Documents/My Pictures` and `My Documents/Downloads` where the user's folder has a live
   `My Documents` (one more listing, inside the same 5 s). doc-meta by_content, refused the same way, now offers the user's Documents, My Documents, Downloads and Desktop (`PICTURE_FOLDERS`, by kind). Both say what is not in them.
   Tests: tests/test_1226_round.py (11 mutants, all caught).
+- **cdexp_disk_info says whether the image records what its acquisition could not read (2026-12-24).** never_read's absence means something only for an image that keeps such a record. cdexp's session pointed out that its `unread` route, asked of the whole
+  disk, tells the two apart (`known`): `acquisition_unread` gives `recorded`, and where true `unread_bytes` and `range_count`, with a fixed note for each case. Asked of the disk, never of a volume (a RAID's, LVM's or shadow copy's `known` is false for
+  another reason); for an image inside another it is the inner image's own record. One request that reads no evidence, at most 5 s, none while the source waits, and an answer that does not add up gives nothing. NEVER_READ_NOTE points there.
+  Tests: tests/test_1226_never_read.py (10 mutants, all caught), live on an E01 with an unread sector, the same image whole, and a raw image.
