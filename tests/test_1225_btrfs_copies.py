@@ -9,6 +9,8 @@ import subprocess
 import pytest
 from conftest import CDEXP, CDEXP_SRC
 
+import clouddiskexplorer_mcp.server as srv
+
 NODE = 16384
 
 
@@ -38,6 +40,10 @@ async def test_what_a_damaged_tree_block_leaves_known_is_said(call, cdexp_env, t
         assert [said in line for line in lines if "tree blocks" in line] == ([True] if copies else []), lines
     assert [e["name"] for e in found["entries"]] == ["jello.txt" if copies == 2 else "hello.txt"]
     assert ("damaged in every copy" in entry.get("entry_note", "")) == (copies == 2)
+    if await srv._declared(srv.DAMAGE_PASSED_FEATURE):
+        for tool, args in (("cdexp_read_file", {"path": "/dir/nested.txt"}), ("cdexp_hash_files", {"paths": ["/dir/nested.txt"]}),
+                           ("cdexp_search_file", {"path": "/dir/nested.txt", "pattern": "nest"})):
+            assert ("damage_passed_note" in await call(tool, disk=name, volume="0", **args)) == (copies == 2), tool
     assert ("index_warning" in found) == (copies == 2) and found.get("not_read", False) == (copies == 2)
 
 
