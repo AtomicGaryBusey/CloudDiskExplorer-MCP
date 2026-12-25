@@ -160,6 +160,10 @@ def _mac_libc():
         libc = ctypes.CDLL(ctypes.util.find_library("c") or "/usr/lib/libc.dylib", use_errno=True)
         libc.acl_get_link_np.restype = ctypes.c_void_p
         libc.acl_get_link_np.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        libc.acl_get_fd_np.restype = libc.acl_init.restype = ctypes.c_void_p
+        libc.acl_get_fd_np.argtypes = [ctypes.c_int, ctypes.c_int]
+        libc.acl_init.argtypes = [ctypes.c_int]
+        libc.acl_set_fd_np.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
         libc.acl_get_entry.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
         libc.acl_get_tag_type.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
         libc.acl_get_permset.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
@@ -173,11 +177,17 @@ def _mac_libc():
 
 
 def _mac_acl(path: Path, inside: bool) -> None:
+    acl = _mac_libc().acl_get_link_np(os.fsencode(path), _ACL_TYPE_EXTENDED)
+    if _mac_grants(acl, path, _ACL_INSIDE if inside else _ACL_ABOVE):
+        raise NotPrivate(f"{path}: an ACL entry lets another principal change it")
+
+
+def _mac_grants(acl: int | None, path: Path, rights: tuple[int, ...] | None) -> bool:
+    """Whether an ACL as macOS gave it (freed here) has an entry that gives another principal one of these rights (None: any)."""
     libc = _mac_libc()
-    acl = libc.acl_get_link_np(os.fsencode(path), _ACL_TYPE_EXTENDED)
     if not acl:
         if ctypes.get_errno() in (2, 0):  # ENOENT: no ACL
-            return
+            return False
         raise NotPrivate(f"{path}: its ACL cannot be read")
     try:
         entry = ctypes.c_void_p()
@@ -192,8 +202,7 @@ def _mac_acl(path: Path, inside: bool) -> None:
             permset = ctypes.c_void_p()
             if libc.acl_get_permset(entry, ctypes.byref(permset)) != 0:
                 raise NotPrivate(f"{path}: an ACL entry's rights cannot be read")
-            granted = [p for p in (_ACL_INSIDE if inside else _ACL_ABOVE) if libc.acl_get_perm_np(permset, p) == 1]
-            if not granted:
+            if rights is not None and not any(libc.acl_get_perm_np(permset, p) == 1 for p in rights):
                 continue
             qualifier = libc.acl_get_qualifier(entry)
             who, kind = ctypes.c_uint32(), ctypes.c_int()
@@ -202,9 +211,44 @@ def _mac_acl(path: Path, inside: bool) -> None:
             if qualifier:
                 libc.acl_free(ctypes.c_void_p(qualifier))
             if not (known and kind.value == _ID_TYPE_UID and who.value in (os.geteuid(), 0)):
-                raise NotPrivate(f"{path}: an ACL entry lets another principal change it")
+                return True
+        return False
     finally:
         libc.acl_free(ctypes.c_void_p(acl))
+
+
+def make_private(path: Path) -> bool:
+    """Take every other account's access from this folder or file of ours, which check() has passed: whether there was any
+    (owner decision 2026-12-25). NotPrivate where it cannot be taken. Windows is not done: False."""
+    if sys.platform == "win32":
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise NotPrivate(f"{path}: cannot be examined ({exc.strerror})") from None
+    try:
+        st = os.fstat(fd)
+        if st.st_uid != os.geteuid() or not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+            raise NotPrivate(f"{path}: not a folder or a file of this account")
+        shared = bool(st.st_mode & 0o077)
+        if shared:  # on Linux this bounds every named ACL entry too: the group bits are the ACL's mask
+            os.fchmod(fd, stat.S_IMODE(st.st_mode) & 0o700)
+        if sys.platform == "darwin":
+            libc = _mac_libc()
+            if _mac_grants(libc.acl_get_fd_np(fd, _ACL_TYPE_EXTENDED), path, None):
+                empty = libc.acl_init(0)
+                try:
+                    if not empty or libc.acl_set_fd_np(fd, empty, _ACL_TYPE_EXTENDED) != 0:
+                        raise NotPrivate(f"{path}: another account can read it, and its ACL cannot be changed")
+                finally:
+                    if empty:
+                        libc.acl_free(ctypes.c_void_p(empty))
+                shared = True
+        return shared
+    except OSError as exc:
+        raise NotPrivate(f"{path}: another account can read it, and that cannot be changed ({exc.strerror})") from None
+    finally:
+        os.close(fd)
 
 
 class _StatFs(ctypes.Structure):  # macOS's struct statfs (64-bit inodes)

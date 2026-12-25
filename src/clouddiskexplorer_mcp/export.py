@@ -318,6 +318,7 @@ def root_log(base: Path) -> Path:
     private = io_path(base / PRIVATE)
     if private.is_symlink() or private.is_junction():  # a junction: Windows' link to a folder
         raise ExportError(f"{base / PRIVATE} is a symbolic link")
+    there = private.exists()
     private.mkdir(mode=0o700, exist_ok=True)
     log = base / PRIVATE / LOG_NAME
     opened = io_path(log)
@@ -325,7 +326,27 @@ def root_log(base: Path) -> Path:
         raise ExportError(f"{log} is not a regular file")
     # Security review H2/H3: an existing log folder is not made private by mkdir: checked, the log file too.
     _private(base, [PRIVATE, f"{PRIVATE}/{LOG_NAME}"])
+    # Security review acf_cd5d8564, owner decision 2026-12-25: a log that was there already, and that other accounts could
+    # read, is made private. The check above is of who can change it.
+    from .privateroot import NotPrivate, make_private
+    try:
+        changed = [make_private(path) for path in (private, opened) if path is private or path.exists()]
+    except NotPrivate as exc:
+        raise _not_private(exc) from None
+    if any(changed) and there:  # a folder made here can take an access list from the root: nobody read a log in it
+        _log_was_shared.add(base)
     return log
+
+
+_log_was_shared: set[Path] = set()  # roots whose log others could read until this server made it private: said once each
+
+
+def log_was_shared(base: Path) -> bool:
+    """Whether this root's log was made private by an export since this was last asked."""
+    if base not in _log_was_shared:
+        return False
+    _log_was_shared.discard(base)
+    return True
 
 
 def create_file(path: Path) -> int:

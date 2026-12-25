@@ -343,3 +343,91 @@ def test_a_mac_grant_inherited_by_a_folder_made_inside_is_refused(root):
 def test_a_group_writable_root_is_refused_with_the_fix_named(root):
     os.chmod(root, 0o775)  # as Ubuntu's umask 0002 makes it
     _refused(root, match="chmod go-w on it, or chmod 700")
+
+
+# -- a log that others can read (security review acf_cd5d8564, owner decision 2026-12-25) ------------------------------------------------
+
+def _mode(path):
+    return path.stat().st_mode & 0o777
+
+
+@POSIX_ONLY
+@pytest.mark.parametrize("folder, log", [(0o755, 0o644), (0o700, 0o640), (0o711, 0o600), (0o750, None)])
+def test_a_log_that_others_can_read_is_made_private(root, folder, log):
+    private = root / export.PRIVATE
+    private.mkdir()
+    (root / "other").mkdir()
+    os.chmod(root / "other", 0o755)
+    if log is not None:
+        (private / export.LOG_NAME).write_text("{}\n")
+        os.chmod(private / export.LOG_NAME, log)
+    path = export.root_log(root)
+    assert _mode(private) == 0o700 and (log is None or (_mode(path) == 0o600 and path.read_text() == "{}\n"))
+    assert _mode(root / "other") == 0o755
+    assert export.log_was_shared(root) and not export.log_was_shared(root)
+    export.root_log(root)
+    assert not export.log_was_shared(root)
+
+
+@POSIX_ONLY
+def test_a_new_log_is_private_and_nothing_is_said(root):
+    export.append([export.root_log(root)], [{"record": "one"}])
+    export.root_log(root)
+    assert _mode(root / export.PRIVATE / export.LOG_NAME) == 0o600 and not export.log_was_shared(root)
+
+
+@POSIX_ONLY
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs")
+def test_a_mac_read_grant_on_the_log_is_taken_away(root):
+    log = export.root_log(root)
+    export.append([log], [{"record": "one"}])
+    subprocess.run(["chmod", "+a", "everyone allow read", str(log)], check=True)
+    export.root_log(root)
+    assert "everyone" not in subprocess.run(["ls", "-le", str(log)], capture_output=True, text=True, check=True).stdout
+    assert export.log_was_shared(root) and log.read_text() == '{"record": "one"}\n'
+
+
+@POSIX_ONLY
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs")
+@pytest.mark.parametrize("entry", ["everyone deny delete", "{me} allow read"])
+def test_a_mac_entry_that_gives_no_other_account_anything_stays(root, entry):
+    log = export.root_log(root)
+    export.append([log], [{"record": "one"}])
+    entry = entry.format(me=subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip())
+    subprocess.run(["chmod", "+a", entry, str(log)], check=True)
+    export.root_log(root)
+    listed = subprocess.run(["ls", "-le", str(log)], capture_output=True, text=True, check=True).stdout
+    subprocess.run(["chmod", "-N", str(log)], check=True)  # an entry that denies deletion would keep pytest's folder
+    assert "0:" in listed
+    assert not export.log_was_shared(root)
+
+
+@POSIX_ONLY
+def test_a_log_that_cannot_be_made_private_refuses_the_export(root, monkeypatch):
+    (root / export.PRIVATE).mkdir()
+    os.chmod(root / export.PRIVATE, 0o755)
+
+    def no(*_a):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "fchmod", no)
+    with pytest.raises(export.ExportError, match="that cannot be changed"):
+        export.root_log(root)
+
+
+@POSIX_ONLY
+def test_only_a_folder_or_file_of_ours_is_changed(root):
+    (root / "link").symlink_to(root)
+    os.mkfifo(root / "pipe")
+    for name in ("link", "pipe", "missing"):
+        with pytest.raises(pr.NotPrivate):
+            pr.make_private(root / name)
+
+
+@POSIX_ONLY
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS ACLs")
+def test_a_folder_made_here_that_takes_a_grant_from_the_root_is_private_and_nothing_is_said(root):
+    subprocess.run(["chmod", "+a", "everyone allow read,search,directory_inherit,file_inherit", str(root)], check=True)
+    log = export.root_log(root)
+    assert "everyone" not in subprocess.run(["ls", "-lde", str(log.parent)], capture_output=True, text=True, check=True).stdout
+    assert not export.log_was_shared(root)

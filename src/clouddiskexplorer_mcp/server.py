@@ -22236,9 +22236,15 @@ def _not_exported_record(disk: str, volume: str, job_id: str, row: dict[str, str
 
 
 def _cloud_note(base: Path) -> dict[str, str]:
-    """root_note where the export root is inside a cloud-synced folder (owner decision, 2026-12-04: warned of)."""
+    """root_note where the export root is inside a cloud-synced folder (owner decision, 2026-12-04: warned of), and log_note
+    where this export made the root's log private (owner decision, 2026-12-25)."""
     service = export.cloud_synced(base)
-    return {"root_note": export.CLOUD_SYNCED_NOTE.format(service)} if service else {}
+    return {**({"root_note": export.CLOUD_SYNCED_NOTE.format(service)} if service else {}),
+            **({"log_note": LOG_MADE_PRIVATE_NOTE} if export.log_was_shared(base) else {})}
+
+
+LOG_MADE_PRIVATE_NOTE = ("other accounts on this computer could read the export root's provenance log (.cdexp-mcp): this export "
+                         "took that access away, and changed nothing else in the root. What they read before is not known")
 
 
 OUTPUT_IDENTITY_FEATURE = "export-output-identity"  # cdexp 7464b4bc
