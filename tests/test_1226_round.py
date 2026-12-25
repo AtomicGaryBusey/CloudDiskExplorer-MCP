@@ -1,7 +1,11 @@
 """The evaluation round after mcp-stable-20261224c: the match_hashes call pairs jobs that have rows, and a prefetch name
 that can match no executable says so."""
 
+import gzip
+import subprocess
+
 import pytest
+from conftest import CDEXP, CDEXP_PYTHON, CDEXP_SRC
 
 import clouddiskexplorer_mcp.server as srv
 from test_round26 import _job as _rows_job
@@ -123,3 +127,28 @@ async def test_stat_gives_the_other_file(call, monkeypatch):
     monkeypatch.setattr(srv.client, "get", answer)
     out = await call("cdexp_stat", disk="pc", volume="0", path="/a")
     assert out["entry"]["clusters_shared_with"] == {"": "/b"}
+
+
+async def test_a_real_pair_of_deleted_files(call, cdexp_env, tmp_path):
+    """cdexp's own test image: two deleted files whose records name the same free clusters."""
+    if "ntfs-clusters-shared" not in (await srv._features() or []):
+        pytest.skip("this cdexp does not say which deleted files name the same clusters")
+    image = tmp_path / "pair.img"
+    image.write_bytes(gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "ntfs-meta.img.gz").read_bytes()))
+    subprocess.run([str(CDEXP_PYTHON), "-I", "-c", "import sys; sys.path[:0] = sys.argv[2:]; import test_ntfs_shared_clusters as t; "
+                    "t.two_deleted(sys.argv[1])", str(image), str(CDEXP_SRC / "tests")],
+                   env=cdexp_env, check=True, capture_output=True)
+    subprocess.run([str(CDEXP), "add", "pair", str(image)], env=cdexp_env, check=True, capture_output=True)
+    where = {"disk": "pair", "volume": "0"}
+    await call("cdexp_index_volume", **where, wait_seconds=60)
+    shared = {}
+    for row in (await call("cdexp_find", **where, pattern="*", deleted="only", limit=200))["entries"]:
+        entry = (await call("cdexp_stat", **where, path=row["path"], ref=row["ref"], deleted=True))["entry"]
+        if entry.get("clusters_shared_with"):
+            shared[row["path"]] = (row["ref"], entry)
+    assert len(shared) == 2
+    (one, (ref, entry)), (two, (_, other)) = shared.items()
+    assert entry["clusters_shared_with"] == {"": two} and other["clusters_shared_with"] == {"": one}
+    assert "another deleted file" in entry["ntfs_recovery"]["contents"]
+    read = await call("cdexp_read_file", **where, path=one, ref=ref, max_bytes=16)
+    assert read["recovery"] == {"clusters": None, "in_use_now": None} and read["recovery_note"] == srv.RECOVERY_NOTE

@@ -6805,4 +6805,5 @@ export roots) brought up to date.
 - **Deleted NTFS files that name the same clusters (2026-12-24; ahead of cdexp's ntfs-clusters-shared, 895f939f, not in a stable yet).** cdexp now gives X-Cdexp-Recovery as unknown where the clusters are free and another
   deleted file names some of them, and `clusters_shared_with` in the entry's details. cdexp_stat passes the entry whole, so it shows; the recovery note said only "not known" of a null and now gives this cause and where the other
   file is named. Checked at the same time: cdexp's new words for a folder damaged on the disk (03df82ce) end its note otherwise than UNREAD_TAIL, which is read only where a cdexp does not declare unread-flag, so no current
-  cdexp reaches it. Tests: tests/test_1226_round.py (words, and the field through cdexp_stat). Not done: a check on a real pair of such files, until a pinned cdexp has the feature.
+  cdexp reaches it. Tests: tests/test_1226_round.py (the words, the field through cdexp_stat, and, at cdexp cc5f0fb6, a real
+  pair that cdexp's own test helper makes: each names the other, and what is read of one says not known).
