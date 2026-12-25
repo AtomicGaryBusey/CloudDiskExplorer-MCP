@@ -260,12 +260,16 @@ def test_a_log_that_others_can_read_is_made_private(tmp_path, on):
     export.root_log(tmp_path)
     export.log_was_shared(tmp_path)
     (tmp_path / "other").mkdir()
+    # Only a list that gives others something is replaced: mkdir(0o700)'s names the owner (OW), and is left as it is.
+    folder = _sddl(log.parent) if on == "log" else winfs.private_sddl(True)
     for path, name in ((log.parent, "folder"), (log, "log"), (tmp_path / "other", "both")):
         if on in (name, "both"):
             _grant(path, "(R)")
     other = _sddl(tmp_path / "other")
     assert export.root_log(tmp_path) == log
-    assert _sddl(log.parent) == winfs.private_sddl(True) and _sddl(log) == winfs.private_sddl(False)
+    # SetNamedSecurityInfoW marks the list it sets auto-inherited (AI), which gives nobody anything; P is what protects it.
+    assert _sddl(log.parent).replace("D:PAI(", "D:P(") == folder
+    assert _sddl(log).replace("D:PAI(", "D:P(") == winfs.private_sddl(False)
     assert _sddl(tmp_path / "other") == other and log.read_text() == '{"record": "x"}\n'
     assert export.log_was_shared(tmp_path)
     export.root_log(tmp_path)
