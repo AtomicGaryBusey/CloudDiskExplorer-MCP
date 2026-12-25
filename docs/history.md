@@ -6789,4 +6789,5 @@ export roots) brought up to date.
   for an absence. Asked: the job's incomplete, unreadable_dirs, unreadable_paths and unanswered_dirs are to be those of the index that stays (the ZGX session agreed, the same day). `_index_seen` reads them as any build's, drops
   what the messages of the build not used had named, and the job says first which index is in use. Tests: tests/test_1224_kept_before.py (4 mutants, all caught; a line that did nothing was taken out). Run live
   against cdexp b08ba632, which gives those fields, with a wrapper that makes chosen folders of a small FAT16 image fail: a whole index stays with no gaps and no warning on ls; one that lacks a folder stays, and the job and
-  ls give its one gap, not the two of the build not used; a whole build afterwards clears the warning. Not done: that run as a test of the suite (it needs a FAT image with several folders, which was made with hdiutil).
+  ls give its one gap, not the two of the build not used; a whole build afterwards clears the warning. The same is tests/test_1224_kept_live.py, on a volume the
+  tests write (2 cases, which fail without the change; skipped on a cdexp without the feature, and on Windows, where the wrapper cannot run).
