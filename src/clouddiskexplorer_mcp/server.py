@@ -21805,6 +21805,7 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
         **({"data_is": "only_zeros"} if zeros else {}),
         **_row_cut_short(row),
         **_row_not_whole(row),
+        **_row_damage(row),
         **_row_recovery(row),
         "notes": row.get("notes") or None,
         "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")},
@@ -21868,6 +21869,31 @@ def _row_not_whole(row: dict[str, str]) -> dict[str, str]:
     """{"not_whole": why} for a manifest row whose copy is known not to be the whole file; {} for the others."""
     why = _uncell(row.get("not_whole") or "").strip()
     return {"not_whole": why} if why else {}
+
+
+# A manifest row's notes hold, among others, what damage the file was read past (cdexp's damage_passed_said, joined by "; "):
+# its MFT record's, its Btrfs tree blocks' or sectors', its FAT chain's, or a floppy's data errors. No column has it. A name
+# quoted from the evidence can hold such words too: a copy is then said to be damaged that is not, never the reverse.
+EXPORT_DAMAGE = re.compile(
+    r"its MFT record [0-9]+ is damaged from byte |(?:at least )?[0-9]+ of the sectors read of this file |"
+    r"sectors of more than [0-9]+ files fail their checksum|[0-9]+ of the tree blocks that say what this file holds |"
+    r"the first FAT is damaged at |this image has sectors recorded with a data error |"
+    r"[0-9]+ of (?:its [0-9]+ bytes|the bytes it is stored in) lie on sectors recorded with a data error ")
+EXPORT_DAMAGE_NOTE = ("read_past_damage: this many files were read past damage on the volume or in the image, each with cdexp's words in "
+                      "exported and in the provenance log. Where those say that a sound second copy was read, the contents are not in "
+                      "doubt; otherwise the copy and its hashes can differ from the file as it was written. verified says only "
+                      "that the copy is what was read")
+
+
+def _row_damage(row: dict[str, str]) -> dict[str, str]:
+    """{"read_past_damage": cdexp's sentences} for a manifest row whose file was read past damage; {} for the others."""
+    said = [part for part in (row.get("notes") or "").split("; ") if EXPORT_DAMAGE.match(part)]
+    return {"read_past_damage": "; ".join(said)} if said else {}
+
+
+def _damaged_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
+    count = sum(1 for f in files if f.get("read_past_damage"))
+    return {"read_past_damage": count, "read_past_damage_note": EXPORT_DAMAGE_NOTE} if count else {}
 
 
 EXPORT_ZEROS_NOTE = ("only_zeros_files: every byte of this many copies is zero, so their hashes identify nothing: any file of so many "
@@ -21957,7 +21983,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
             files += [{"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
                        "verified": r["check"]["verified"], **({"cut_short": True} if "cut_short" in r else {}),
                        **({"data_is": r["data_is"]} if "data_is" in r else {}),
-                       **({"not_whole": _scrub(_visible(r["not_whole"]))} if "not_whole" in r else {}),
+                       **{k: _scrub(_visible(r[k])) for k in ("not_whole", "read_past_damage") if k in r},
                        **({"recovery": r["recovery"]} if "recovery" in r else {})}
                       for r in records if r["record"] == "file"]
             failed += [{"path": r["source"]["path"], "reason": _scrub(_visible(str(r["reason"])))}
@@ -21992,6 +22018,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                 "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed), **short,
                 **({"cut_short": n} if (n := _cut_copies(files).get("cut_short")) else {}),
                 **({"not_whole": n} if (n := _part_copies(files).get("not_whole")) else {}),
+                **({"read_past_damage": n} if (n := _damaged_copies(files).get("read_past_damage")) else {}),
                 "ended_at": _utc_now()}]))
         except OSError:
             pass
@@ -22004,7 +22031,7 @@ def _export_summary(status: str, message: str, errors: list, files: list[dict[st
     gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
             "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
     return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
-            **gone, **_part_copies(files), **_cut_copies(files), **_reused(files), **_zeros_copies(files), "files": len(files), "verified": len(files) - len(unverified),
+            **gone, **_part_copies(files), **_damaged_copies(files), **_cut_copies(files), **_reused(files), **_zeros_copies(files), "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
             "exported": _fit(files[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 2),
             **({"exported_total_note": f"first {EXPORT_SUMMARY_FILES} of {len(files)}; every file is in the "
