@@ -9,7 +9,7 @@ from clouddiskexplorer_mcp import export
 
 
 @pytest.mark.parametrize("name", ["CON", "con", "NUL.txt", "aux.log", "COM1", "com9.bin", "LPT3", "LPT¹",
-                                  "CONIN$", "conout$.x", "PRN"])
+                                  "CONIN$", "conout$.x", "PRN", "NUL .txt", "com1  .x"])
 def test_reserved_names_are_refused(tmp_path, name):
     with pytest.raises(export.ExportError, match="reserves|plain file name"):
         export.file_name(name)
@@ -18,7 +18,7 @@ def test_reserved_names_are_refused(tmp_path, name):
     assert list(tmp_path.iterdir()) == []  # refused before anything is made
 
 
-@pytest.mark.parametrize("name", ["console", "COMX", "con2", "lpt10", "nullable.txt", "CONFIG"])
+@pytest.mark.parametrize("name", ["console", "COMX", "con2", "lpt10", "nullable.txt", "CONFIG", "NUL x.txt", "a NUL .txt"])
 def test_names_that_only_start_like_one_are_kept(tmp_path, name):
     assert export.file_name(name) == name
     target, fd = export.open_folder(tmp_path, name)

@@ -6369,8 +6369,7 @@ export roots) brought up to date.
   folder or its log (OSError)", and a reserved name could be called not private: `_parts` answers first. A parent that
   cannot be opened (denied, or held by another program) was called a symbolic link or a file: it gives the error. The
   other errors of making the folder give Windows' words, as cdexp_export_range's did. POSIX still takes the six characters.
-  **Not done:** `NUL .txt` (a space before the extension) is still accepted; Windows 11 opens it as an ordinary name.
-  6 mutants, all killed.
+  6 mutants, all killed. `NUL .txt` (a space before the extension) is refused since 2026-12-25 (at the end).
 - **Windows: a provenance append waits for a reader that does not share (2026-12-23).** A program that opens the log for
   reading without letting others write (FILE_SHARE_READ alone) made an append fail at once, and the export ended in
   `provenance_error` with its later files not logged. The append is tried again for up to 2 seconds (`_once_shared`,
@@ -6939,3 +6938,5 @@ export roots) brought up to date.
   tests/test_1225_export_damage.py, one on a real image. **Not done:** cdexp's export route cannot say it in the job's own status; a new sentence of cdexp's needs its beginning added here.
 - **UTF-16 read one byte out of step, given as base64, names the offset that reads it (2026-12-25; the "Not done" of the page-after-page entry).** European text in UTF-16 at an odd offset still reads as UTF-16, and had a note. Chinese and Japanese text came back as base64 with none. Where auto gives base64 at an odd offset, and the same bytes from the next one read
   as UTF-16, `utf16_note` names that offset. In 3,000 blocks of random bytes that never happened. Big-endian Chinese text is not known as text at any offset, so it still has no note. Tests: tests/test_1223_text.py.
+- **A Windows device name with a space before its extension is refused too (2026-12-25; the "Not done" of the refused export folder's entry).** `NUL .txt` and `COM1  .x` passed the check of a file name and of each folder part. Windows 11 takes them as ordinary names, but Python's rule for Windows (ntpath.isreserved) calls them reserved, and an
+  export can be copied to an older Windows. Refused on every platform, as the others are. Tests: tests/test_overnight_e.py.

@@ -50,8 +50,8 @@ else:
 HANDLES_SUPPORTED = DIR_FD_SUPPORTED or _win is not None
 # Names Windows reserves for devices, with or without an extension: refused in every folder part and file name, on
 # every platform, so an export folder copied to Windows opens there (CLAUDE.md had left them out while no export ran
-# on Windows).
-_RESERVED = re.compile(r"(?i)(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3])(\..*)?")
+# on Windows). Windows before 11 drops spaces before the first dot too: "NUL .txt" is the device there.
+_RESERVED = re.compile(r"(?i)(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9\u00b9\u00b2\u00b3]|LPT[0-9\u00b9\u00b2\u00b3]) *(\..*)?")
 FREE_RESERVE = 1 << 30  # as cdexp's own export: a range export never leaves less than this free where it writes
 
 
