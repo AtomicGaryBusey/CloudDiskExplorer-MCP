@@ -340,6 +340,7 @@ BROWSER_KINDS = ("visit", "search", "download", "host")  # review D-901: cdexp t
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam", "recentfilecache")
 DIFF_FEATURE = "diff-filters"
 DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (honoured since f44b238)
+INDEX_BUILD_FEATURE = "index-build"  # cdexp 59ceab13: which build of a volume's index it is, whichever program made it
 DIFF_ESTIMATE_FEATURE = "diff-hash-estimate"  # cdexp 164023eb: what a hashed diff would read, before it is run
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
 FIND_MODE_FEATURE = "find-mode"  # cdexp 0161e57b, d7f55df1: find's mode (ext and XFS; cdexp's 400 elsewhere)
@@ -20977,6 +20978,22 @@ def _indexes_stand(listed: list[Any], number: str, sides: list[tuple[Any, Any]])
                    and (_number(job.get("finished")) or began) >= began for job in listed)
 
 
+async def _builds_stand(summary: Any, sides: list[tuple[Any, Any]]) -> bool:
+    """Whether these volumes' indexes are the very builds that a diff job's summary says it read: the cdexp command line can
+    build one again, which no job here tells of (security review, acf_920e6326). True from a cdexp that does not say which
+    build it is (59ceab13 does); false where either side's is not known. The two are compared without their order, as the job
+    can have swapped its sides (older_first)."""
+    if not await _declared(INDEX_BUILD_FEATURE):
+        return True
+    said = summary.get("index_builds") if isinstance(summary, dict) else None
+    now = []
+    for disk, volume in sides:
+        info, _ = await client.get("disks", disk)
+        now.append(next((v.get("index_build") for v in info["volumes"] if isinstance(v, dict) and v.get("label") == volume), None))
+    read = [said.get("a"), said.get("b")] if isinstance(said, dict) else []
+    return all(isinstance(b, str) and b for b in [*read, *now]) and sorted(read) == sorted(now)
+
+
 async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tuple[str, int] | None:
     """(job, bytes) of the newest finished hash_estimate job of this same diff that bounds what it reads, or None."""
     try:
@@ -20996,7 +21013,7 @@ async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tu
             last, _ = await client.get("jobs", number, "result", params={
                 "offset": max(0, page["total"] - DIFF_ESTIMATE_LIMITS), "limit": DIFF_ESTIMATE_LIMITS})
             size = _estimate_read(last["rows"], page.get("summary"), cap, options.get("into_images") is True)
-            if size is not None:
+            if size is not None and await _builds_stand(page.get("summary"), sides):
                 return job_id, size
     except Exception:  # noqa: BLE001 - this server's own count stands
         pass

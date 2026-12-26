@@ -3,9 +3,14 @@ report starts or ends in."""
 
 from __future__ import annotations
 
+import subprocess
+import tarfile
+
 import pytest
+from conftest import CDEXP
 
 import clouddiskexplorer_mcp.server as srv
+from test_1223_clocks import HASHED, SAID, _gate, _limit, _run
 from test_round23 import _report
 
 
@@ -104,3 +109,54 @@ async def test_a_blind_report_is_not_read_as_text_past_where_all_before_can_be_l
         with pytest.raises(ToolFailed, match="up to byte 50 only"):
             await call("cdexp_job_result_text", job_id="1-1", format="txt", offset=50)
     assert (await call("cdexp_job_result_text", job_id="1-1", format="txt", offset=51))["data"] == REPORT[51:]
+
+
+# -- acf_920e6326: an estimate is of the index builds that it read, whichever program built them since --------------------------
+
+@pytest.mark.parametrize("read, now, stands", [
+    ({"a": "x1", "b": "y1"}, ("x1", "y1"), True), ({"a": "y1", "b": "x1"}, ("x1", "y1"), True),  # older_first swapped them
+    ({"a": "x1", "b": "y1"}, ("x2", "y1"), False), ({"a": "x1", "b": "y1"}, ("x1", "y2"), False),
+    ({"a": "time-5", "b": "y1"}, ("time-5", "y1"), True), ({"a": "time-5", "b": "y1"}, ("time-6", "y1"), False),
+    ({"a": "x1", "b": "x1"}, ("x1", "y1"), False), ({"a": None, "b": "y1"}, (None, "y1"), False), ({"a": "", "b": "y1"}, ("", "y1"), False),
+    ({"a": "x1"}, ("x1", "y1"), False), (None, ("x1", "y1"), False), ("odd", ("x1", "y1"), False),
+    ({"a": "x1", "b": "y1"}, ("x1", KeyError()), False), ({"a": "x1", "b": "y1"}, ("x1", "gone"), False)])
+async def test_an_estimate_stands_for_the_builds_it_read_only(monkeypatch, read, now, stands):
+    options = {**HASHED, "other_disk": "old", "other_volume": "1"}
+    run = _run(options={**{k: v for k, v in options.items() if k != "hash"}, "hash_estimate": True})
+    for since in (False, True):  # a cdexp that does not say which build it is, and one that does
+        _gate(monkeypatch, [run], {"9": ([_limit(None, 1)], {**SAID, "index_builds": read} if since else SAID)})
+        jobs_get = srv.client.get
+
+        async def declared(feature, since=since):
+            return feature == srv.DIFF_ESTIMATE_FEATURE or since and feature == "index-build"
+
+        async def get(*segments, params=None, jobs_get=jobs_get):
+            if segments[0] != "disks" or len(segments) != 2:
+                return await jobs_get(*segments, params=params)
+            build = now[segments[1] == "old"]
+            if isinstance(build, Exception):
+                raise build
+            label = {"pc": "2", "old": "1"}[segments[1]] if build != "gone" else "7"
+            return {"volumes": [{"label": "0", "index_build": "other"}, {"label": label, "indexed": True, "index_build": build}]}, {}
+
+        monkeypatch.setattr(srv, "_declared", declared)
+        monkeypatch.setattr(srv.client, "get", get)
+        assert (await srv._diff_hash_refusal("pc", "2", options) is None) is (stands or not since)
+
+
+@pytest.mark.parametrize("again", ["old", "new"])
+async def test_an_index_built_again_by_the_command_line_is_seen(call, cdexp_env, tmp_path, again):
+    if "index-build" not in (await srv._features() or []):
+        pytest.skip("this cdexp does not say which build an index is")
+    for name in ("old", "new"):
+        (tmp_path / "f.txt").write_text(name * 100)
+        with tarfile.open(tmp_path / f"{name}.tar", "w") as tar:
+            tar.add(tmp_path / "f.txt", "f.txt")
+        subprocess.run([str(CDEXP), "add", f"{again}-{name}", str(tmp_path / f"{name}.tar")], env=cdexp_env, check=True, capture_output=True)
+        await call("cdexp_index_volume", disk=f"{again}-{name}", volume="0", wait_seconds=60)
+    options = {"other_disk": f"{again}-new", "other_volume": "0"}
+    job = await call("cdexp_run_analysis", disk=f"{again}-old", volume="0", kind="diff", options={**options, "hash_estimate": True}, wait_seconds=60)
+    hashed = (f"{again}-old", "0", {**options, "hash": True})
+    assert (await srv._diff_estimated(*hashed))[0] == job["job"]["id"]
+    subprocess.run([str(CDEXP), "index", f"{again}-{again}", "-v", "0"], env=cdexp_env, check=True, capture_output=True)
+    assert await srv._diff_estimated(*hashed) is None
