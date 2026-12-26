@@ -103,6 +103,8 @@ Since mcp-stable-20261226 (each with its reasons and tests in docs/history.md):
 
 Deployed on this Mac (13:01 PST): both tags good; no Google Cloud reader among the saved sources; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
 server_info gave cdexp 3c6d4728 (dirty false) and mcp_server {tag mcp-stable-20261226b, commit 0dbc224, dirty false}, carving off, no export root. To go back: mcp-stable-20261226 with stable-20261226.
+Windows 11 x64 (the laptop, reported the same day): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; an export through the deployed server had the expected SHA-256.
+Its search of the user folder and the drives D:, E: and F: found 777 cdexp-manifest.csv files, 3 of them carves' (all its own tests'), none with "source http" (11 folders could not be listed).
 
 ### mcp-stable-20261226: ac7cbdb (named 2026-12-26, tag object 23f58fbe)
 
