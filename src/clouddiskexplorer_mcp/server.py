@@ -15291,7 +15291,9 @@ SYSTEM_INSTALLS_WAIT = 10
 SYSTEM_INSTALLS_ROOM = 8000
 SYSTEM_COMMAND_CHARS, SYSTEM_PACKAGES_CHARS = 300, 120
 SYSTEM_INSTALLS_NOTE = ("typed_installs: the package commands run outside the installer (by hand or by a script), in time "
-                        "order, from the packages job this call ran (installs_job); long command lines are "
+                        "order, from the packages job this call ran (installs_job); action says whether each installed, "
+                        "upgraded or removed, and cdexp_flagged's installs_by_hand counts the distinct install command "
+                        "lines only; long command lines are "
                         "cut, a long package list gives the packages that the command names first and packages_left_out counts the "
                         "rest, and typed_installs_left_out counts commands left out from the middle. The whole list: "
                         "cdexp_job_status with that job. Report each with its time and command line")
@@ -24727,10 +24729,15 @@ TYPED_INSTALLS_WHY = ("reads only the installs run outside the installer (by han
 # finished packages job leads with its typed installs as a list (time, action, package, version, command line), each
 # scrubbed as a row's cell, at most TYPED_INSTALLS_SHOWN.
 TYPED_INSTALLS_SHOWN = 50
-TYPED_INSTALLS_NOTE = ("typed_installs: the package installs run outside the installer (by hand or by a script), one "
-                       "entry per command typed (its time, action, command line and the packages it installed), in "
+# Round r1229 (Linux r1: 24 entries here, 19 in the flag, and nothing said why): since cdexp's by_hand field the list has
+# upgrades and removals too, which installs_by_hand does not count and read_with (the note's words) does not read.
+TYPED_ACTIONS = ("installs, and with a cdexp that marks them upgrades and removals too: action says which, and "
+                 "installs_by_hand counts the distinct install command lines only")
+TYPED_INSTALLS_NOTE = ("typed_installs: the package commands run outside the installer (by hand or by a script): "
+                       + TYPED_ACTIONS + ". One entry per command, time and action, with its packages, in "
                        "time order; past 50, the first 25 and the last 25, typed_installs_left_out counting the rest "
-                       "(read_with reads every package row): report every one, with its time and command line")
+                       "(read_with reads the installs' package rows): report every one, with its action, time and "
+                       "command line")
 TYPED_INSTALL_KEYS = ("time", "action", "package", "version", "commandline")
 
 
@@ -27606,7 +27613,8 @@ FLAG_NOTES.update(
     # Review of 349f274 (wording): cdexp counts distinct command lines (ops.run_packages' typed), not packages.
     # Round 38, item 2: the flag was read and the report left out the install it pointed at, with its date.
     installs_by_hand=("installs_by_hand: cdexp's count (this packages job's summary) of the distinct install command "
-                      "lines typed by hand, not run by the installer (apt's command line); their rows' note says so. "
+                      "lines run outside the installer, by hand or by a script (apt's command line); their rows' note says so. "
+                      "typed_installs can list more: upgrades, removals, and a command line run twice. "
                       "What was installed by hand after the system was set up is a finding: report it with its time "
                       "(the rows' time) and what it installed"),
     recovered_documents=("recovered_documents: the documents this doc-meta job found among recovered files "
@@ -27725,10 +27733,11 @@ UNREAD_NOTE = ("unread: finished analyses this server started, with rows, whose 
 
 # Round r1224, item 4 (Linux r1 and r3: a packages job stayed on the unread count after typed_installs had given every
 # typed command): the packages jobs whose whole typed_installs list was shown on a status or started result. Not a
-# read: the job's other rows (removals, the installer's packages) were not given.
+# read: the job's other rows (the installer's packages, for one) were not given.
 _typed_given: dict[str, bool] = {}
-TYPED_GIVEN_NOTE = ("typed_installs_given: this packages job's status listed every install typed by hand or by a script "
-                    "(typed_installs); its other rows (the installer's packages, upgrades, removals) were not read")
+TYPED_GIVEN_NOTE = ("typed_installs_given: this packages job's status listed every install run by hand or by a script "
+                    "(typed_installs; upgrades and removals too, with a cdexp that marks them); its other rows were not "
+                    "read")
 
 
 def _typed_shown(job: dict[str, Any]) -> None:

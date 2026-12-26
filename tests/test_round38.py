@@ -136,7 +136,7 @@ async def test_a_protected_store_keys_dword_and_text_are_not_called_protected(ca
 
 def test_installs_by_hand_counts_command_lines_and_asks_for_the_report():
     note = srv.FLAG_NOTES["installs_by_hand"]
-    assert "distinct install command lines typed by hand" in note and "report it with its time" in note
+    assert "distinct install command lines run outside the installer, by hand or by a script" in note and "report it with its time" in note
     assert "report it with its time" in srv.FLAG_NOTES["sticky_notes_with_text"]
 
 
