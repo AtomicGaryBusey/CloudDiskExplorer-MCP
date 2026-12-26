@@ -20951,6 +20951,13 @@ CONFIRM_INDEX_CHANGED = ("that confirm_cost token was not given for the index bu
 DIFF_UNBOUND = (" These are the whole volumes: which index the diff would read cannot be made sure of here (a volume has none yet, or this "
                 "cdexp has no expect-builds, which arrived in cdexp fd0a8787), so nothing is taken off for a folder, an exclude or a "
                 "hash_max_size.")
+DIFF_UNSIZED = ("not started: a diff with hash can read every file's data on both sides to hash it. cdexp gives no size for a "
+                "side's volume, so how much that is, and how long it would take, is not known.")
+DIFF_UNSIZED_WAITS = (" It is waiting out an outage of a side's source just now (cdexp_disk_info's source_waiting): try again "
+                      "once the source answers.")
+DIFF_UNSIZED_BUILDS = (" Nor can the diff be held to an estimate here: that needs an index of both volumes (cdexp_index_volume) and a "
+                       "cdexp with expect-builds, which arrived in cdexp fd0a8787 (else update cdexp). It is not started with a "
+                       "confirm_cost either.")
 DIFF_IMAGES_UNBOUND = " What the disk image files hold, which into_images hashes too, is not in this figure."
 INDEX_CHANGED_NOTE = ("index_changed: nothing was compared. A volume's index was built again just after this diff's cost was "
                       "judged by it, so cdexp stopped before it read a file. This is no sign that the sides are alike: run it again "
@@ -21050,10 +21057,40 @@ async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tu
     return None
 
 
+async def _unbound(builds: dict[str, str] | None, sides: list[tuple[Any, Any]]) -> bool:
+    """Whether a diff that builds is for cannot be held to the index builds its sides have now. builds is given them if it can."""
+    if builds is not None and await _declared(EXPECT_BUILDS_FEATURE):
+        try:
+            builds.update(await _builds_now(sides) or {})
+        except Exception:  # noqa: BLE001 - not known: then no estimate decides either
+            pass
+    return builds is not None and not builds
+
+
+async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None,
+                        sides: list[tuple[Any, Any]], sizes: list[Any]) -> str | None:
+    """_diff_hash_refusal's answer where a side's size is not known, so that nothing bounds what the diff would read (acf_920e6326):
+    None for local disks, or where an estimate of these very index builds is small; a refusal to confirm where the builds are
+    known; and where they are not, one that no token lifts."""
+    unbound = await _unbound(builds, sides)
+    if all([await _disk_place(d) == "local" for d, _ in sides]):
+        return None
+    # Review of 30f9016 (D4): cdexp may be waiting out an outage of that side's source (layout_skipped).
+    waits = any([size is None and await _source_waits(d) for (d, _), size in zip(sides, sizes)])
+    if unbound:
+        raise ToolError(DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS) + DIFF_HASH_SUGGEST)
+    if waits:
+        return DIFF_HASH_WAITING
+    estimated = await _diff_estimated(disk, volume, options)
+    if estimated is not None and estimated[1] <= COST_LARGE:
+        return None
+    return DIFF_UNSIZED + DIFF_HASH_SUGGEST + ". To hash them anyway"
+
+
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None) -> str | None:
     """The refusal of a diff with hash where a side's volume, less the files its excludes leave out (or the folder it
-    is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise, or
-    when a side's size is not known. builds is given the index builds that the sizes and the estimate here are of, looked at
+    is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise
+    (a side's size not known: _diff_unsized). builds is given the index builds that the sizes and the estimate here are of, looked at
     first: the diff is started with them, so that an index built again meanwhile ends it unread (acf_920e6326). Where they
     are not known, or cdexp cannot be told them, nothing that an index says is taken off the volumes: another index could be
     there when the diff starts. builds None: for a caller that starts nothing."""
@@ -21062,21 +21099,11 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     sides = [(disk, volume), (other_disk, other_volume)]
     sizes = [await _volume_size(d, v) for d, v in sides]
     if any(size is None for size in sizes):
-        # Review of 30f9016 (D4): a size not known because cdexp is waiting out an outage of that side's source
-        # (layout_skipped) is no reason to start reading all of both sides, as check-image's CHECK_IMAGE_WAITING.
-        for (d, _), size in zip(sides, sizes):
-            if size is None and await _source_waits(d):
-                return DIFF_HASH_WAITING
-        return None
+        return await _diff_unsized(disk, volume, options, builds, sides, sizes)
     into = options.get("into_images") is True and await _declared(DIFF_ROOT_IMAGES)  # round r1212, item 17
     if max(sizes) <= COST_LARGE and not into:
         return None
-    if builds is not None and await _declared(EXPECT_BUILDS_FEATURE):
-        try:
-            builds.update(await _builds_now(sides) or {})
-        except Exception:  # noqa: BLE001 - not known: then no estimate decides either
-            pass
-    unbound = builds is not None and not builds
+    unbound = await _unbound(builds, sides)
     excludes = [x for x in options.get("exclude") or [] if isinstance(x, str) and x.strip()] \
         if isinstance(options.get("exclude"), list) else []
     # Review of 30f9016 (D3): cdexp matches excludes against paths relative to a side's root (root_a, root_b, or a Time

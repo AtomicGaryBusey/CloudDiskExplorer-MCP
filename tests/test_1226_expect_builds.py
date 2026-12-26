@@ -182,6 +182,98 @@ async def test_no_sum_from_an_index_that_the_diff_cannot_be_held_to_starts_one(d
     assert posts == [options]
 
 
+@pytest.fixture
+def unsized(diff, monkeypatch):
+    """cdexp gives no size for the volumes of the disks in this set."""
+    gone, size = {"old"}, srv._volume_size
+
+    async def sized(disk, volume):
+        return None if disk in gone else await size(disk, volume)
+
+    monkeypatch.setattr(srv, "_volume_size", sized)
+    return gone
+
+
+@pytest.mark.parametrize("both", [False, True])
+@pytest.mark.parametrize("why", ["an older cdexp", "a side with no index", "no answer", "an outage"])
+async def test_no_size_and_no_known_index_start_nothing_and_no_token_does(diff, unsized, monkeypatch, why, both):
+    run, posts, builds, _, _ = diff
+    if both:
+        unsized.add("pc")
+    if why == "a side with no index":
+        builds["old"] = None
+    elif why == "an older cdexp":
+        declared = srv._declared
+
+        async def older(feature):
+            return feature != "expect-builds" and await declared(feature)
+
+        monkeypatch.setattr(srv, "_declared", older)
+    else:
+        async def gone(_sides):
+            raise KeyError("volumes")
+
+        async def waits(disk):
+            return why == "an outage" and disk == "old"
+
+        monkeypatch.setattr(srv, "_builds_now", gone)
+        monkeypatch.setattr(srv, "_source_waits", waits)
+    for token in (None, "cost-0123456789ab"):
+        with pytest.raises(Exception, match="gives no size for a side's volume") as refused:
+            await run(**({"confirm_cost": token} if token else {}))
+        said = str(refused.value)
+        assert "confirm_cost_token" not in said
+        assert (srv.DIFF_UNSIZED_WAITS in said) is (why == "an outage") and (srv.DIFF_UNSIZED_BUILDS in said) is (why != "an outage")
+    assert posts == []
+
+
+async def test_no_size_but_known_indexes_start_by_a_small_estimate_or_a_token(diff, unsized):
+    run, posts, _, rows, options = diff
+    held = {**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}
+    await run()
+    assert posts == [held]
+    for rows[0] in (_limit(None, 90 * GIB), "no estimate"):
+        with pytest.raises(Exception, match="gives no size for a side's volume") as refused:
+            await run()
+        assert len(posts) == 1
+    await run(confirm_cost=_token(refused))
+    assert posts == [held, held]
+
+
+async def test_no_size_known_of_two_local_disks_starts_as_any_size_of_theirs_does(diff, unsized, monkeypatch):
+    run, posts, builds, _, options = diff
+    builds["old"] = None
+
+    places = {"pc": "local"}
+
+    async def place(disk):
+        return places.get(disk)
+
+    monkeypatch.setattr(srv, "_disk_place", place)
+    with pytest.raises(Exception, match="gives no size"):
+        await run()  # one of them only
+    places["old"] = "local"
+    await run()
+    assert posts == [options]
+
+
+async def test_an_outage_of_the_side_whose_size_is_known_is_not_named_as_the_cause(diff, unsized, monkeypatch):
+    run, posts, _, rows, _ = diff
+    rows[0] = "no estimate"
+    waiting = {"pc"}
+
+    async def waits(disk):
+        return disk in waiting
+
+    monkeypatch.setattr(srv, "_source_waits", waits)
+    with pytest.raises(Exception, match="gives no size for a side's volume"):
+        await run()
+    waiting.add("old")
+    with pytest.raises(Exception, match="waiting out an outage of a side's source"):
+        await run()
+    assert posts == []
+
+
 @pytest.mark.parametrize("bound", [False, True])
 async def test_small_volumes_whose_images_are_not_sized_start_nothing_either(diff, summed, monkeypatch, bound):
     run, posts, _, _, options = diff

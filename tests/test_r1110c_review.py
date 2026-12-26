@@ -70,8 +70,8 @@ async def test_a_hashed_diff_is_refused_while_a_sides_source_waits(monkeypatch):
     _disk(monkeypatch, {"name": "b", "layout_skipped": True, "source_waiting": "waiting"})
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": []})
     assert refused == srv.DIFF_HASH_WAITING
-    _disk(monkeypatch, {"name": "b", "volumes": []})  # not known, and no outage: as before
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": []}) is None
+    _disk(monkeypatch, {"name": "b", "volumes": []})  # not known, and no outage: refused too since 2026-12-26 (acf_920e6326)
+    assert "gives no size for a side's volume" in await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": []})
 
 
 # -- D6: disk_info while the source waits reads no bytes -----------------------------------------------------------------
