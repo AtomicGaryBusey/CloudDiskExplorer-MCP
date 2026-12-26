@@ -20945,7 +20945,12 @@ DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash f
 DIFF_ESTIMATE_ONLY_SHOWS = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and "
                             "gives what this diff would read under each hash_max_size. With this version of cdexp it does not "
                             "decide here: it helps to choose the limit.")
-CONFIRM_INDEX_CHANGED = ("that confirm_cost token was given before a volume's index was built again, so the cost was judged anew. ")
+CONFIRM_INDEX_CHANGED = ("that confirm_cost token was not given for the index builds that the volumes have now, so the cost was judged "
+                         "anew. ")
+DIFF_UNBOUND = (" These are the whole volumes: which index the diff would read cannot be made sure of here (a volume has none yet, or this "
+                "cdexp has no expect-builds, which arrived in cdexp fd0a8787), so nothing is taken off for a folder, an exclude or a "
+                "hash_max_size.")
+DIFF_IMAGES_UNBOUND = " What the disk image files hold, which into_images hashes too, is not in this figure."
 INDEX_CHANGED_NOTE = ("index_changed: nothing was compared. A volume's index was built again just after this diff's cost was "
                       "judged by it, so cdexp stopped before it read a file. This is no sign that the sides are alike: run it again "
                       "with the same options, and its cost is judged anew (a refusal then gives a new confirm_cost token)")
@@ -21048,7 +21053,9 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     """The refusal of a diff with hash where a side's volume, less the files its excludes leave out (or the folder it
     is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise, or
     when a side's size is not known. builds is given the index builds that the sizes and the estimate here are of, looked at
-    first: the diff is started with them, so that an index built again meanwhile ends it unread (acf_920e6326)."""
+    first: the diff is started with them, so that an index built again meanwhile ends it unread (acf_920e6326). Where they
+    are not known, or cdexp cannot be told them, nothing that an index says is taken off the volumes: another index could be
+    there when the diff starts. builds None: for a caller that starts nothing."""
     other_disk = options.get("other_disk") if isinstance(options.get("other_disk"), str) else disk
     other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
     sides = [(disk, volume), (other_disk, other_volume)]
@@ -21068,6 +21075,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             builds.update(await _builds_now(sides) or {})
         except Exception:  # noqa: BLE001 - not known: then no estimate decides either
             pass
+    unbound = builds is not None and not builds
     excludes = [x for x in options.get("exclude") or [] if isinstance(x, str) and x.strip()] \
         if isinstance(options.get("exclude"), list) else []
     # Review of 30f9016 (D3): cdexp matches excludes against paths relative to a side's root (root_a, root_b, or a Time
@@ -21077,7 +21085,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     # less those its excludes name, relative to it), or by its whole volume where cdexp's limit cut that find off or it
     # failed; a side whose root is not known is sized by its whole volume. Each stays an upper bound.
     given = (options.get("root_a"), options.get("root_b"))
-    roots = [await _tm_root(d, v, g) for (d, v), g in zip(sides, given)]
+    roots = [None if unbound else await _tm_root(d, v, g) for (d, v), g in zip(sides, given)]
     # Backlog item 38: where cdexp declares diff-root-bytes, a folder side is sized by cdexp's own total for it (no
     # row limit), less the files its excludes leave out where one find each lists them; the capped find under the
     # folder is kept for an older cdexp only. A total not given counts the whole volume.
@@ -21149,6 +21157,9 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     image_words, blind = "", False
     if into:  # round r1212, item 17: each side's images' contents, which into_images hashes too
         for i, ((d, v), root, g) in enumerate(zip(sides, roots, given)):
+            if unbound:
+                image_words, blind = DIFF_IMAGES_UNBOUND, True
+                continue
             sized = await _images_sized(d, v, "/" if root == "/" else g)
             side = "AB"[i]
             if sized is None:
@@ -21202,7 +21213,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
-            + (", more with into_images" if options.get("into_images") and not into else "") + "." + folders
+            + (", more with into_images" if options.get("into_images") and not into else "") + "." + (DIFF_UNBOUND if unbound else folders)
             + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST
                              if await _declared(EXPECT_BUILDS_FEATURE) else DIFF_ESTIMATE_ONLY_SHOWS) + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")

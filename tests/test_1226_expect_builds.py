@@ -74,7 +74,7 @@ async def test_a_token_confirms_the_cost_of_the_index_builds_it_was_given_for_on
     with pytest.raises(Exception, match="by cdexp's own estimate") as refused:
         await run()
     builds["old"] = "old-2"
-    with pytest.raises(Exception, match="before a volume's index was built again.*can read every file's data") as again:
+    with pytest.raises(Exception, match="not given for the index builds that the volumes have now.*can read every file's data") as again:
         await run(confirm_cost=_token(refused))
     assert posts == []
     await run(confirm_cost=_token(again))
@@ -114,6 +114,95 @@ async def test_without_known_builds_none_is_named(diff, monkeypatch, known):
         await run()
     await run(confirm_cost=_token(refused))
     assert posts == [options]
+
+
+@pytest.fixture
+def summed(diff, monkeypatch):
+    """The two sides of 10 GiB compared from folders of 1 GiB each by their indexes; each index is built again once its sum was
+    read, which is before the diff starts."""
+    _, _, builds, rows, options = diff
+    options.update(root_a="/a", root_b="/b", exclude=["/x"], hash_max_size=5 * GIB)
+    rows[0] = "no estimate"
+    asked, declared = [], srv._declared
+
+    async def root(_disk, _volume, given):
+        return given
+
+    async def answer(disk, *_a):
+        asked.append(disk)
+        builds[disk] = f"{builds[disk]}-again"
+        return {"bytes": GIB}
+
+    async def nothing(*_a, **_k):
+        return 0
+
+    async def no_images(*_a):
+        return 0, 0, 0
+
+    async def says(feature):
+        return feature in (srv.DIFF_ROOT_BYTES, srv.DIFF_ROOT_IMAGES) or await declared(feature)
+
+    for name, fn in (("_tm_root", root), ("_root_answer", answer), ("_excluded_bytes", nothing), ("_root_short", nothing),
+                     ("_images_sized", no_images), ("_declared", says)):
+        monkeypatch.setattr(srv, name, fn)
+    return asked
+
+
+async def test_a_sum_from_an_index_starts_a_diff_that_is_held_to_that_index(diff, summed):
+    run, posts, _, _, options = diff
+    await run()
+    assert summed == ["pc", "old"] and posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+
+
+@pytest.mark.parametrize("images", [False, True])
+@pytest.mark.parametrize("why", ["an older cdexp", "a side with no index", "no answer"])
+async def test_no_sum_from_an_index_that_the_diff_cannot_be_held_to_starts_one(diff, summed, monkeypatch, why, images):
+    run, posts, builds, _, options = diff
+    options["into_images"] = images
+    if why == "a side with no index":
+        builds["old"] = None
+    elif why == "no answer":
+        async def gone(_sides):
+            raise KeyError("volumes")
+        monkeypatch.setattr(srv, "_builds_now", gone)
+    else:
+        declared = srv._declared
+
+        async def older(feature):
+            return feature != "expect-builds" and await declared(feature)
+
+        monkeypatch.setattr(srv, "_declared", older)
+    with pytest.raises(Exception) as refused:
+        await run()
+    said = str(refused.value)
+    assert posts == [] and summed == []
+    assert f"The sides come to {10 * GIB} and {10 * GIB} bytes (20.0 GiB together)" in said and "These are the whole volumes" in said
+    assert "compared from" not in said and (srv.DIFF_IMAGES_UNBOUND in said) is images
+    await run(confirm_cost=_token(refused))
+    assert posts == [options]
+
+
+@pytest.mark.parametrize("bound", [False, True])
+async def test_small_volumes_whose_images_are_not_sized_start_nothing_either(diff, summed, monkeypatch, bound):
+    run, posts, _, _, options = diff
+    options["into_images"] = True
+
+    async def size(*_a):
+        return GIB
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    if bound:
+        await run()
+        assert len(posts) == 1
+        return
+
+    async def unknown(_sides):
+        return None
+
+    monkeypatch.setattr(srv, "_builds_now", unknown)
+    with pytest.raises(Exception, match="is not in this figure"):
+        await run()
+    assert posts == []
 
 
 async def test_a_disk_that_does_not_answer_is_no_reason_to_fail(diff, monkeypatch):

@@ -555,7 +555,7 @@ def _started(monkeypatch, features: list[str]) -> list:
 
 
 async def test_search_index_runs_where_cdexp_declares_it(call, monkeypatch):
-    sent = _started(monkeypatch, ["search-index"])
+    sent = _started(monkeypatch, ["search-index", "pattern-timeout"])
     out = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="search-index",
                      options={"stores": ["mapi15", "StickyNotes"], "grep": "invoice", "text": True})
     assert sent[-1][0][-1] == "search-index"

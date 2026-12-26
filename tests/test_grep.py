@@ -132,7 +132,7 @@ async def test_a_capped_selection_points_at_grep_with_the_callers_own_arguments(
 
 
 async def test_the_pointer_is_a_call_grep_takes(call, monkeypatch):
-    _capped(monkeypatch, ["find-filters", "grep"])
+    _capped(monkeypatch, ["find-filters", "grep", "pattern-timeout"])
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_search_files", disk="meta", volume="0", pattern="a.b", regex=True, multiline=True,
                    dotall=False)
@@ -149,7 +149,7 @@ async def test_the_pointer_is_a_call_grep_takes(call, monkeypatch):
 @pytest.mark.parametrize("multiline, dotall, body", [(True, False, "(?m-s:^x.y$)"), (False, False, "(?-s:^x.y$)"),
                                                      (True, True, "(?m:^x.y$)"), (False, True, "^x.y$")])
 async def test_a_regex_keeps_its_lines_and_dots_as_search_files_reads_them(call, monkeypatch, multiline, dotall, body):
-    _capped(monkeypatch, ["find-filters", "grep"])
+    _capped(monkeypatch, ["find-filters", "grep", "pattern-timeout"])
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_search_files", disk="meta", volume="0", pattern="^x.y$", regex=True, multiline=multiline,
                    dotall=dotall)

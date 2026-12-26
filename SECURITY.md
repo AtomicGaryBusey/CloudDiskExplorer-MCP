@@ -50,7 +50,7 @@ The policy makes no blanket exclusion for local or same-user findings. A process
 - the record being kept: if it is deleted, put back from a copy, or its number lowered, the time and the random digits stand alone for the numbers given out since.
 - every server being of a version that keeps the record: an earlier one does not.
 
-**An index built again just before a hashed diff.** Whether a large diff with `hash` may start is judged by both volumes' indexes. Another program can build one again at any moment. So the diff is sent with the two index builds that the judgement was made from (`expect_builds`), and `cdexp` compares those or reads no file: the job then ends with `index_changed`, and a `confirm_cost` given for the old builds confirms nothing. With a `cdexp` that has no `expect-builds`, no `hash_estimate` decides, and an index built again after this server summed the files' sizes from it, and before the diff starts, is not seen.
+**An index built again just before a hashed diff.** Whether a large diff with `hash` may start is judged by both volumes' indexes. Another program can build one again at any moment. So the diff is sent with the two index builds that the judgement was made from (`expect_builds`), and `cdexp` compares those or reads no file: the job then ends with `index_changed`, and a `confirm_cost` given for the old builds confirms nothing. Where the diff cannot be held to an index (a `cdexp` that has no `expect-builds`, or a volume whose index build is not known), nothing that an index or an estimate says decides: the whole volumes are judged, and a large diff starts only with a `confirm_cost` given for them.
 
 ## Validated: export placement and provenance against a different account (2026-12-11)
 

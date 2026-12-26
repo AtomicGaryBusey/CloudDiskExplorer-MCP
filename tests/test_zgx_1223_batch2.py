@@ -53,7 +53,7 @@ async def test_systemd_journal_is_refused_without_its_feature_and_sent_as_cdexp_
     with pytest.raises(Exception, match="systemd-journal"):
         await call("cdexp_run_analysis", disk="linux", volume="0", kind="systemd-journal")
     assert posted == []
-    _features(monkeypatch, ["systemd-journal"])
+    _features(monkeypatch, ["systemd-journal", "pattern-timeout"])
     options = {"path": JOURNAL, "grep": "root|web", "after": "2023-11-14T22:00:00Z", "before": "2023-11-15",
                "limit": 5, "fields": True}
     await call("cdexp_run_analysis", disk="linux", volume="0", kind="systemd-journal", options={**options, "unit": "ssh"})
