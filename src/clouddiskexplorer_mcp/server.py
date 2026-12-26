@@ -16686,6 +16686,10 @@ async def _open_secret(disk: str, secret_ref: str, purpose: str) -> dict[str, An
     await _require("transient-disks", SECRETS_SINCE)
     if any(d.get("name") == disk for d in (await client.get("disks"))[0]):
         raise ToolError(f"a disk named {disk!r} exists: choose another name")
+    try:  # the form that is approved is the one kept: a line break after it went into the placeholder, and split a CSV's row
+        secret_ref = vault.check_ref(secret_ref)
+    except vault.SecretError as exc:
+        raise ToolError(str(exc)) from None
     secret = await _approved_secret(f"open a disk named \"{disk}\" from the URL stored in", secret_ref, purpose)
     if not re.match(r"https?://", secret):
         raise ToolError(f"the secret at {secret_ref} is not an http(s) URL; nothing was opened")
@@ -33239,7 +33243,7 @@ async def cdexp_job_result_text(
     partial = {**partial, **await _no_rows_text(job)}
     # Security review, acf_f55851ed: a page can start, or end, inside a part's name that has line breaks in it. So a blind
     # report is read from its start, and some way past the page.
-    if blind and offset > BLIND_BACK:
+    if blind and offset >= BLIND_BACK:
         raise ToolError(f"offset {offset}: with the disks' sources hidden, a check-image report is given as text up to byte {BLIND_BACK} only. "
                         "Read its rows with cdexp_job_results")
     back = offset if blind else 0
@@ -33247,6 +33251,8 @@ async def cdexp_job_result_text(
     margin = max(window[1] if window is not None else 0, BLIND_AHEAD if blind else 0)
     before = min(offset, max(back, margin))
     wanted = max_bytes or RESULT_TEXT_DEFAULT
+    if blind:
+        wanted = min(wanted, BLIND_BACK - offset)
     # cdexp's result download has no range: the bytes before offset are read and discarded. margin bytes on each side
     # are read for the scrub (review of 9ea2e5c, 1): a form cut by the window's edge is found whole there.
     quotes = 0  # in the CSV before the bytes shown, where something is hidden: whether they start inside a quoted cell
@@ -33261,6 +33267,7 @@ async def cdexp_job_result_text(
     context, data = data[:before], data[before:]
     passed(context)
     data, following = data[:wanted], data[wanted:]
+    ended = not more  # what was read goes to the report's end
     more = more or bool(following)
     full = data + following
 
@@ -33271,7 +33278,7 @@ async def cdexp_job_result_text(
             data = data[:textutil.boundary(data, len(data), "utf-8")]  # between two characters (hunt 2, item 1)
         # Blinded first, then scrubbed (as before the window scrub): a placeholder put in first could keep a blind
         # pattern from matching (automated review of e0e61f3). The context around the piece is read as it is.
-        text = _blind_lines(context, data, full[len(data):]) if blind else data
+        text = await asyncio.to_thread(_blind_lines, context, data, full[len(data):], ended) if blind else data
         if window is not None:  # in a thread: a large result's scrub is not the event loop's (C1)
             text = await asyncio.to_thread(window[0], context[-window[1]:], text, full[len(data):], *([quotes % 2 == 1] if by_cell else []))
         out = {"_untrusted": UNTRUSTED, **partial, "format": format, "offset": offset, "bytes": len(data),
@@ -33293,8 +33300,8 @@ async def cdexp_job_result_text(
 
 
 RESULT_TEXT_DEFAULT = 32 * 1024
-BLIND_BACK = 32 << 20  # the furthest offset of a blind check-image report's text: all before it is read
-BLIND_AHEAD = 64 * 1024  # bytes read past such a page, to see where a name that it ends in ends
+BLIND_BACK = 32 << 20  # how much of a blind check-image report is given as text: all before a page is read
+BLIND_AHEAD = 64 * 1024  # bytes read past such a page, to see where a name that it ends in ends (not seen: hidden)
 # check-image's json report (indent 2): one summary field per line, "description": "...", (cut short at a page's end)
 _JSON_LABELS = re.compile(r'^(\s*"(?:description|case|case number|evidence number|examiner|notes|command)": ).*?(,?)$',
                           re.M)
@@ -33320,10 +33327,11 @@ def _blind_line(text: str) -> str:
     return _JSON_LABELS.sub(lambda m: f'{m[1]}"{HIDDEN_LABEL}"{m[2]}', _blind_image(text))
 
 
-def _blind_lines(before: bytes, data: bytes, after: bytes) -> bytes:
+def _blind_lines(before: bytes, data: bytes, after: bytes, ended: bool = True) -> bytes:
     """data (a piece of a check-image report) with each line blinded; before is all of the report before it, and after some of
-    what follows. A part's name can have line breaks in it: a line inside one is shown as the label placeholder alone, wherever
-    the name began. So is a first line that data starts inside of and that blinding changes: its part in the piece cannot be
+    what follows, to the report's end if `ended`: if not, a name whose end is not in what was read is hidden from its start on
+    (security review, acf_f55851ed: one longer than BLIND_AHEAD was shown). A part's name can have line breaks in it: a line
+    inside one is shown as the label placeholder alone, wherever the name began. So is a first line that data starts inside of and that blinding changes: its part in the piece cannot be
     told apart from the rest. So is a last line cut short that starts a label or the image description."""
     begun = before.rfind(b"\n") + 1
     head, first = before[begun:], before.count(b"\n")
@@ -33342,7 +33350,7 @@ def _blind_lines(before: bytes, data: bytes, after: bytes) -> bytes:
             continue
         for start, end in ((_PARTS_START, _PARTS_END), (_INCOMPLETE_START, _INCOMPLETE_END)):
             if ends is None and (m := start.search(text)) and not end.search(text, m.end()) and (
-                    last[end] > i or i == final and end.search(every[i], m.end())
+                    not ended or last[end] > i or i == final and end.search(every[i], m.end())
                     or start is _PARTS_START and i + 1 < len(every)):  # (other words can follow "INCOMPLETE: part")
                 ends, text = end, f"{text[:m.end()]}{PARTS_HIDDEN}"
         if i < first:
@@ -33561,7 +33569,7 @@ def _first_generation() -> int:
     """Where this server's count of cdexp guis starts: tenths of a second since 2026, then GENERATION_DIGITS digits from the
     system's random source. The count goes up by one for each cdexp gui, so each server's job IDs are past those of the one before.
     When can two servers give one ID (security review, acf_acfabb6a: one's job was taken for the other's)? Started in different
-    tenths of a second, never, before one of them has started GENERATION_ROOM guis. Started in the same tenth (or with a clock
+    tenths of a second, never: CdexpServer starts no more than GENERATION_ROOM guis. Started in the same tenth (or with a clock
     set back to it, or before 2026), only where their random parts lie no further apart than the guis they start: for two that
     start up to 1,000 each, a chance under 2,000 in 10**12 minus GENERATION_ROOM."""
     span = 10 ** GENERATION_DIGITS
@@ -33577,7 +33585,8 @@ def main() -> None:
         raise SystemExit(vault.store_main(sys.argv[2:]))
     for signum in _stop_signals():
         signal.signal(signum, _stop_and_exit)
-    server_process.generation = _first_generation()  # job IDs of an earlier server name none of this one's
+    server_process.last_generation = (start := _first_generation()) + GENERATION_ROOM
+    server_process.generation = start  # job IDs of an earlier server name none of this one's
     mcp.run("stdio")
 
 

@@ -12,6 +12,7 @@ from clouddiskexplorer_mcp.client import CdexpApiError
 
 A = "https://one.example.net/shareAAAAAAAA/first-disk.vhd?sv=2024&sig=SIGAAAAAAAAAAAA"
 B = "https://two.example.net/shareBBBBBBBB/second-disk.vhd?sv=2024&sig=SIGBBBBBBBBBBBB"
+REAL_APPROVED = srv._approved_secret
 URLS = {"op://V/a/url": A, "op://V/b/url": B}
 PIECES = {A: ("shareAAAAAAAA", "first-disk", "SIGAAAA"), B: ("shareBBBBBBBB", "second-disk", "SIGBBBB")}
 
@@ -66,6 +67,7 @@ class Cdexp:
 def cdexp(monkeypatch):
     fake = Cdexp()
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
+    monkeypatch.setenv(srv.vault.PREFIX_ENV, "op://V/")
     monkeypatch.setattr(srv, "_require", fake.require)
     monkeypatch.setattr(srv, "_approved_secret", fake.approved)
     for name in ("get", "post", "request"):
@@ -186,3 +188,45 @@ async def test_a_disk_closed_while_its_open_waits_for_the_answer_leaves_its_name
 def test_the_disks_name_stays_readable(cdexp):
     srv._secret_urls["first-disk"], srv._secret_disks["first-disk"] = A, "op://V/a/url"
     assert srv._scrub("cannot open disk 'first-disk'") == "cannot open disk 'first-disk'"
+
+
+@pytest.mark.parametrize("before, after", [("", "\n"), ("", "\r\n"), ("", "\r"), ("\r\n", ""), ("\n", " \n"), (" ", "\t")])
+async def test_white_space_round_a_reference_is_in_no_placeholder(cdexp, monkeypatch, tmp_path, call, before, after):
+    """The form that a person approves is the one kept (security review, acf_c5848ad1: a line break split a CSV's row)."""
+    import csv
+    import io
+    import os
+
+    from test_round23 import _report
+    asked = []
+    monkeypatch.setattr(srv, "_approved_secret", REAL_APPROVED)
+    monkeypatch.setattr(srv.vault, "approve", lambda _operation, ref, _purpose: asked.append(ref) or True)
+    monkeypatch.setattr(srv.vault, "read", lambda ref: URLS[ref].encode())
+    await _open(before + "op://V/a/url" + after)
+    assert asked == ["op://V/a/url"] and srv._secret_disks == {"web01": "op://V/a/url"}
+    text = io.StringIO()
+    csv.writer(text).writerows([["1", A, "x"], ["2", f"said, {A}", "y"]])
+    raw = text.getvalue().encode()
+    hidden = srv.SECRET_SOURCE.format(ref="op://V/a/url")
+    rows = [["1", hidden, "x"], ["2", f"said, {hidden}", "y"]]
+
+    async def chunks(*_a, **_kw):
+        yield raw
+
+    monkeypatch.setattr(srv.client, "chunks", chunks)
+    fd = os.open(tmp_path / "x.csv", os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
+    try:  # the file that cdexp_export_results saves
+        await srv._write_results("1", "t", fd, {"bytes": 0, "written": 0}, srv._window_scrubber(), srv.time.monotonic() + 60)
+    finally:
+        os.close(fd)
+    assert list(csv.reader(io.StringIO((tmp_path / "x.csv").read_bytes().decode(), newline=""))) == rows
+    _report(monkeypatch, raw.decode(), "timeline")
+    page = await call("cdexp_job_result_text", job_id="1-1", format="csv")  # and the text as a page
+    assert list(csv.reader(io.StringIO(page["data"], newline=""))) == rows
+
+
+async def test_a_reference_that_may_not_be_used_asks_nobody_and_keeps_nothing(cdexp):
+    for ref in ("op://Other/a/url", "op://V/a\n/url", "nothing"):
+        with pytest.raises(srv.ToolError, match="reference"):
+            await _open(ref)
+    assert not srv._secret_disks and not srv._secret_urls and not cdexp.posts

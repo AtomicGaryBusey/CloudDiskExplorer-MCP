@@ -149,6 +149,7 @@ async def test_a_secret_disks_url_never_reaches_an_error(call, monkeypatch, mess
 
 
 async def test_opening_a_secret_disk_keeps_its_url_to_scrub_until_it_is_closed(call, monkeypatch):
+    monkeypatch.setenv(srv.vault.PREFIX_ENV, "op://Vault/")
     monkeypatch.delenv(srv.HIDE_SOURCES_ENV, raising=False)
     disks: list = []
 

@@ -97,6 +97,7 @@ class CdexpServer:
         self._token = ""
         self._watches_parent = watch_parent
         self.generation = 0
+        self.last_generation: int | None = None  # no cdexp gui is started past it: the next numbers can be another server's
         self.closing = False  # set as the MCP server ends: no cdexp gui is started from then on
 
     def __repr__(self) -> str:
@@ -122,6 +123,8 @@ class CdexpServer:
             return self._base_url, self._token, self.generation
 
     def _start(self) -> None:
+        if self.last_generation is not None and self.generation >= self.last_generation:
+            raise CdexpStartError("this MCP server has started as many cdexp gui processes as it has numbers for: restart it")
         executable = self._executable or find_cdexp()
         if self._watches_parent is None:
             self._watches_parent = exits_on_stdin_eof(executable, lambda: self.closing)

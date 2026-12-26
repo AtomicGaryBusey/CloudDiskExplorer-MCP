@@ -64,7 +64,27 @@ def test_a_line_that_the_piece_cuts_is_judged_by_what_is_around_it():
     assert srv._blind_lines(b"x\nmod", b"el: y\nz", b"") == b"el: y\nz"
 
 
-async def test_a_blind_page_looks_past_its_end_far_enough_for_a_long_name(call, monkeypatch):
+@pytest.mark.parametrize("start, end", [("INCOMPLETE: part ", " is missing and quokka is here, so only the 1 part before it is read"),
+                                        ("image: split into 3 parts (", " ...)"), ("note: split into 3 parts (", " ...)")])
+@pytest.mark.parametrize("fill", ["x" * 70000, "x\n" * 40000])
+async def test_a_name_whose_end_is_not_in_what_was_read_is_hidden(call, monkeypatch, start, end, fill):
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_window_scrubber", lambda: None)
+    _report(monkeypatch, "first\n" + start + "quokka" + fill + end + "\nlast\n")
+    for offset, size in ((0, 40), (0, 200), (20, 30), (30, 9), (50, 30), (300, 40), (0, None)):
+        page = await call("cdexp_job_result_text", job_id="1-1", format="txt", offset=offset, **({"max_bytes": size} if size else {}))
+        assert "quo" not in page["data"] and "kka" not in page["data"] and "x" not in page["data"].replace("explorer", ""), (offset, size, page["data"][:200])
+
+
+async def test_a_blind_page_looks_past_its_end_far_enough_to_hide_no_more(call, monkeypatch):
+    """Other words can follow "INCOMPLETE: part": where the report's end is seen, and no end of a name is there, they stay."""
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    monkeypatch.setattr(srv, "_window_scrubber", lambda: None)
+    _report(monkeypatch, "INCOMPLETE: part of it\nmodel: Cruzer\n" + "row\n" * 10000)
+    assert (await call("cdexp_job_result_text", job_id="1-1", format="txt", max_bytes=40))["data"] == "INCOMPLETE: part of it\nmodel: Cruzer\n"
+
+
+async def test_a_blind_page_sees_a_name_that_goes_on_over_many_lines(call, monkeypatch):
     monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
     monkeypatch.setattr(srv, "_window_scrubber", lambda: None)
     _report(monkeypatch, "INCOMPLETE: part quokka" + "\n".join("n" * 90 for _ in range(300)) + " is missing and quokka is here, so only the 1 part before it is read\n")
@@ -78,7 +98,9 @@ async def test_a_blind_report_is_not_read_as_text_past_where_all_before_can_be_l
     _report(monkeypatch, REPORT)
     with monkeypatch.context() as blind:
         blind.setenv(srv.HIDE_SOURCES_ENV, "1")
-        assert (await call("cdexp_job_result_text", job_id="1-1", format="txt", offset=50))["offset"] == 50
+        for offset, size in ((40, 20), (49, 20), (0, 200), (0, None)):
+            page = await call("cdexp_job_result_text", job_id="1-1", format="txt", offset=offset, **({"max_bytes": size} if size else {}))
+            assert page["truncated"] and offset < page["next_offset"] <= 50  # nothing past it is given
         with pytest.raises(ToolFailed, match="up to byte 50 only"):
-            await call("cdexp_job_result_text", job_id="1-1", format="txt", offset=51)
+            await call("cdexp_job_result_text", job_id="1-1", format="txt", offset=50)
     assert (await call("cdexp_job_result_text", job_id="1-1", format="txt", offset=51))["data"] == REPORT[51:]

@@ -25,6 +25,24 @@ def test_two_servers_of_one_moment_give_different_ids(monkeypatch):
         assert now // span == (now + srv.GENERATION_ROOM - 1) // span == int((1798070400.0 - 1767225600) * 10) and now % span >= 1000
 
 
+def test_a_server_starts_no_more_guis_than_it_has_numbers_for(monkeypatch):
+    from clouddiskexplorer_mcp import process
+    ran = []
+    server = process.CdexpServer(executable="/nowhere/cdexp", watch_parent=False)
+    monkeypatch.setattr(srv, "server_process", server)
+    monkeypatch.setattr(srv.signal, "signal", lambda *_: None)
+    monkeypatch.setattr("sys.argv", ["x"])
+    monkeypatch.setattr(srv.mcp, "run", ran.append)
+    srv.main()
+    assert ran == ["stdio"] and server.last_generation == server.generation + srv.GENERATION_ROOM
+    server.generation = server.last_generation - 1
+    with pytest.raises(process.CdexpStartError, match="cannot run"):  # one more would start, were there a cdexp
+        server._start()
+    server.generation += 1
+    with pytest.raises(process.CdexpStartError, match="numbers"):
+        server._start()
+
+
 # -- acf_920e6326: a hash estimate is of the indexes it read ----------------------------------------------------------------
 
 def _index(finished, disk="pc", volume="2", status="done"):
