@@ -1978,6 +1978,17 @@ async def test_new_diff_options_need_the_feature(call, monkeypatch):
 
 # -- from the review of 239c697: cdexp_search_bytes over bytes held here, chained with resume ------------
 
+def _no_such_disk(monkeypatch) -> None:
+    """cdexp's answer for the disk "d", which it does not have, given here and not asked for thousands of times. A slow
+    machine can take over a second for one, all that a test with max_seconds 1 gives it (RTX, 2026-12-26)."""
+    async def get(*segments, params=None):
+        if segments[:2] == ("disks", "d"):
+            raise srv.CdexpApiError(404, "unknown_disk", "no such disk")
+        return await type(srv.client).get(srv.client, *segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", get)
+
+
 def _disk_in_memory(monkeypatch, disk: bytes, chunk: int):
     """cdexp's raw stream, served from `disk` in chunks of `chunk` bytes: no cdexp needed."""
     async def raw(_disk, _volume, offset, length):
@@ -1988,6 +1999,7 @@ def _disk_in_memory(monkeypatch, disk: bytes, chunk: int):
             yield data[i:i + chunk]
 
     monkeypatch.setattr(srv, "_raw_chunks", raw)
+    _no_such_disk(monkeypatch)
 
 
 CUT = "the download was cut off (ReadError)"  # client.chunks' text for a reset mid-stream
@@ -2016,6 +2028,7 @@ def _disk_in_memory_cut(monkeypatch, disk: bytes, chunk: int, rng: random.Random
             raise srv.CdexpApiError(0, "read_failed", CUT)  # reset after the last byte, before the final chunk
 
     monkeypatch.setattr(srv, "_raw_chunks", raw)
+    _no_such_disk(monkeypatch)
     return asked
 
 

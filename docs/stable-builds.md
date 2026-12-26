@@ -99,6 +99,7 @@ Since mcp-stable-20261225b (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at ac7cbdb, cdexp pinned at b6c07863, five parts at once, each its own `--basetemp`) | 1 | 11,553 passed, 0 failed, 88 skipped (exit 0) | 5 min 59 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,518 passed, 0 failed, 123 skipped (each part exit 0; the skips are links without Developer Mode, and POSIX, Linux and macOS checks) | 9 min 57 s |
+| Windows 11 ARM64 (RTX) | 2 | 11,547 passed, 0 failed, 94 skipped (exit 0; both trees clean after) | 21 min 42 s |
 | Linux ARM64 (ZGX) | 2 | 11,546 passed, 0 failed, 95 skipped (exit 0; Windows-only and macOS-only checks) | 15 min 56 s |
 
 No package changes in either half: cdexp now names urllib3, which its lock already had, as a direct dependency.
@@ -110,6 +111,9 @@ server_info gave cdexp b6c07863 (dirty false) and mcp_server {tag mcp-stable-202
 Windows 11 x64 (the laptop, reported the same night): both tags good; no saved disks there, so no reader to close; reinstalled from the lock files; both trees clean; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same
 pair, dirty false; one export through the server gave the expected hash.
 Linux ARM64 (ZGX, reported the same night): both tags good; no saved disks there; urllib3 2.8.0 as before; doctor 25 ok, 0 missing, 0 warnings; server_info gave the same pair, dirty false; an export verified, 2 of 2, folders 0700 and files 0600.
+Windows 11 ARM64 (RTX, reported the same night): both tags good; no Google Cloud reader there; doctor exit 0 (21 ok, 2 missing, 0 warnings, 3 not on this platform); server_info gave the same pair, dirty false; an index built again with as many
+names as before, and an export verified with the same hash as under the earlier pairs.
+The outside reviewer has closed all 28 findings of its review of this server on this pair (reported by cdexp's session, 2026-12-26).
 
 ### mcp-stable-20261225b: e2b0426 (named 2026-12-25, tag object debfc204)
 
