@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 
 import pytest
-from conftest import CDEXP
+from conftest import CDEXP, ToolFailed
 
 import clouddiskexplorer_mcp.server as srv
 from test_1223_clocks import GIB, HASHED, SAID, _gate, _limit, _run
@@ -139,6 +139,12 @@ async def test_an_estimate_that_decides_always_gives_its_builds(diff, monkeypatc
     monkeypatch.setattr(srv, "_builds_now", second)
     await run()
     assert posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+
+
+async def test_an_agent_cannot_name_the_builds_itself(call):
+    with pytest.raises(ToolFailed, match="expect_builds"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="diff", options={
+            "other_disk": "ntfs", "other_volume": "0", "expect_builds": {"a": "x", "b": "y"}})
 
 
 async def test_the_ended_job_says_that_nothing_was_compared():

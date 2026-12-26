@@ -27,7 +27,7 @@ EXTRA = {"diff": {"other_disk", "other_volume", "root_a", "root_b"}, "mail-diff"
 NOT_OFFERED = {"format", "output", "json", "csv", "extract", "extract_bad", "extract_slack", "extract_unowned",
                "extract_all", "set_files", "rules_text"}
 # Not offered as options of cdexp_run_analysis, each with the cdexp commit that brought it (None: not tracked).
-LEFT_OUT: dict[tuple[str, str], str | None] = {}
+LEFT_OUT: dict[tuple[str, str], str | None] = {("diff", "expect_builds"): "446e998e"}  # this server sets it
 # Offered options only a cdexp with this commit reads.
 OFFERED_SINCE = {("check-image", k): "a994f1fc" for k in ("sample", "seed", "resume")}
 OFFERED_SINCE["browser-history", "no_ad_hosts"] = "3093ff64"
