@@ -93,7 +93,7 @@ saved disk, for `cdexp_open_inner`.
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
 | `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range`, `cdexp_export_results` and `cdexp_carve` may write into. Unset (the default): export is off |
-| `CDEXP_MCP_STATE_DIR` | A folder, by absolute path, for the record of the job numbers given out (`job-numbers.sqlite`), so that no two servers give one job ID. Default: `.clouddiskexplorer-mcp` in the home folder. A folder that is not there is made, but not the ones above it. As with the export root, no other account may be able to change it. cdexp is not started where it cannot be written. Do not delete the record, and give all servers the same folder |
+| `CDEXP_MCP_STATE_DIR` | A folder, by absolute path, for the record of the job numbers given out (`job-numbers.sqlite`), so that no two servers give one job ID. Default: `.clouddiskexplorer-mcp` in the home folder. A folder that is not there is made, but not the ones above it. As with the export root, no other account may be able to change it. cdexp is not started where it cannot be written, or where it is damaged: it is never begun again by itself, as the numbers given out would not be known. Then name a new folder here for all servers. Do not delete the record, and give all servers the same folder |
 | `CDEXP_MCP_CARVE` | `1` turns on `cdexp_carve` (PhotoRec under the export root). Unset or anything else (the default): carving is refused |
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://VAULT/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
@@ -544,7 +544,7 @@ It was last checked against cdexp `8302027`.
 | a file whose archive ends inside it: `cut_short` on its row and on every read, search and type of it; not hashed, with the reason | `6d515341`, `62e50bb0` (feature `archive-cut-short`) |
 | `entry_note` on a live entry's row (what is damaged or odd in it; on ext and XFS, a link whose target could not be read) | `ab01012d` (ext and XFS; no feature) |
 | A `hash_estimate` diff decides whether the hashed diff may start, and that diff is of the index builds its cost was judged by or reads no file | `fd0a8787` (feature `expect-builds`; with older builds no estimate decides, and the agent is told so) |
-| A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | `a089a371` (feature `pattern-timeout`; an older build searches on without a limit) |
+| A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | `a089a371` (feature `pattern-timeout`; with an older build no regular expression is sent: `grep` with `regex`, and `grep` of `text-logs`, `systemd-journal`, `search-index` and `unified-log`, are refused) |
 
 ## Changes that break older callers
 

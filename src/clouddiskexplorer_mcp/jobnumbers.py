@@ -9,6 +9,7 @@ number, the end of the last block given out, and nothing of a case.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Callable
@@ -18,6 +19,10 @@ from . import privateroot
 STATE_ENV = "CDEXP_MCP_STATE_DIR"
 RECORD = "job-numbers.sqlite"
 WAIT_SECONDS = 10.0  # for another server that is reserving its own: that takes milliseconds
+
+TABLE = "CREATE TABLE reserved (one INTEGER PRIMARY KEY CHECK (one = 1), until TEXT NOT NULL)"
+UNTIL = re.compile("[1-9][0-9]{0,99}")  # as str() writes a number
+DAMAGED = "(which numbers were given out is not known, so it is not begun again)"
 
 
 class NumbersError(RuntimeError):
@@ -46,18 +51,9 @@ def reserve(first: Callable[[], int], room: int) -> tuple[int, int]:
         # Another account that could change the record could have a block given out again, or hold its lock. mkdir makes a new
         # folder private, and says nothing of one that is there (ASUS).
         privateroot.check(where, [RECORD])
-        record = sqlite3.connect(where / RECORD, timeout=WAIT_SECONDS, isolation_level=None)
-        try:
-            record.execute("PRAGMA fullfsync = ON")  # macOS: on the disk itself before the numbers are used
-            record.execute("PRAGMA synchronous = FULL")
-            record.execute("BEGIN IMMEDIATE")  # one server at a time, from the look to the commit
-            record.execute("CREATE TABLE IF NOT EXISTS reserved (one INTEGER PRIMARY KEY CHECK (one = 1), until TEXT NOT NULL)")
-            row = record.execute("SELECT until FROM reserved").fetchone()
-            start = max(first(), int(row[0]) if row else 0)
-            record.execute("INSERT OR REPLACE INTO reserved VALUES (1, ?)", (str(start + room),))
-            record.execute("COMMIT")
-        finally:
-            record.close()  # without a COMMIT, nothing is kept
+        start = None if os.path.lexists(where / RECORD) else _begin(where, first, room)
+        if start is None:
+            start = _go_on(where / RECORD, first, room)
     except privateroot.NotPrivate as exc:
         raise NumbersError(f"the record of job numbers must be where no other account can change it: {exc}") from None
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
@@ -66,3 +62,67 @@ def reserve(first: Callable[[], int], room: int) -> tuple[int, int]:
         why = getattr(exc, "strerror", None) or (str(exc) if isinstance(exc, sqlite3.Error) else type(exc).__name__)
         raise NumbersError(f"the record of job numbers cannot be used ({why})") from None
     return start, start + room
+
+
+def _open(path: Path, mode: str) -> sqlite3.Connection:
+    record = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=WAIT_SECONDS, isolation_level=None)
+    record.execute("PRAGMA fullfsync = ON")  # macOS: on the disk itself before the numbers are used
+    record.execute("PRAGMA synchronous = FULL")
+    return record
+
+
+def _begin(where: Path, first: Callable[[], int], room: int) -> int | None:
+    """Make the record, with this caller's block in it: its start. None where another server's came first. It gets its name
+    only when it is whole, and never in another's place: so a record that is there and not whole was damaged, and is not one
+    that a server was still making, or had stopped making."""
+    if os.path.lexists(where / f"{RECORD}-journal"):  # SQLite's, beside a record that was there
+        if os.path.lexists(where / RECORD):  # another server's, made since the look before this, which it is writing to
+            return None
+        raise NumbersError(f"the record of job numbers is gone, and what SQLite kept beside it is still there {DAMAGED}")
+    new = where / f"{RECORD}.{os.urandom(8).hex()}.new"
+    try:
+        record = _open(new, "rwc")
+        try:
+            start = first()
+            record.execute("BEGIN IMMEDIATE")
+            record.execute(TABLE)
+            record.execute("INSERT INTO reserved VALUES (1, ?)", (str(start + room),))
+            record.execute("COMMIT")
+        finally:
+            record.close()
+        try:
+            if os.name == "nt":
+                os.rename(new, where / RECORD)  # Windows: fails where the name is taken
+            else:
+                os.link(new, where / RECORD)  # a rename would take the other's place
+        except FileExistsError:
+            return None
+        if os.name != "nt":
+            held = os.open(where, os.O_RDONLY)
+            try:
+                os.fsync(held)  # the name too is on the disk before the numbers are used
+            finally:
+                os.close(held)
+        return start
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def _go_on(path: Path, first: Callable[[], int], room: int) -> int:
+    """The start of the block after the last one in the record that is there. Nothing in it is mended or made anew: what it
+    held is what keeps a block from being given out again."""
+    record = _open(path, "rw")
+    try:
+        record.execute("BEGIN IMMEDIATE")  # one server at a time, from the look to the commit
+        if record.execute("PRAGMA integrity_check").fetchall() != [("ok",)] \
+                or record.execute("SELECT type, name, sql FROM sqlite_master").fetchall() != [("table", "reserved", TABLE)]:
+            raise NumbersError(f"the record of job numbers is damaged or not one {DAMAGED}")
+        row = record.execute("SELECT until FROM reserved").fetchone()  # the only one: integrity_check looks at the CHECK too
+        if row is None or not isinstance(row[0], str) or not UNTIL.fullmatch(row[0]):
+            raise NumbersError(f"the record of job numbers does not hold its one number {DAMAGED}")
+        start = max(first(), int(row[0]))
+        record.execute("UPDATE reserved SET until = ?", (str(start + room),))
+        record.execute("COMMIT")
+    finally:
+        record.close()  # without a COMMIT, nothing is kept
+    return start

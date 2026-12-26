@@ -1,6 +1,8 @@
 """A search that cdexp stopped because its regular expression took too long (cdexp's pattern-timeout) is never read as one
 that found nothing (security review, acf_62c2a8d7 and acf_b0588a82)."""
 
+import re
+
 import pytest
 
 import clouddiskexplorer_mcp.server as srv
@@ -93,3 +95,70 @@ async def test_its_text_says_so(call, monkeypatch):
     _features(monkeypatch, FEATURES)
     out = await call("cdexp_job_result_text", job_id="1-1", format="csv")
     assert out["partial_rows"] == 1 and "did not end" in out["partial_note"]
+
+
+# -- a cdexp with no time limit is sent no regular expression ----------------------------------------------------------
+
+@pytest.fixture
+def sent(monkeypatch):
+    posts, features = [], [*srv.PATTERN_OPTIONS, "pattern-timeout"]
+
+    async def post(*segments, body=None):
+        posts.append((segments[-1], body))
+        return {}
+
+    async def nothing(*_a, **_k):
+        return None
+
+    async def declared(feature):
+        return feature in features
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_with_job", lambda _started: nothing())
+    monkeypatch.setattr(srv, "_declared", declared)
+    for name in ("_require", "_too_costly", "_concurrent_refusal", "_parse_unsafe"):
+        monkeypatch.setattr(srv, name, nothing)
+    return posts, features
+
+
+@pytest.mark.parametrize("kind, option, value", [
+    ("grep", "regex", ["a.b"]), *((kind, "grep", "a.b") for kind in ("text-logs", "systemd-journal", "search-index", "unified-log"))])
+async def test_a_pattern_is_sent_only_to_a_cdexp_that_can_stop_it(sent, kind, option, value):
+    posts, features = sent
+    await srv.cdexp_run_analysis("pc", kind, volume="2", options={option: value})
+    assert [(k, body[option]) for k, body in posts] == [(kind, value)]
+    features.remove("pattern-timeout")
+    with pytest.raises(Exception, match=f"{kind} {option}: not started: this cdexp has no time limit.*Without it: (give literal|run it without)"):
+        await srv.cdexp_run_analysis("pc", kind, volume="2", options={option: value})
+    assert len(posts) == 1
+
+
+@pytest.mark.parametrize("kind, options", [
+    ("grep", {"text": ["a"]}), ("grep", {"hex": ["6162"], "regex": []}), ("text-logs", {}), ("fsevents", {"grep": "a"}),
+    ("spotlight", {"grep": "a"}), ("unified-log", {"path": "/x"})])
+async def test_what_holds_no_pattern_is_sent_to_any_cdexp(sent, kind, options):
+    posts, features = sent
+    features.remove("pattern-timeout")
+    await srv.cdexp_run_analysis("pc", kind, volume="2", options=options)
+    assert len(posts) == 1
+
+
+def test_these_are_all_the_patterns_that_cdexp_matches_apart():
+    """A route of cdexp's that takes a request's pattern goes through its _regex_allowed: a new one belongs in the table."""
+    from conftest import CDEXP_SRC
+    said = (CDEXP_SRC / "docs" / "reference" / "gui-api.md").read_text(encoding="utf-8")
+    if "is matched in a process of its own" not in said:
+        pytest.skip("this cdexp has no time limit for a pattern")
+    sentence = said.split(") is matched in a process of its own", 1)[0].rsplit("A caller's regular expression (", 1)[1]
+    kinds = {word for word in re.findall(r"`([a-z-]+)`", sentence)} - {"regex"}
+    assert kinds == set(srv.PATTERN_OPTIONS)
+
+
+@pytest.mark.parametrize("timed", [True, False])
+async def test_no_grep_with_a_pattern_is_offered_that_would_be_refused(sent, timed):
+    _, features = sent
+    if not timed:
+        features.remove("pattern-timeout")
+    given = {"disk": "pc", "volume": "2", "pattern": "a.b", "regex": True}
+    assert bool(await srv._grep_pointer(given, "include")) is timed
+    assert await srv._grep_pointer({**given, "regex": False}, "include")

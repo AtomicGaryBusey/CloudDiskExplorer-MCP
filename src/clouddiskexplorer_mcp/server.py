@@ -12868,7 +12868,7 @@ async def _grep_pointer(given: dict[str, Any], deleted: str, costly: bool = Fals
     except ToolError:
         return ""
     try:
-        if not await _declared("grep"):
+        if not await _declared("grep") or regex and not await _declared(PATTERN_TIMEOUT_FEATURE):  # never a call it would refuse
             return ""
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return ""
@@ -17677,6 +17677,16 @@ def _check_grep_patterns(options: dict[str, Any]) -> None:
     _grep_joined(options)
 
 
+# Security review, acf_62c2a8d7 and acf_b0588a82: the checks here do not find every pattern that takes without end on some
+# text, and only a cdexp with this feature stops one. So with another none is sent. fsevents' and spotlight's grep is plain text.
+PATTERN_TIMEOUT_FEATURE = "pattern-timeout"
+PATTERN_OPTIONS = {"grep": "regex", **dict.fromkeys(("text-logs", "systemd-journal", "search-index", "unified-log"), "grep")}
+PATTERN_UNBOUNDED = ("{kind} {option}: not started: this cdexp has no time limit for a regular expression (pattern-timeout, which arrived in "
+                     "cdexp a089a371), and one that takes too long could not be stopped: update cdexp. Without it: {instead}")
+PATTERN_INSTEAD = {"grep": "give literal text (text, or hex)"}
+PATTERN_INSTEAD_ROWS = "run it without grep, and choose its rows with cdexp_job_results' where (contains, or regex)"
+
+
 def _check_job_regex(kind: str, pattern: str) -> None:
     """The one regular expression of a job that matches it in any case, in a thread that nothing stops inside a match (engineering
     review D-308 for unified-log; text-logs' and search-index's were not checked until 2026-12-25)."""
@@ -21988,6 +21998,9 @@ async def cdexp_run_analysis(
     if kind == "diff" and "undetermined" in (options.get("only") or []):
         await _require(NEVER_READ_FEATURE, "790f9f72")
     builds: dict[str, str] = {}  # those a hashed diff's cost was judged by: cdexp compares these builds or none
+    pattern_option = PATTERN_OPTIONS.get(kind)
+    if pattern_option and options.get(pattern_option) not in (None, "", []) and not await _declared(PATTERN_TIMEOUT_FEATURE):
+        raise ToolError(PATTERN_UNBOUNDED.format(kind=kind, option=pattern_option, instead=PATTERN_INSTEAD.get(kind, PATTERN_INSTEAD_ROWS)))
     refused = await _too_costly(disk, volume, kind, options, builds)
     call = ("analysis", disk, volume, kind, json.dumps(options, sort_keys=True, default=str))
     binding = (*call, *sorted(builds.items()))

@@ -69,6 +69,109 @@ def test_without_a_record_no_cdexp_is_started(state, monkeypatch, tmp_path, how)
     assert server.generation == 0 and server.last_generation is None
 
 
+def _change(state, *statements):
+    record = sqlite3.connect(state / jobnumbers.RECORD, isolation_level=None)
+    for statement in statements:
+        record.execute(statement)
+    record.close()
+
+
+OTHER_TABLE = "CREATE TABLE reserved (one INTEGER PRIMARY KEY, until TEXT NOT NULL)"
+
+
+@pytest.mark.parametrize("how", [
+    ["DELETE FROM reserved"], ["DROP TABLE reserved"], [], ["CREATE TABLE more (a)"], ["ALTER TABLE reserved RENAME TO r"],
+    ["DROP TABLE reserved", OTHER_TABLE, "INSERT INTO reserved VALUES (1, '9')"],
+    ["PRAGMA ignore_check_constraints = ON", "INSERT INTO reserved VALUES (2, '9')"],
+    ["PRAGMA ignore_check_constraints = ON", "UPDATE reserved SET one = 0"],
+    ["DROP TABLE reserved", OTHER_TABLE, "INSERT INTO reserved VALUES (1, '9'), (2, '9')"],
+    *([f"UPDATE reserved SET until = {value}"] for value in ("''", "'0'", "'-5'", "'007'", "' 7'", "'7.0'", "'\u0667'", "x'37'",
+                                                             "'" + "9" * 101 + "'"))],
+    ids=lambda how: (how[-1] if how else "zero bytes")[:60].replace("\u0667", "arabic 7"))
+def test_a_record_that_was_damaged_is_refused_and_left_as_it_is(state, how):
+    assert jobnumbers.reserve(lambda: 5000, 10) == (5000, 5010)
+    path = state / jobnumbers.RECORD
+    if how:
+        _change(state, *how)
+    else:
+        path.write_bytes(b"")
+    before = path.read_bytes()
+    for _ in range(2):
+        with pytest.raises(jobnumbers.NumbersError, match="is not known, so it is not begun again"):
+            jobnumbers.reserve(lambda: 5000, 10)
+    assert path.read_bytes() == before and [p.name for p in state.iterdir()] == [path.name]
+
+
+def test_a_record_that_is_there_is_only_gone_on_with(state, monkeypatch):
+    jobnumbers.reserve(lambda: 5000, 10)
+    monkeypatch.setattr(jobnumbers, "_begin", lambda *_: pytest.fail("begun again"))
+    assert jobnumbers.reserve(lambda: 5000, 10) == (5010, 5020)
+    (state / jobnumbers.RECORD).unlink()  # gone after the look
+    with pytest.raises(sqlite3.OperationalError):
+        jobnumbers._go_on(state / jobnumbers.RECORD, lambda: 5000, 10)
+    assert not list(state.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a folder is not synced on Windows")
+def test_a_new_records_name_is_on_the_disk_before_its_numbers_are_used(state, monkeypatch):
+    synced, real = [], os.fsync
+    monkeypatch.setattr(os, "fsync", lambda held: (synced.append(os.path.samestat(os.fstat(held), os.stat(state))), real(held)))
+    jobnumbers.reserve(lambda: 5000, 10)
+    assert synced == [True]
+
+
+def test_a_record_whose_pages_are_damaged_is_refused(state):
+    jobnumbers.reserve(lambda: 5000, 10)
+    path = state / jobnumbers.RECORD
+    data = bytearray(path.read_bytes())
+    data[4096:4110] = b"\xff" * 14  # the table's own page
+    path.write_bytes(data)
+    with pytest.raises(jobnumbers.NumbersError):
+        jobnumbers.reserve(lambda: 5000, 10)
+    assert path.read_bytes() == data
+
+
+def test_a_record_that_is_gone_beside_its_journal_is_not_begun_again(state):
+    jobnumbers.reserve(lambda: 5000, 10)
+    (state / jobnumbers.RECORD).rename(state / f"{jobnumbers.RECORD}-journal")
+    with pytest.raises(jobnumbers.NumbersError, match="is gone"):
+        jobnumbers.reserve(lambda: 5000, 10)
+    assert not (state / jobnumbers.RECORD).exists()
+
+
+def test_a_first_servers_record_that_another_is_writing_to_is_not_called_gone(state, monkeypatch):
+    jobnumbers.reserve(lambda: 5000, 10)
+    (state / f"{jobnumbers.RECORD}-journal").touch()
+    assert jobnumbers._begin(state, lambda: 5000, 10) is None  # there since the look that sent this one here
+
+
+def test_two_first_servers_of_which_one_comes_later(state, monkeypatch):
+    """Another server's record gets the name while this one's is being made."""
+    begun = []
+
+    def first():
+        if not begun:
+            begun.append(1)
+            assert not (state / jobnumbers.RECORD).exists()  # no record is seen before it is whole
+            assert jobnumbers.reserve(lambda: 5000, 10) == (5000, 5010)
+        return 5000
+
+    assert jobnumbers.reserve(first, 10) == (5010, 5020)
+    assert [p.name for p in state.iterdir()] == [jobnumbers.RECORD]
+
+
+@pytest.mark.parametrize("when", ["before the name", "after the name"])
+def test_a_first_server_killed_on_its_way_gives_no_block_twice(state, when):
+    call = "rename" if os.name == "nt" else "link"
+    code = ("import os\nfrom clouddiskexplorer_mcp import jobnumbers\nreal = os.%s\n"
+            "def dies(a, b):\n    %s\n    os._exit(9)\nos.%s = dies\njobnumbers.reserve(lambda: 5000, 10)"
+            % (call, "real(a, b)" if when == "after the name" else "pass", call))
+    assert subprocess.run([sys.executable, "-c", code], timeout=60).returncode == 9
+    whole = (state / jobnumbers.RECORD).exists()
+    assert whole is (when == "after the name")
+    assert jobnumbers.reserve(lambda: 5000, 10) == ((5010, 5020) if whole else (5000, 5010))  # none was used before it
+
+
 def test_another_servers_lock_is_waited_for_and_then_refused(state, monkeypatch):
     jobnumbers.reserve(lambda: 1, 1)
     monkeypatch.setattr(jobnumbers, "WAIT_SECONDS", 0.2)
