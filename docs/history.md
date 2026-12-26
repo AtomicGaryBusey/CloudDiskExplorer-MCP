@@ -6632,8 +6632,8 @@ export roots) brought up to date.
   tests/test_1224_replayed.py, with cdexp's own image; 15 mutants, all caught, one after a test was added to. at:OFFSET@replayed: below.
 - **Every call that names a view says that it is one (2026-12-24).** cdexp_errors, which wraps every tool, puts a shorter replayed_note first in the
   result of a call whose volume, or other_volume, ends in @replayed: files and bytes read, hashes, exports and jobs. A listing's own longer note stays. 3
-  mutants, all caught; a fourth showed a check that did nothing, which was taken out. Not done: cdexp_job_results names no volume, so its pages rest on
-  the job's message, where cdexp says it.
+  mutants, all caught; a fourth showed a check that did nothing, which was taken out. cdexp_job_results names no volume, so its pages rested on
+  the job's message, where cdexp says it (they have the note since 2026-12-26).
 - **An export says which copies are not whole files, whatever the reason (cdexp 7936bf6d, feature copies-not-whole; 2026-12-24).** The manifest's not_whole
   column gives cdexp's reason: an archive that ends inside the file, a deleted file's clusters in use by a later one, a deleted JFFS2 file's lost nodes.
   It is in the provenance log as cdexp wrote it, and scrubbed in exported; the summary and the end record count such copies. Where the column is there and
@@ -7092,3 +7092,5 @@ export roots) brought up to date.
 - **A job of 0 rows on a volume whose journal was not replayed says so first (2026-12-26; the "Not done" of the journal's entry of 2026-12-25).** What an analysis reads can be missing from such a volume (on XFS, most files), and only a listing, a search or cdexp_flagged said so: a mail job that found nothing read as "no mail". Its status and its results now begin with journal_warning or journal_unknown, and the replayed view's label where there is one (`_journal_no_rows`). Only at 0 rows: with rows, the page's room is the rows', and cdexp_flagged leads with the volume. A diff says it of each side at its start already.
   Tests: `tests/test_1226_journal_no_rows.py`, on real cut XFS and ext4 images; 9 mutants, 8 caught, and the other showed a check that did nothing, removed.
 - **Not built, decided: `recent`'s hidden counted apart where its list has no such setting (2026-12-26).** The Finder's own lists have none, and dropped_null counts their rows with the others where hidden is tested. The count is true, and "not known" is so of a list that does not say.
+- **A job's own pages say that it read a replayed view (2026-12-26; the "Not done" of that note's entry).** A call that names LABEL@replayed gets replayed_note, but one that names a job alone did not: its results, their text, its status and its saved CSV's answer. `_replayed_said` now looks the job up among those this server started, a comparison's other side too. Later pages of the same results leave it out, as they do each note that the first page gave. A job started elsewhere still has cdexp's message only.
+  Tests: `tests/test_1224_replayed.py`, on real cut ext4 and XFS images, and a full page that stays within its size; 3 mutants, all caught.

@@ -1512,9 +1512,10 @@ REPLAYED_READ = ("read from a view (@replayed) that cdexp computed in memory by 
 
 
 def _replayed_said(given: dict[str, Any]) -> str | None:
-    """REPLAYED_READ for a call that names a replayed view as its volume, or as the other side of a comparison."""
-    options = given.get("options")
-    named = (given.get("volume"), options.get("other_volume") if isinstance(options, dict) else None)
+    """REPLAYED_READ for a call that names a replayed view as its volume, or as the other side of a comparison; or that names
+    a job that this server started on one."""
+    _, volume, _, options = _runs.get(str(given.get("job_id"))) or (None, given.get("volume"), None, given.get("options"))
+    named = (volume, options.get("other_volume") if isinstance(options, dict) else None)
     return REPLAYED_READ if any(isinstance(v, str) and v.endswith(REPLAYED_SUFFIX) for v in named) else None
 
 

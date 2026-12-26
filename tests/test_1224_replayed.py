@@ -9,6 +9,7 @@ import subprocess
 import pytest
 from conftest import CDEXP, CDEXP_SRC
 from test_1224_journal import saved  # noqa: F401 - the fixture
+from test_round26 import _job
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -94,6 +95,30 @@ async def test_what_is_read_from_a_view_says_so_too(call, cut):
             assert out.get("replayed_note") == (srv.REPLAYED_READ if volume != "0" else None), tool
             if "replayed_note" in out:
                 assert "replayed_note" in list(out)[:2], tool
+
+
+async def test_a_jobs_own_pages_say_that_it_read_a_view(call, cut):
+    for volume in ("0", "0@replayed"):
+        await call("cdexp_index_volume", disk=cut, volume=volume, wait_seconds=60)
+        job = (await call("cdexp_run_analysis", disk=cut, volume=volume, kind="timeline", wait_seconds=30))["job"]["id"]
+        for tool, more in (("cdexp_job_results", {}), ("cdexp_job_status", {}),
+                           ("cdexp_job_result_text", {"format": "bodyfile"})):
+            out = await call(tool, job_id=job, **more)
+            assert out.get("replayed_note") == (srv.REPLAYED_READ if volume != "0" else None), (tool, more)
+        later = await call("cdexp_job_results", job_id=job, offset=1, limit=1)
+        assert "replayed_note" not in later  # as every note that the job's first page gave
+        counted = await call("cdexp_job_results", job_id=job, count_only=True)
+        assert ("replayed_note" in counted.get("notes_given_on_job", [])) is (volume != "0")
+
+
+@pytest.mark.parametrize("job, view", [(("d", "0@replayed", "grep", {}), True), (("d", "0", "diff", {"other_volume": "0@replayed"}), True),
+                                       (("d", "0", "grep", {}), False), (None, False)])
+async def test_a_job_is_known_by_what_it_was_started_on(call, monkeypatch, job, view):
+    _job(monkeypatch, [{"path": "/" + "x" * 150, "n": n} for n in range(2000)], "grep", [])
+    monkeypatch.setattr(srv, "_runs", {"1-1": job} if job else {})
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert ("replayed_note" in out) is view and out["next_offset"]  # a full page
+    assert srv._sent_bytes(out) <= srv.PAGE_BUDGET
 
 
 def test_either_side_of_a_comparison_can_be_a_view():
