@@ -106,6 +106,10 @@ No package changes in either half: cdexp now names urllib3, which its lock alrea
 
 Known in this build: a confirmed hashed diff can fetch more than its figure said (pages that the cache does not keep are fetched again). A budget that stops the run is planned in cdexp.
 
+**Known fault, found after it: a carve's manifest can name another case's source.** This is so of every pair with a cdexp from stable-20261215b to stable-20261226 (since cdexp 521cb983). It needs a carve through this server (off unless `CDEXP_MCP_CARVE=1`) or in cdexp's web interface, and a source
+without a strong ETag (an http or https URL whose server gives none) that the same cdexp process had opened before, closed since or not. The `notes` of the carved rows then give that source too: its scheme, host and the last part of its path, so a storage account's and a disk file's name, never a token or a password.
+The files, hashes and offsets are right, and an ordinary export is not affected. Before a carve's manifest from these builds is handed on, look in its `notes` column for "source http" with a host that is not the carved disk's.
+
 Deployed on this Mac (by 03:25 PST): both tags good; no Google Cloud reader among the saved sources; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
 server_info gave cdexp b6c07863 (dirty false) and mcp_server {tag mcp-stable-20261226, commit ac7cbdb, dirty false}, carving off, no export root. To go back: mcp-stable-20261225b with stable-20261225b.
 Windows 11 x64 (the laptop, reported the same night): both tags good; no saved disks there, so no reader to close; reinstalled from the lock files; both trees clean; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same
