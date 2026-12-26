@@ -87,7 +87,7 @@ async def test_the_help_says_what_changed(call):
     assert "names taken from record N at byte M" in mft and "short (8.3)" in mft and "47747122" in mft
     for kind in ("xfs-log", "xfs-deleted", "ext-deleted"):
         said = str((await call("cdexp_analysis_help", kind=kind))["help"])
-        assert "used again since" in said and "no match does not show" in said, kind
+        assert "modified again after this copy" in said and "no match does not show" in said, kind
 
 
 @pytest.mark.parametrize("words, zeros", [

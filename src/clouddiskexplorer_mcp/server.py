@@ -18498,7 +18498,9 @@ ANALYSIS_HELP: dict[str, str] = {
         'was emptied): an inference from where it lay, and counted as recycled. '
         'max_cell_chars never cuts deleted_as. wipe_renames (journal-wipe-renames, cdexp 6de6f90c+), on lifecycles: the '
         'quick renames, five or more to new names of one length, that a tool such as SDelete or Eraser makes before it '
-        'deletes a file; null does not say that a file was not wiped.'
+        'deletes a file; null does not say that a file was not wiped. summary.wipe_renames counts them; null there: not '
+        'looked for in some or all files, as a note says (cdexp c5f06e05+ gathers 1,000,000 files, and says where a count is '
+        'the least there are).'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
@@ -19670,9 +19672,12 @@ for _kind in ("xfs-log", "xfs-deleted", "ext-deleted"):  # cdexp's xfs-log fix a
     _help_more(_kind, (
         "\"free now\" and \"recoverable\" are of this moment: the blocks may have been overwritten while free, and the file "
         "changed after the copy that names them, so a sha256 is of what the blocks hold now. A match with a known file shows "
-        "that they hold that file's contents; no match does not show that the deleted file was unknown. Where a row says "
-        "\"used again since\", a block's own header names another inode: it has no sha256 for that. \"modified again after this "
-        "copy\" says that the file's last contents may be others."))
+        "that they hold that file's contents; no match does not show that the deleted file was unknown. \"modified again after this "
+        "copy\" says that the file's last contents may be others. \"not whole\" (cdexp de498b1d+): the extents hold fewer bytes than "
+        "the size, or lie past the volume's end; the hash is of what there is"
+        + (", those past the end as zeros. \"by their own headers\" (cdexp eb5617a8+): blocks begin with a header of XFS's own "
+           "that names another inode. That is their claim, which the file's own data can hold too: the hash is given with it. "
+           "An older cdexp said \"used again since\" and gave no hash. " if _kind != "ext-deleted" else ". ")))
 _help_more("mft-search", (  # cdexp 47747122
     "From cdexp 47747122 a file's name, size, data and runs are also taken from the records that continue it, which note says "
     "(\"names taken from record N at byte M\", \"main data taken from ...\"), with \"in another piece, taken to be of the same "
@@ -19681,6 +19686,9 @@ _help_more("mft-search", (  # cdexp 47747122
     "is an inference from times: a program probably set them. An older cdexp leaves such names, sizes and paths empty or cut."
     " To name the file that a cdexp_search_bytes match lies in, pass this job as its recovered."))
 _help_more("udf-history", (
+    "contents \"not whole: only N of its SIZE bytes could be read\" (cdexp de498b1d+; runs_complete false, counted in "
+    "summary.not_whole): sha256 and file_type are of those N bytes only, never the file's. \"not recorded in part\": some of its "
+    "extents were never recorded; data_map gives the places of the others. An older cdexp says neither. "
     "With feature udf-history-unread-bytes (cdexp f84b8b8+), unread_bytes: how many bytes of a row's runs lie in "
     "sectors the disk image says its acquisition could not read (EWF, AFF, AFF4), which the image holds as zeros: "
     "such a row's sha256, and a hash or export of its runs, is of those zeros, never the file's, whatever "
@@ -24863,6 +24871,7 @@ SOURCE_FAILURES_NOTE = ("source_failures: INCOMPLETE. The disk's source did not 
                         "hold is missing here, which is no sign that the disk does not hold it: never report it as absent")
 SOURCE_FAILURES_ENDED = (". ended_early: cdexp stopped the run there (stopped_reason). Its rows are those found before that, nothing after was "
                          "looked at, and a count that the summary does not have is not known, not 0")
+SOURCE_FAILURES_LEAST = ". files_at_least: there are more such files than files says"
 SOURCE_FAILURES_RUN = ". Run it again once the source answers"
 SOURCE_FAILURES_INDEX = (". index_folders: that many folders were not read when the volume's index was built, so running this again changes "
                          "nothing for them: build the index again (cdexp_index_volume rebuild: true), then run this again")
@@ -24877,6 +24886,7 @@ def _source_failures(value: Any) -> dict[str, Any]:
     reason, later = given.get("stopped_reason"), given.get("later_error")
     ended = bool(given.get("stopped") or reason)
     return {"reads": _count_of(given, "reads"), "files": _count_of(given, "files"),
+            **({"files_at_least": True} if given.get("files_at_least") else {}),  # cdexp effbb535: past 1,000,000
             **({"index_folders": _count_of(given, "index_folders")} if "index_folders" in given else {}),
             **({"ended_early": True, "stopped_reason": reason if isinstance(reason, str) and re.fullmatch(r"[a-z-]{1,40}", reason)
                 else "unknown"} if ended else {}),
@@ -24890,6 +24900,7 @@ def _source_failures_said(*places: Any) -> dict[str, Any]:
         if isinstance(where, dict) and where.get("source_failures") is not None:
             said = _source_failures(where["source_failures"])
             return {"source_failures": said, "source_failures_note": SOURCE_FAILURES_NOTE
+                    + (SOURCE_FAILURES_LEAST if said.get("files_at_least") else "")
                     + (SOURCE_FAILURES_ENDED if said.get("ended_early") else "")
                     + (SOURCE_FAILURES_RUN if said["reads"] != 0 else "")
                     + (SOURCE_FAILURES_INDEX if "index_folders" in said else "")}
