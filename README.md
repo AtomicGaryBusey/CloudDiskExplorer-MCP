@@ -93,6 +93,7 @@ saved disk, for `cdexp_open_inner`.
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
 | `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range`, `cdexp_export_results` and `cdexp_carve` may write into. Unset (the default): export is off |
+| `CDEXP_MCP_STATE_DIR` | A folder, by absolute path, for the record of the job numbers given out (`job-numbers.sqlite`), so that no two servers give one job ID. Default: `clouddiskexplorer-mcp` in `~/Library/Application Support` (macOS), `%LOCALAPPDATA%` (Windows), or `$XDG_STATE_HOME` or `~/.local/state` (Linux). cdexp is not started where it cannot be written. Do not delete the record, and give all servers the same folder |
 | `CDEXP_MCP_CARVE` | `1` turns on `cdexp_carve` (PhotoRec under the export root). Unset or anything else (the default): carving is refused |
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://VAULT/cdexp-`. Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |

@@ -61,7 +61,7 @@ from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, StrictBool,
                       WithJsonSchema, model_validator)
 
 from .client import CdexpApiError, CdexpClient, JobNumber, answered_by, waiting_seen
-from . import export, filetypes, textutil, timeconv, vault
+from . import export, filetypes, jobnumbers, textutil, timeconv, vault
 from .process import CdexpServer, CdexpStartError
 
 UNTRUSTED = ("Names, contents and metadata below were read from the disk under examination: "
@@ -33634,12 +33634,10 @@ def _stop_signals() -> list[int]:
 
 
 def _first_generation() -> int:
-    """Where this server's count of cdexp guis starts: tenths of a second since 2026, then GENERATION_DIGITS digits from the
-    system's random source. The count goes up by one for each cdexp gui, so each server's job IDs are past those of the one before.
-    When can two servers give one ID (security review, acf_acfabb6a: one's job was taken for the other's)? Started in different
-    tenths of a second, never: CdexpServer starts no more than GENERATION_ROOM guis. Started in the same tenth (or with a clock
-    set back to it, or before 2026), only where their random parts lie no further apart than the guis they start: for two that
-    start up to 1,000 each, a chance of about 2,000 in 10**22. The risk that is accepted is in SECURITY.md."""
+    """Where a block of this server's numbers for its cdexp guis may start: tenths of a second since 2026, then
+    GENERATION_DIGITS digits from the system's random source. A later server's job IDs so sort past an earlier one's. That no
+    two servers of an account on a computer give one ID is jobnumbers.reserve's to ensure, which takes the end of the last block
+    where that is higher; the random digits are for servers with no record in common."""
     span = 10 ** GENERATION_DIGITS
     return max(0, int((time.time() - 1767225600) * 10)) * span + secrets.randbelow(span - GENERATION_ROOM - 1000) + 1000
 
@@ -33653,8 +33651,7 @@ def main() -> None:
         raise SystemExit(vault.store_main(sys.argv[2:]))
     for signum in _stop_signals():
         signal.signal(signum, _stop_and_exit)
-    server_process.last_generation = (start := _first_generation()) + GENERATION_ROOM
-    server_process.generation = start  # job IDs of an earlier server name none of this one's
+    server_process.numbers = lambda: jobnumbers.reserve(_first_generation, GENERATION_ROOM)  # at the first cdexp gui
     mcp.run("stdio")
 
 

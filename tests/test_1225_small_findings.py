@@ -45,13 +45,19 @@ def test_a_server_starts_no_more_guis_than_it_has_numbers_for(monkeypatch):
     monkeypatch.setattr("sys.argv", ["x"])
     monkeypatch.setattr(srv.mcp, "run", ran.append)
     srv.main()
-    assert ran == ["stdio"] and server.last_generation == server.generation + srv.GENERATION_ROOM
-    server.generation = server.last_generation - 1
-    with pytest.raises(process.CdexpStartError, match="cannot run"):  # one more would start, were there a cdexp
-        server._start()
-    server.generation += 1
-    with pytest.raises(process.CdexpStartError, match="numbers"):
-        server._start()
+    assert ran == ["stdio"] and server.last_generation is None  # reserved at the first start
+    ends = []
+    for _ in range(2):
+        with pytest.raises(process.CdexpStartError, match="cannot run"):  # it would start, were there a cdexp
+            server._start()
+        assert server.last_generation == server.generation + srv.GENERATION_ROOM and server.last_generation not in ends
+        assert not ends or server.generation >= ends[-1]  # the block is used up: another one
+        ends.append(server.last_generation)
+        server.generation = server.last_generation - 1
+        with pytest.raises(process.CdexpStartError, match="cannot run"):
+            server._start()
+        assert server.last_generation == ends[-1]  # one number is left in it
+        server.generation += 1
 
 
 # -- acf_920e6326: a hash estimate is of the indexes it read ----------------------------------------------------------------

@@ -19,6 +19,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from .jobnumbers import STATE_ENV, NumbersError
+
 STARTUP_SECONDS = 30.0
 ENDING_POLL = 0.1  # seconds between looks at whether this server ends, while a start is under way
 STOPPING = "the MCP server is stopping: cdexp gui is not started again"
@@ -82,8 +84,8 @@ class CdexpServer:
     """One `cdexp gui` process, started on first use and restarted if it has exited.
 
     `generation` counts the starts. Job IDs restart at 1 in each process, so callers tag them with it
-    to tell a job of this process from a same-numbered one of an earlier process. main() starts the count past
-    that of any earlier server, so that a job ID kept from one names no job of this one.
+    to tell a job of this process from a same-numbered one of an earlier process. main() has the numbers reserved
+    (`numbers`), so that a job ID kept from another server names no job of this one.
     """
 
     def __init__(self, executable: str | None = None, env: dict[str, str] | None = None,
@@ -97,7 +99,8 @@ class CdexpServer:
         self._token = ""
         self._watches_parent = watch_parent
         self.generation = 0
-        self.last_generation: int | None = None  # no cdexp gui is started past it: the next numbers can be another server's
+        self.numbers: Callable[[], tuple[int, int]] | None = None  # reserves a block of generations: (start, end)
+        self.last_generation: int | None = None  # the end of the block: the numbers past it can be another server's
         self.closing = False  # set as the MCP server ends: no cdexp gui is started from then on
 
     def __repr__(self) -> str:
@@ -123,8 +126,12 @@ class CdexpServer:
             return self._base_url, self._token, self.generation
 
     def _start(self) -> None:
-        if self.last_generation is not None and self.generation >= self.last_generation:
-            raise CdexpStartError("this MCP server has started as many cdexp gui processes as it has numbers for: restart it")
+        if self.numbers is not None and (self.last_generation is None or self.generation >= self.last_generation):
+            try:
+                self.generation, self.last_generation = self.numbers()
+            except NumbersError as exc:
+                raise CdexpStartError(f"cdexp is not started: {exc}. Without it, a job of another server could be taken for one "
+                                      f"of this one. A person can name another folder for it in {STATE_ENV}") from None
         executable = self._executable or find_cdexp()
         if self._watches_parent is None:
             self._watches_parent = exits_on_stdin_eof(executable, lambda: self.closing)

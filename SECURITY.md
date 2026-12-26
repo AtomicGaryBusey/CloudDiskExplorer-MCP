@@ -45,10 +45,11 @@ The main `cdexp` parser, GUI authentication, cloud providers, and native depende
 
 The policy makes no blanket exclusion for local or same-user findings. A process already running as the examiner may have broad authority, but that fact alone does not resolve whether an MCP caller, a different local user, or crafted evidence crosses a narrower adapter boundary. Pre-existing export-root and parent-directory permissions, the host client's logging rules, and upstream GUI exception handling must be checked in the actual deployment before claiming isolation or confidentiality.
 
-**Job IDs are not globally unique (owner decision, 2026-12-25).** A job ID starts with a number that this server takes when it starts: tenths of a second since 2026, then 22 decimal digits from the system's random source. It counts up by one for each `cdexp gui` that this server starts, and the server refuses to start another after 1,000,000.
-- Two servers that start in different tenths of a second cannot give the same ID, as long as the clock is not set back.
-- Two servers that start in the same tenth, or after the clock was set back to it, can. The chance for one such pair is about 2,000 in 10^22 where each starts up to 1,000 guis, and at most about 2,000,000 in 10^22 at the limit. Each more pair adds its own chance.
-- This chance is accepted. No ID is checked against another server's.
+**No two servers of one account on one computer give the same job ID (owner decision, 2026-12-25: ruled out, not made unlikely).** A job ID starts with a number from a block of 1,000,000 that the server reserved before it started its first `cdexp gui`. The reservation is made under a lock, and kept on the disk, in `job-numbers.sqlite` (README, Configuration). Each block starts at or past the end of the one before, also after the clock was set back. Where a block cannot be reserved, `cdexp` is not started. The record holds one number, and nothing of a case. This rests on:
+- one record: servers of another account, on another computer, or with another `CDEXP_MCP_STATE_DIR` have their own. Between those, an ID differs by the time it was made (tenths of a second) and 22 random digits only.
+- the record being kept: if it is deleted or put back from a copy, the time and the random digits stand alone for the numbers given out since.
+- every server being of a version that keeps the record: an earlier one does not.
+- a disk whose file locks work, which some network folders' do not.
 
 **An index built again just before a hashed diff.** A `hash_estimate` job decides whether a large diff may start only if both indexes are still the builds it read. An index that another program builds again after this check and before the diff starts is not seen. The estimate then bounds the wrong index: the diff can read more than it said, and `index_builds` in its summary names the builds that it read.
 
