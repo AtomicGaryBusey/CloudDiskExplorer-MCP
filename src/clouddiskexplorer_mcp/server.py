@@ -18219,6 +18219,12 @@ def _check_sample(options: dict[str, Any]) -> None:
         raise _option_error("check-image seed: a whole number, as a sample's summary gives it", seed)
 
 
+def _typed_names(kind: str, allowed: Any) -> str:
+    """The options named, each with its type where OPTION_TYPES keeps it (round r1215, item 12)."""
+    typed = OPTION_TYPES.get(kind, {})
+    return ", ".join(f"{o} ({typed[o]})" if o in typed else o for o in sorted(allowed))
+
+
 def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
     _check_booleans(kind, options)
     allowed = DISK_ANALYSES.get(kind, ANALYSIS_OPTIONS.get(kind, frozenset()))
@@ -18247,15 +18253,13 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
             raise ToolError(CHECK_ARCHIVE_LIST)
         raise _option_error(CHECK_ARCHIVE_OPTIONS + ": path is one file's path, a string", options["path"])
     if kind == "doc-meta" and "deleted" in options:  # round r1217, item 10 (USB r1 #24-#27)
-        raise ToolError(DOC_META_DELETED + "; doc-meta's options: "  # round r1221, item 9 (USB r1 #23)
-                        + ", ".join(sorted(ANALYSIS_OPTIONS["doc-meta"])))
+        # Round r1221, item 9 (USB r1 #23); round r1229 (USB r1 #49-#52: preview: true tried next, twice): with their types
+        raise ToolError(DOC_META_DELETED + "; doc-meta's options: " + _typed_names(kind, ANALYSIS_OPTIONS[kind]))
     unknown = sorted(set(options) - allowed)
     if "confirm_cost" in unknown:  # round r1203, item 6: a token put inside options
         raise ToolError(CONFIRM_INSIDE_OPTIONS)
     if unknown:
-        typed = OPTION_TYPES.get(kind, {})  # round r1215, item 12: each allowed option's type, where kept here
-        named = [f"{o} ({typed[o]})" if o in typed else o for o in sorted(allowed)]
-        raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {', '.join(named) or 'none'})"
+        raise ToolError(f"{kind} does not take {', '.join(unknown)} here (allowed: {_typed_names(kind, allowed) or 'none'})"
                         f"; options that write files are not offered by this server. cdexp_analysis_help kind={kind} "
                         "describes each")
     if kind == "collect" and options.get("dry_run") is not True:

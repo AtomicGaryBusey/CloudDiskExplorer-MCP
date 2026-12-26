@@ -217,7 +217,9 @@ async def test_doc_metas_refusal_of_deleted_names_its_options(call):
     with pytest.raises(ToolFailed) as refused:
         await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="doc-meta", options={"deleted": True})
     text = str(refused.value)
-    assert srv.DOC_META_DELETED in text and "doc-meta's options: by_content, path, preview, recovered" in text
+    assert srv.DOC_META_DELETED in text
+    assert ("doc-meta's options: by_content (true or false), path (a path or a list of them), "
+            "preview (characters, 1 to 65536), recovered (true or false)") in text
 
 
 def test_a_flag_keeps_its_name_first_before_the_forward_changes():
