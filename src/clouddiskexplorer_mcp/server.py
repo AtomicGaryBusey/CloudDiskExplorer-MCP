@@ -1624,6 +1624,16 @@ async def _journal_look(disk: str, volume: str) -> None:
         pass
 
 
+async def _journal_no_rows(disk: Any, volume: Any, total: Any) -> dict[str, Any]:
+    """For a finished job of 0 rows: the volume's warning, where its journal was not replayed or that is not known. What the
+    analysis reads can be missing from the volume as it lies, and cdexp_flagged alone said so."""
+    if total != 0 or isinstance(total, bool) or not isinstance(volume, str) or not volume:
+        return {}
+    await _journal_look(disk, volume)
+    said = _journal_fields(disk, volume)
+    return said if "journal_warning" in said or "journal_unknown" in said else {}
+
+
 async def _journal_read(disk: str, volume: str) -> None:
     """Ask an ext or XFS volume's metadata of its journal; an index built by an older cdexp does not say. Never the reason
     a call fails."""
@@ -26719,7 +26729,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out["login_names_note"] = LOGIN_NAMES_ONCE_NOTE
     if analysis == "journal" and _job_options.get(str(job.get("id")), {}).get("summary"):
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
-    out = {**_no_rows_kept(str(job.get("id")), page.get("summary"), page.get("total")),
+    out = {**await _journal_no_rows(job.get("disk"), job.get("volume"), page.get("total")),
+           **_no_rows_kept(str(job.get("id")), page.get("summary"), page.get("total")),
            **_prefetch_name(job, page.get("total")), **out}
     if partial:  # cdexp 2f07dd5: first, before every other note
         out = {"partial_rows": job["partial_rows"], "partial_note": _partial_note(job), **out}
@@ -30513,7 +30524,8 @@ async def cdexp_job_results(
         raise ToolError(await _why_no_result(job_id, exc)) from None
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
-    failures = {**_no_rows(page.get("summary"), total), **failures, **_errors_unexpected(page.get("summary"))}
+    failures = {**await _journal_no_rows(*(_runs.get(str(job_id)) or (None, None))[:2], total),
+                **_no_rows(page.get("summary"), total), **failures, **_errors_unexpected(page.get("summary"))}
     if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
         failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
