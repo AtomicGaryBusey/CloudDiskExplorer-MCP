@@ -81,6 +81,29 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261226b: 0dbc224 (named 2026-12-26, tag object 9ccefd6a)
+
+cdexp: `stable-20261226b` (3c6d4728, tag object 890120ab).
+
+Since mcp-stable-20261226 (each with its reasons and tests in docs/history.md):
+- A hashed diff with a remote side starts without a confirm_cost where the agent gives a fetch_limit of 0 to 4 GiB; one that reached it is told as not whole everywhere. The limit counts what Amazon's library asks for again too (cdexp 31975849).
+- cdexp_owner names a finished recovery job where an offset has no file.
+- A job of 0 rows says why for eleven more analyses (cdexp's no_rows), and "left out" no longer says that the records were read.
+- A job of 0 rows on a volume whose journal was not replayed, or is not known to be, says so first.
+- A job's own pages say that it read a replayed view.
+- The record of job numbers is made readable by its account only.
+- cdexp: a carve's manifest names the carved disk's own source only (95aae4fb). The pairs before it could name another case's: see the known fault under mcp-stable-20261226.
+
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 0dbc224, cdexp pinned at 3c6d4728, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,612 passed, 0 failed, 88 skipped (exit 0) | 6 min 26 s (the longest part) |
+| Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,577 passed, 0 failed, 123 skipped (each part exit 0; the same skips as the pair before) | 10 min 32 s |
+
+Deployed on this Mac (13:01 PST): both tags good; no Google Cloud reader among the saved sources; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
+server_info gave cdexp 3c6d4728 (dirty false) and mcp_server {tag mcp-stable-20261226b, commit 0dbc224, dirty false}, carving off, no export root. To go back: mcp-stable-20261226 with stable-20261226.
+
 ### mcp-stable-20261226: ac7cbdb (named 2026-12-26, tag object 23f58fbe)
 
 cdexp: `stable-20261226` (b6c07863, tag object b1ea2573).
