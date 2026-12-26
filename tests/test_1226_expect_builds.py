@@ -526,6 +526,7 @@ async def test_an_index_built_again_just_before_the_start_ends_the_diff_unread(c
             tar.add(tmp_path / "f.txt", "f.txt")
         subprocess.run([str(CDEXP), "add", f"e{again}-{name}", str(tmp_path / f"{name}.tar")], env=cdexp_env, check=True, capture_output=True)
         await call("cdexp_index_volume", disk=f"e{again}-{name}", volume="0", wait_seconds=60)
+    monkeypatch.setattr(srv, "DIFF_OWN_SMALL", -1)  # no limit of this server's own (test_1229_round.py): this is of the token
     options = {"other_disk": f"e{again}-new", "other_volume": "0"}
     await call("cdexp_run_analysis", disk=f"e{again}-old", volume="0", kind="diff", options={**options, "hash_estimate": True}, wait_seconds=60)
 
@@ -628,6 +629,7 @@ async def test_a_small_diff_of_remote_disks_starts_by_a_token_only(call, cdexp_e
     """Real cdexp, two floppy disks taken for remote ones: the diff asks, with an estimate too, and says what is known."""
     if not {"expect-builds", "diff-held-sizes"} <= set(await srv._features() or []):
         pytest.skip("this cdexp does not stop at a file's size in the index")
+    monkeypatch.setattr(srv, "DIFF_OWN_SMALL", -1)  # no limit of this server's own (test_1229_round.py): this is of the token
     floppy = gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "floppy-1440.img.gz").read_bytes())
     for name, data in {"old": floppy, "new": floppy[:-1] + bytes([floppy[-1] ^ 1])}.items():
         (tmp_path / f"{name}.img").write_bytes(data)

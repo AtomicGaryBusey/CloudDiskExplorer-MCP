@@ -19872,7 +19872,7 @@ _help_more("diff", (  # cdexp 164023eb
 _help_more("diff", (  # cdexp 35d3314b
     "fetch_limit: bytes, 0 or more (feature diff-fetch-limit, cdexp 35d3314b+, refused without it): the diff ends before it asks its remote "
     "sources for more than that, each try of each request counted (0: only what the cache holds already). With one of at most 4 GiB a "
-    "hashed diff needs no confirm_cost. One that reaches it ends in an error with error_code fetch_limit and keeps the rows it had "
+    "hashed diff needs no confirm_cost; where the figures are small this server adds one itself (fetch_limit_added). One that reaches it ends in an error with error_code fetch_limit and keeps the rows it had "
     "(partial_rows): what it does not list may have changed all the same."))
 _help_more("udf-history", (  # cdexp 23c998e0
     "From cdexp 23c998e0 removed is when an entry left the tree (the modified time of the first version of its parent "
@@ -20972,7 +20972,9 @@ async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) ->
     # Round r1224, item 1 (USB r2 and r3: the offer, taken, was refused by the hashed diff's gate at 172 minutes): where
     # the same diff hashed inside the images would be refused, the call leaves hash and hash_max_size out and says so
     try:
-        refused = options.get("hash") is True and await _diff_hash_refusal(disk, volume, wider) is not None
+        small: list[int] = []
+        refused = options.get("hash") is True and await _diff_hash_refusal(disk, volume, wider, small=small) is not None \
+            and not await _own_limit(disk, wider, small)
     except Exception:  # noqa: BLE001 - not known: offered as it is, and the gate decides when it is called
         refused = False
     if refused:
@@ -21038,6 +21040,33 @@ DIFF_FORECAST = (" That is a forecast, not a limit: pages that the cache does no
 DIFF_LIMIT_OFFER = (" Or add fetch_limit (bytes, at most {most}): it then starts without a confirm_cost, and cdexp ends it before it asks the "
                     "remote sources for more than that. One that is stopped so is not whole. Leave room over an estimate: a request that "
                     "failed and is made again counts twice.")
+
+
+# Round r1229 (USB r1, r2, r3: a hashed diff of 3.8 MB over a network was refused, and each agent sent the token back): where the
+# figures are small, this server gives the diff a fetch_limit of its own. The figures only choose who gets one: what holds the run is
+# cdexp's limit (the security review of 2026-12-26: a forecast starts nothing). Those runs took 11 to 15 s, and the limit is
+# under two minutes at a network's typical pace.
+DIFF_OWN_SMALL = 32 << 20  # bytes of both sides together
+DIFF_OWN_LIMIT = 256 << 20
+DIFF_OWN_LIMIT_NOTE = ("fetch_limit_added: with hash and a side not known to be local, this diff was given this fetch_limit (bytes) by this "
+                       "server, so it started without a confirm_cost. If it ends in an error with error_code fetch_limit it is not whole: "
+                       "run it again with a higher fetch_limit of your own")
+
+
+async def _own_limit(disk: str, options: dict[str, Any], small: list[int]) -> bool:
+    """Whether a hashed diff that was refused starts with this server's own fetch_limit instead: its figure is known and small, the
+    agent gave no limit, and cdexp keeps one. Not where a diff on either disk ended as its limit could not be kept, or that cannot
+    be looked up: it would end the same way again."""
+    if not small or small[0] > DIFF_OWN_SMALL or FETCH_LIMIT in options or not await _declared(DIFF_FETCH_LIMIT_FEATURE):
+        return False
+    try:
+        listed, _ = await client.get("jobs")
+        generation = await client.generation()
+        unkept = [_runs.get(f"{generation}-{job.get('id')}") for job in listed if job.get("error_code") == LIMIT_NOT_KEPT]
+    except Exception:  # noqa: BLE001 - not known: the refusal stands
+        return False
+    disks = {disk, options.get("other_disk") or disk}
+    return not any(run is None or disks & {run[0], run[3].get("other_disk") or run[0]} for run in unkept)
 
 
 async def _limit_offer() -> str:
@@ -21185,13 +21214,15 @@ async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds:
     return DIFF_UNSIZED + await _limit_offer() + DIFF_HASH_SUGGEST + ". To hash them anyway"
 
 
-async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None) -> str | None:
+async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None,
+                             small: list[int] | None = None) -> str | None:
     """The refusal of a diff with hash where either side is not known to be local, however little it seems to read: nothing but a
     small fetch_limit, which cdexp stops it at, holds the run to a figure given before it. It says what is known of the cost. None for local disks
     (a side's size not known: _diff_unsized). builds is given the index builds that the sizes and the estimate here are of, looked at
     first: the diff is started with them, so that an index built again meanwhile ends it unread (acf_920e6326). Where they
     are not known, or cdexp cannot be told them, nothing that an index says is taken off the volumes: another index could be
-    there when the diff starts. builds None: for a caller that starts nothing."""
+    there when the diff starts. builds None: for a caller that starts nothing. small is given the bytes that the refusal speaks of,
+    where they count all that it would read (_own_limit)."""
     other_disk = options.get("other_disk") if isinstance(options.get("other_disk"), str) else disk
     other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
     sides = [(disk, volume), (other_disk, other_volume)]
@@ -21321,9 +21352,13 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     if estimated is not None:
         if builds is not None:
             builds.update(estimated[2])
+        if small is not None and not inner:
+            small.append(estimated[1])
         rate = min(rates)
         return DIFF_ESTIMATED.format(job=estimated[0], size=estimated[1], gib=estimated[1] / (1 << 30), pace=f"{rate / 1e6:.2f} MB/s",
                                      when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else DIFF_FORECAST) + await _limit_offer() + DIFF_HASH_SUGGEST + ". To hash them anyway"
+    if small is not None and not inner:
+        small.append(sum(sizes))
     seconds = sum(size / rate for size, rate in zip(sizes, rates))
     words = [f"{rate / 1e6:.2f} MB/s " + ("measured on it here" if _pace(d, v) else
                                           "for a local disk" if place == "local" else "typical over a network")
@@ -21511,9 +21546,10 @@ async def _lnk_all_cost(disk: str, volume: str, n: Any) -> str:
     return words + (LNK_ALL_COST_LONG if seconds > LNK_ALL_LONG and not local and not about else "")
 
 
-async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[str, Any], builds: dict[str, str] | None = None) -> str | None:
+async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[str, Any], builds: dict[str, str] | None = None,
+                      small: list[int] | None = None) -> str | None:
     """The fixed refusal for an analysis asked for in its slowest form on a volume over COST_LARGE: a whole journal,
-    exif over the root or /Users, evtx carving free space. None when it may start. builds: as _diff_hash_refusal's."""
+    exif over the root or /Users, evtx carving free space. None when it may start. builds and small: as _diff_hash_refusal's."""
     if kind == "grep" and _grep_binding(disk, volume, options) in _grep_costly:  # round r1215, item 5
         return GREP_SAME_COST
     if kind == "evtx" and options.get("free") is True and volume:
@@ -21521,7 +21557,7 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
     if kind == "check-image":
         return await _check_image_refusal(disk, options.get("sample"))
     if kind == "diff" and options.get("hash") is True and options.get("hash_estimate") is not True and volume:
-        return await _diff_hash_refusal(disk, volume, options, builds)
+        return await _diff_hash_refusal(disk, volume, options, builds, small)
     if kind == "lnk" and options.get("all") is True and volume:
         return await _lnk_all_refusal(disk, volume)
     if kind == "nonzero-map" and volume:
@@ -22147,7 +22183,11 @@ async def cdexp_run_analysis(
     pattern_option = PATTERN_OPTIONS.get(kind)
     if pattern_option and options.get(pattern_option) not in (None, "", []) and not await _declared(PATTERN_TIMEOUT_FEATURE):
         raise ToolError(PATTERN_UNBOUNDED.format(kind=kind, option=pattern_option, instead=PATTERN_INSTEAD.get(kind, PATTERN_INSTEAD_ROWS)))
-    refused = await _too_costly(disk, volume, kind, options, builds)
+    small: list[int] = []
+    refused = await _too_costly(disk, volume, kind, options, builds, small)
+    own_limit = bool(refused) and await _own_limit(disk, options, small)
+    if own_limit:  # before the token's binding: one for a run beside another holds this limit too
+        options, refused = {**options, FETCH_LIMIT: DIFF_OWN_LIMIT}, None
     call = ("analysis", disk, volume, kind, json.dumps(options, sort_keys=True, default=str))
     binding = (*call, *sorted(builds.items()))
     held = _cost_tokens.get(confirm_cost, ()) if isinstance(confirm_cost, str) else ()
@@ -22191,6 +22231,8 @@ async def cdexp_run_analysis(
                    **_time_left(job)}
         if isinstance(job, dict) and (here := _cli_words({"rows": job.get("rows_here")})):  # round r1203, item 7
             started["notes_here"] = here
+        if own_limit:
+            started.update(fetch_limit_added=DIFF_OWN_LIMIT, fetch_limit_added_note=DIFF_OWN_LIMIT_NOTE)
         cost = await _cost_note(disk, volume, kind, options)
         if cost:
             started["cost_note"] = cost
@@ -32530,10 +32572,16 @@ WHERE_CONTAINS_ALL_NOTE = ("no row matched, and where_contains_all_columns were 
 WHERE_BOOL_NOTE = ("an eq or in test of true or false matched no row, and the cells read in where_bool_columns hold no "
                    "true or false: true and false match only true and false cells. For a cell that is set (not "
                    "null), test {\"exists\": true}")
-# Round r1227 (W10 r1, r3): search-index's on_volume says "live", so {"not_in": [true]} left nothing out, silently.
-WHERE_BOOL_NOT_NOTE = ("a not_in test of true or false left out no row, and the cells read in where_bool_not_columns hold no "
-                       "true or false: true and false match only true and false cells. where_values_seen has the texts "
-                       "that those cells hold, where they are few: test those")
+# Round r1227 (W10 r1, r3): search-index's on_volume says "live", so {"not_in": [true]} left nothing out, silently. Round r1229 (the
+# same two): {"not_in": [true, "yes"]} and {"not": "true"} did so too.
+WHERE_BOOL_NOT_NOTE = ("a not or not_in test of true, false, yes or no left out no row for its value: the cells read in "
+                       "where_bool_not_columns hold none of those tested, and no true or false (which match only true and false "
+                       "cells). where_values_seen has the texts that those cells hold, where they are few: test those")
+BOOL_WORDS = frozenset({"true", "false", "yes", "no"})
+
+
+def _yes_no(value: Any) -> bool:
+    return isinstance(value, bool) or isinstance(value, str) and value.strip().casefold() in BOOL_WORDS
 WHERE_LIST_NOTE = ("the cells of where_list_columns are lists, and a text test (a plain string, not, prefix, "
                    "not_prefix, eq, in, not_in) reads a list as its JSON text, [\"A\", \"B\"]: a plain string finds an "
                    "element containing it, but text written as \"A | B\" or \"A, B\" matches nothing. Test elements "
@@ -32633,8 +32681,9 @@ class _Matched:
         # Columns tested with eq true or false, and whether a cell read there was a boolean, or not null.
         self.bools = {k for k, t in self.whole.items()
                       if isinstance(t.eq, bool) or (t.eq is None and all(isinstance(v, bool) for v in t.in_ or []))}
-        self.not_bools = {k for k, t in where.items() if isinstance(t, WhereTest) and k not in self.whole
-                          and t.not_in and all(isinstance(v, bool) for v in t.not_in)}
+        self.not_bools = {k: t for k, t in where.items() if isinstance(t, WhereTest) and k not in self.whole
+                          and (t.not_in or t.not_ is not None)
+                          and all(_yes_no(v) for v in [*(t.not_in or []), *(_listed(t.not_) if t.not_ is not None else [])])}
         self.seen |= {k: {} for k in self.not_bools}
         self.bool_cells: set[str] = set()
         self.set_cells: set[str] = set()
@@ -32715,10 +32764,13 @@ class _Matched:
                 if left:
                     inside = _finder(cell, True, self.scrub)
                     found += [v for v in left if inside(v)]
-        for key in self.not_bools - self.bool_cells:
-            cell = self._get(row, key)
+        for key in self.not_bools.keys() - self.bool_cells:
+            cell, test = self._get(row, key), self.not_bools[key]
             if cell is not None:
-                (self.bool_cells if isinstance(cell, bool) else self.set_cells).add(key)
+                inside = _finder(cell, not test.case_sensitive, self.scrub)
+                held = isinstance(cell, bool) or any(_equal(cell, v, not test.case_sensitive) for v in test.not_in or []) \
+                    or test.not_ is not None and any(inside(v) for v in _listed(test.not_))
+                (self.bool_cells if held else self.set_cells).add(key)  # held: the test could, or did, leave a row out
                 self._see(key, cell)
         for key in self.contained_all - self.contained_lists:
             if isinstance(self._get(row, key), (list, str)):
@@ -32856,7 +32908,7 @@ class _Matched:
             out["where_absent_columns"] = absent
             out["where_absent_note"] = WHERE_ABSENT_NOTE
         bools = sorted(k for k in self.bools if k in self.set_cells and k not in self.bool_cells | self.whole_hit)
-        not_bools = sorted(k for k in self.not_bools & self.set_cells - self.bool_cells)
+        not_bools = sorted(self.not_bools.keys() & self.set_cells - self.bool_cells)
         seen = self.values_seen([*inside, *absent, *bools, *not_bools])
         if seen:
             out["where_values_seen"] = {"_untrusted": UNTRUSTED, **seen}

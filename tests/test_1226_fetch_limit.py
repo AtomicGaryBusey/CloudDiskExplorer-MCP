@@ -75,8 +75,7 @@ async def test_a_small_limit_starts_one_whose_volumes_have_no_size(limited, monk
 @pytest.mark.parametrize("why", ["an estimate", "sizes", "no size", "no size, no builds"])
 async def test_each_refusal_offers_the_limit_where_cdexp_has_it(limited, monkeypatch, why, has):
     run, _, _, rows, _, lacking = limited
-    if why != "an estimate":
-        rows[0] = "no estimate"
+    rows[0] = _limit(None, 90 * GIB) if why == "an estimate" else "no estimate"
     if why.startswith("no size"):
         async def size(*_a):
             return None

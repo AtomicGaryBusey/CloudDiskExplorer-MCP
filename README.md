@@ -546,7 +546,7 @@ It was last checked against cdexp `8302027`.
 | `entry_note` on a live entry's row (what is damaged or odd in it; on ext and XFS, a link whose target could not be read) | `ab01012d` (ext and XFS; no feature) |
 | A hashed diff is of the index builds its cost was told by, or reads no file | `fd0a8787` (feature `expect-builds`; with older builds the cost told is the whole volumes', never an estimate's) |
 | A hashed diff reads no file past its size in the index (its cost is still a forecast: with a remote side it needs a `confirm_cost`, or a small `fetch_limit`) | `1ce2b3de` (feature `diff-held-sizes`) |
-| diff's `fetch_limit`: a run that `cdexp` ends before it asks remote sources for more; with one of at most 4 GiB a hashed diff needs no `confirm_cost` | `35d3314b` (feature `diff-fetch-limit`) |
+| diff's `fetch_limit`: a run that `cdexp` ends before it asks remote sources for more; with one of at most 4 GiB a hashed diff needs no `confirm_cost`, and the server adds one of 256 MiB itself where the figures are small (`fetch_limit_added`) | `35d3314b` (feature `diff-fetch-limit`) |
 | A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | `a089a371` (feature `pattern-timeout`; with an older build no regular expression is sent: `grep` with `regex`, and `grep` of `text-logs`, `systemd-journal`, `search-index` and `unified-log`, are refused) |
 
 ## Changes that break older callers

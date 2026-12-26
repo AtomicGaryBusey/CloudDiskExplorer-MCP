@@ -167,7 +167,7 @@ async def test_an_image_not_open_or_waiting_gets_no_token(call, monkeypatch, why
 async def test_the_bound_token_starts_check_image(call, monkeypatch):
     started = []
 
-    async def refused(disk, volume, kind, options, _builds):
+    async def refused(disk, volume, kind, options, _builds, _small):
         return "not started: about 358 minutes. To verify it anyway"
 
     async def post(*segments, body=None):
@@ -987,7 +987,7 @@ async def test_into_images_leaves_hash_out_where_the_hashed_form_is_refused(monk
 
     asked = []
 
-    async def refusal(disk, volume, options):
+    async def refusal(disk, volume, options, small=None):
         asked.append(options)
         return "refused"
 
@@ -1001,7 +1001,7 @@ async def test_into_images_leaves_hash_out_where_the_hashed_form_is_refused(monk
     assert out["into_images_note"].endswith(srv.INTO_IMAGES_UNHASHED)
     assert asked == [{**options, "into_images": True}]  # the hashed form is the one sized
 
-    async def starts(disk, volume, options):
+    async def starts(disk, volume, options, small=None):
         return None
 
     monkeypatch.setattr(srv, "_diff_hash_refusal", starts)
@@ -1009,7 +1009,7 @@ async def test_into_images_leaves_hash_out_where_the_hashed_form_is_refused(monk
     assert out["into_images_call"]["arguments"]["options"] == {**options, "into_images": True}
     assert out["into_images_note"] == srv.INTO_IMAGES_NOTE.format(n=2)
 
-    async def fails(disk, volume, options):
+    async def fails(disk, volume, options, small=None):
         raise RuntimeError("x")
 
     monkeypatch.setattr(srv, "_diff_hash_refusal", fails)
