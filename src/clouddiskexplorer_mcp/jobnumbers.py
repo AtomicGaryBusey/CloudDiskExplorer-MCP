@@ -64,8 +64,8 @@ def reserve(first: Callable[[], int], room: int) -> tuple[int, int]:
     return start, start + room
 
 
-def _open(path: Path, mode: str) -> sqlite3.Connection:
-    record = sqlite3.connect(f"{path.as_uri()}?mode={mode}", uri=True, timeout=WAIT_SECONDS, isolation_level=None)
+def _open(path: Path) -> sqlite3.Connection:
+    record = sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True, timeout=WAIT_SECONDS, isolation_level=None)
     record.execute("PRAGMA fullfsync = ON")  # macOS: on the disk itself before the numbers are used
     record.execute("PRAGMA synchronous = FULL")
     return record
@@ -81,7 +81,8 @@ def _begin(where: Path, first: Callable[[], int], room: int) -> int | None:
         raise NumbersError(f"the record of job numbers is gone, and what SQLite kept beside it is still there {DAMAGED}")
     new = where / f"{RECORD}.{os.urandom(8).hex()}.new"
     try:
-        record = _open(new, "rwc")
+        os.close(os.open(new, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))  # SQLite would let other accounts read it (ZGX)
+        record = _open(new)
         try:
             start = first()
             record.execute("BEGIN IMMEDIATE")
@@ -111,7 +112,7 @@ def _begin(where: Path, first: Callable[[], int], room: int) -> int | None:
 def _go_on(path: Path, first: Callable[[], int], room: int) -> int:
     """The start of the block after the last one in the record that is there. Nothing in it is mended or made anew: what it
     held is what keeps a block from being given out again."""
-    record = _open(path, "rw")
+    record = _open(path)
     try:
         record.execute("BEGIN IMMEDIATE")  # one server at a time, from the look to the commit
         if record.execute("PRAGMA integrity_check").fetchall() != [("ok",)] \

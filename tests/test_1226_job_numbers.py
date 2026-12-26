@@ -261,9 +261,11 @@ def test_a_record_that_others_could_change_on_windows_is_not_used(state, what):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX modes")
-def test_a_folder_it_makes_is_the_accounts_alone(state):
-    jobnumbers.reserve(lambda: 1, 1)
-    assert state.stat().st_mode & 0o777 == 0o700
+def test_a_folder_and_a_record_it_makes_are_the_accounts_alone(state):
+    for _ in range(2):
+        jobnumbers.reserve(lambda: 1, 1)
+        assert state.stat().st_mode & 0o777 == 0o700
+        assert (state / jobnumbers.RECORD).stat().st_mode & 0o777 == 0o600
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows' access lists")
