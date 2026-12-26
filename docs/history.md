@@ -6580,8 +6580,8 @@ export roots) brought up to date.
   beginning of cdexp's own texts; "is in place already" is no warning. An ext volume on an older cdexp gets it from that cdexp's note; XFS there
   does not. problems and problem_count of an index: in cdexp_disk_info, cdexp_index_volume and cdexp_triage, scrubbed, the journal's first, 5 a
   volume of 1,500 characters, 12,000 bytes in all. Tests: tests/test_1224_journal.py, on cdexp's images of a Linux cut off while it wrote (XFS and
-  ext4) and on clean ones. 24 mutants, all caught, one after it got a case. Not done: a session that goes straight to cdexp_ls or cdexp_find on a volume
-  indexed before gets no warning until one of the first four was called; cdexp gives an index's first 20 problems
+  ext4) and on clean ones. 24 mutants, all caught, one after it got a case. Not done then: a session that goes straight to cdexp_ls or cdexp_find on a volume
+  indexed before got no warning until one of the first four was called (it does since: `_journal_look`, below); cdexp gives an index's first 20 problems
   with the journal's last, so cdexp_disk_info alone can miss it on a volume with 20 others (cdexp_index_volume and cdexp_triage do not).
 - **browser-history on cdexp ccaf5a1c: one search is one row (feature browser-searches, cdexp 322ec93b; 2026-12-23).** The suite against that cdexp
   had 4 failures, each from a change of cdexp's. (1, 2) A search's visits (same terms, engine and profile, each within 30 minutes of the one before)
