@@ -522,6 +522,8 @@ async def test_a_reused_name_has_none_of_the_closed_disks_runs(call, monkeypatch
     async def secret(*_a):
         return f"http://127.0.0.1:{server.server_port}{at}"
 
+    monkeypatch.setenv(srv.vault.PREFIX_ENV, "op://Agents/")
+
     async def opened():
         await call("cdexp_open_secret_disk", disk="s1", secret_ref="op://Agents/x/y", purpose="test")
         await call("cdexp_index_volume", disk="s1", volume="0", wait_seconds=60)

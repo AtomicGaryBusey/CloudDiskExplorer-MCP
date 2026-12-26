@@ -427,7 +427,8 @@ WaitSeconds = Annotated[float, Field(ge=0, le=WAIT_MAX, description=(
     "Wait up to this long (at most 300 s) for the job to finish before answering. While waiting, progress is "
     "sent every 5 s, which keeps a client that resets its timeout on progress waiting (Claude Code waits); a "
     "client that stops every call at 60 s whatever the progress needs 50 or less, then cdexp_job_status"))]
-JobId = Annotated[str, Field(description='A job ID as this server returned it, for example "308412345123456-3"')]
+JOB_ID_LONGEST = "9" * 32 + "-" + "9" * 8  # _first_generation's tenths of a second and random digits, then cdexp's number
+JobId = Annotated[str, Field(description='A job ID as this server returned it, for example "30841234512345678901234567890123-3"')]
 
 server_process = CdexpServer()
 client = CdexpClient(server_process)
@@ -2077,7 +2078,7 @@ async def _follow_index(job_id: str) -> None:
 async def _job_in(job_id: str) -> str:
     generation, sep, number = str(job_id).strip().partition("-")
     if not sep or not generation.isdigit() or not number:
-        raise ToolError(f"not a job ID from this server: {job_id!r} (they look like 308412345123456-3)")
+        raise ToolError(f"not a job ID from this server: {job_id!r} (they look like 30841234512345678901234567890123-3)")
     if int(generation) != await client.generation():
         raise _job_lost(job_id)
     return JobNumber(number, int(generation))
@@ -12190,7 +12191,7 @@ async def cdexp_search_bytes(
                                 "stopped": "page_budget", "next_start": 1 << 50,
                                 "resume": _resume_token({e: (1 << 50, True) for e in encodings}),
                                 "note": max(SEARCH_BYTES_NOTES.values(), key=len), "not_seen": SEARCH_BYTES_NOT_SEEN,
-                                "recovered_job": "1-" + "9" * 20, "recovered_note": RECOVERED_HINT_NOTE,
+                                "recovered_job": JOB_ID_LONGEST, "recovered_note": RECOVERED_HINT_NOTE,
                                 "source_waiting": True, "source_waiting_text": "x" * STALL_TEXT_MAX,
                                 "source_waiting_note": STALL_WAITING_NOTE_MAX, "read_waited_seconds": 1 << 20,
                                 "read_waited_note": READ_WAITED_MAX, **SEARCH_UNREAD_ROOM, "matches": []}) - 200
@@ -33571,12 +33572,12 @@ def _first_generation() -> int:
     When can two servers give one ID (security review, acf_acfabb6a: one's job was taken for the other's)? Started in different
     tenths of a second, never: CdexpServer starts no more than GENERATION_ROOM guis. Started in the same tenth (or with a clock
     set back to it, or before 2026), only where their random parts lie no further apart than the guis they start: for two that
-    start up to 1,000 each, a chance under 2,000 in 10**12 minus GENERATION_ROOM."""
+    start up to 1,000 each, a chance of about 2,000 in 10**22."""
     span = 10 ** GENERATION_DIGITS
     return max(0, int((time.time() - 1767225600) * 10)) * span + secrets.randbelow(span - GENERATION_ROOM - 1000) + 1000
 
 
-GENERATION_DIGITS, GENERATION_ROOM = 12, 1_000_000
+GENERATION_DIGITS, GENERATION_ROOM = 22, 1_000_000  # 22: the owner's choice of 2026-12-25, from 12
 
 
 def main() -> None:

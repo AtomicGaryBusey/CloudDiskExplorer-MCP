@@ -25,6 +25,17 @@ def test_two_servers_of_one_moment_give_different_ids(monkeypatch):
         assert now // span == (now + srv.GENERATION_ROOM - 1) // span == int((1798070400.0 - 1767225600) * 10) and now % span >= 1000
 
 
+def test_a_job_id_has_22_random_digits_and_fits_the_room_kept_for_it(monkeypatch):
+    drawn = []
+    monkeypatch.setattr(srv.secrets, "randbelow", lambda below: drawn.append(below) or below - 1)
+    monkeypatch.setattr(srv.time, "time", lambda: 1767225600 + 30 * 365.25 * 86400)  # 2056
+    longest = f"{srv._first_generation() + srv.GENERATION_ROOM}-12345678"
+    assert drawn[0] > 9.9 * 10 ** 21 and len(longest) <= len(srv.JOB_ID_LONGEST)
+    assert srv._reading_key(longest) == longest and srv._generation_of(longest) == int(longest.partition("-")[0])
+    later = longest.partition("-")[0][:-1] + "9-2"
+    assert sorted([later, longest], key=srv._job_order)[0] == min((later, longest), key=lambda i: tuple(map(int, i.split("-"))))
+
+
 def test_a_server_starts_no_more_guis_than_it_has_numbers_for(monkeypatch):
     from clouddiskexplorer_mcp import process
     ran = []
