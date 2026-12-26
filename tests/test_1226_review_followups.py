@@ -128,7 +128,7 @@ async def test_an_estimate_stands_for_the_builds_it_read_only(monkeypatch, read,
         jobs_get = srv.client.get
 
         async def declared(feature, since=since):
-            return feature == srv.DIFF_ESTIMATE_FEATURE or since and feature in ("index-build", "expect-builds")
+            return feature == srv.DIFF_ESTIMATE_FEATURE or since and feature in ("index-build", "expect-builds", "diff-held-sizes")
 
         async def get(*segments, params=None, jobs_get=jobs_get):
             if segments[0] != "disks" or len(segments) != 2:
@@ -137,7 +137,7 @@ async def test_an_estimate_stands_for_the_builds_it_read_only(monkeypatch, read,
             if isinstance(build, Exception):
                 raise build
             label = {"pc": "2", "old": "1"}[segments[1]] if build != "gone" else "7"
-            return {"volumes": [{"label": "0", "index_build": "other"}, {"label": label, "indexed": True, "index_build": build}]}, {}
+            return {"volumes": [{"label": "0", "index_build": "other"}, {"label": label, "fs_type": "ntfs", "indexed": True, "index_build": build}]}, {}
 
         monkeypatch.setattr(srv, "_declared", declared)
         monkeypatch.setattr(srv.client, "get", get)
@@ -163,7 +163,8 @@ async def test_an_index_built_again_by_the_command_line_is_seen(call, cdexp_env,
 
 
 @pytest.mark.parametrize("lacking, words, none", [
-    ((), "which then decides here", "does not decide here"), (("expect-builds",), "it does not decide here", "which then decides here"),
+    ((), "which then decides here", "does not decide here"), (("expect-builds",), "It does not decide here", "which then decides here"),
+    (("diff-held-sizes",), "It does not decide here", "which then decides here"),
     (("diff-hash-estimate",), "with hash", "hash_estimate")])
 async def test_an_estimate_is_said_to_decide_only_where_it_does(monkeypatch, lacking, words, none):
     _gate(monkeypatch, [], {}, lacking=lacking)
@@ -171,7 +172,7 @@ async def test_an_estimate_is_said_to_decide_only_where_it_does(monkeypatch, lac
     assert words in refusal and none not in refusal
 
 
-@pytest.mark.parametrize("lacking, decides", [((), True), (("index-build",), False), (("expect-builds",), False)])
+@pytest.mark.parametrize("lacking, decides", [((), True), (("index-build",), False), (("expect-builds",), False), (("diff-held-sizes",), False)])
 async def test_an_estimate_decides_nothing_with_a_cdexp_that_names_no_build(monkeypatch, lacking, decides):
     _gate(monkeypatch, [_run()], {"9": ([_limit(None, 1)], SAID)}, lacking=lacking)
     assert (await srv._diff_hash_refusal("pc", "2", HASHED) is None) is decides

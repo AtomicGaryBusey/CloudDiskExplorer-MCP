@@ -1237,10 +1237,10 @@ def _cap_gate(monkeypatch, cap_declared=True):
         return "/"
 
     async def declared(feature):
-        return feature == srv.DIFF_ROOT_BYTES or (cap_declared and feature == srv.DIFF_HASH_MAX_FEATURE)
+        return feature in (srv.DIFF_ROOT_BYTES, "diff-held-sizes") or (cap_declared and feature == srv.DIFF_HASH_MAX_FEATURE)
 
     async def answer(_d, _v, _g, _r):
-        return {"root": "/", "bytes": 9 << 30, "largest": [{"path": "/VMs/VM.vmdk", "size": 8 << 30, "ref": "7"},
+        return {"root": "/", "bytes": 9 << 30, "files": 2, "largest": [{"path": "/VMs/VM.vmdk", "size": 8 << 30, "ref": "7"},
                                                            {"path": "/small.bin", "size": 1 << 20, "ref": "8"}]}
 
     async def short(_a):
@@ -1249,8 +1249,11 @@ def _cap_gate(monkeypatch, cap_declared=True):
     async def place(_d):
         return "remote"
 
+    async def fs(_d, _v):
+        return "ntfs"
+
     for name, fn in [("_volume_size", size), ("_tm_root", root), ("_declared", declared), ("_root_answer", answer),
-                     ("_root_short", short), ("_disk_place", place)]:
+                     ("_root_short", short), ("_disk_place", place), ("_fs_type", fs)]:
         monkeypatch.setattr(srv, name, fn)
     monkeypatch.setattr(srv, "_pace", lambda *_a: None)
 

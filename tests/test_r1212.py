@@ -708,10 +708,13 @@ def _into_gate(monkeypatch, images: dict, outer: int = 1 << 30, place: str = "re
         return "/"
 
     async def declared(feature):
-        return feature in features
+        return feature in features or feature == "diff-held-sizes"
 
     async def answer(_d, _v, _g, _r):
-        return {"root": "/", "bytes": outer}
+        return {"root": "/", "bytes": outer, "files": 1}
+
+    async def fs(_d, _v):
+        return "ntfs"
 
     async def no(*_a, **_k):
         return False
@@ -727,7 +730,7 @@ def _into_gate(monkeypatch, images: dict, outer: int = 1 << 30, place: str = "re
         return {"root": "/", "images": got}, {}
 
     for name, fn in [("_volume_size", size), ("_tm_root", root), ("_declared", declared), ("_root_answer", answer),
-                     ("_root_short", no), ("_disk_place", where)]:
+                     ("_root_short", no), ("_disk_place", where), ("_fs_type", fs)]:
         monkeypatch.setattr(srv, name, fn)
     monkeypatch.setattr(srv, "_pace", lambda *_a: None)
     monkeypatch.setattr(srv.client, "get", get)

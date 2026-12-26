@@ -123,10 +123,7 @@ OPTIONS = {"other_disk": "b", "other_volume": "1", "hash": True, "exclude": ["/V
 async def test_a_side_rooted_by_cdexp_or_not_known_takes_nothing_off(monkeypatch, tm, left_out):
     looked = _gate(monkeypatch, tm)
     refused = await srv._too_costly("a", "1", "diff", OPTIONS)
-    if left_out == (8, 8):
-        assert refused is None  # 2 GiB a side left
-    else:
-        assert refused and f"come to {(10 - left_out[0]) * GIB} and {(10 - left_out[1]) * GIB} bytes" in refused
+    assert refused and f"come to {(10 - left_out[0]) * GIB} and {(10 - left_out[1]) * GIB} bytes" in refused
     assert looked == [("a", "1"), ("b", "1")]
 
 

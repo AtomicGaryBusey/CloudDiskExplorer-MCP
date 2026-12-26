@@ -569,7 +569,7 @@ async def test_a_hashed_diff_with_deleted_counts_a_folders_deleted_bytes(monkeyp
 
 async def test_without_the_feature_the_live_total_and_its_caveat_stay(monkeypatch):
     _bytes_gate(monkeypatch, DELETED)
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, "deleted": True}) is None
+    assert srv.DIFF_NO_LIMIT in await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, "deleted": True})
     _bytes_gate(monkeypatch, {**DELETED, "a": {"root": BACKUP, "bytes": 5 * GIB, "deleted_bytes": 2 * GIB}})
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, "deleted": True})
     assert f"come to {5 * GIB} and" in refused and srv.DIFF_DELETED_MORE in refused

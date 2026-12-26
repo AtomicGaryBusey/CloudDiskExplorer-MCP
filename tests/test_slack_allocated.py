@@ -223,7 +223,7 @@ async def test_allocated_is_taken_off_whole(monkeypatch):
 async def test_without_the_feature_the_size_is_taken_off_and_allocated_not_asked(monkeypatch):
     _diff_place(monkeypatch, {("a", "1"): 10 * GIB, ("b", "1"): 10 * GIB})
     asked = _select_rows(monkeypatch, [{"path": "/VM.vmdk", "kind": "file", "size": 8 * GIB, "allocated": GIB}])
-    assert await srv._too_costly("a", "1", "diff", OPTIONS) is None
+    assert f"come to {2 * GIB} and {2 * GIB} bytes" in await srv._too_costly("a", "1", "diff", OPTIONS)
     assert asked == [None, None]
     _select_rows(monkeypatch, [{"path": "/VM.vmdk", "kind": "file", "size": -1}])
     assert await srv._excluded_bytes("a", "1", ["/VM.vmdk"]) == 0

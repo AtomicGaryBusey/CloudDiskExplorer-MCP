@@ -82,10 +82,10 @@ VM = {"path": "/VM.vmdk", "kind": "file", "size": 8 * GIB}
 OPTIONS = {"other_disk": "b", "other_volume": "1", "hash": True, "exclude": ["/VM.vmdk"]}
 
 
-async def test_a_diff_whose_excludes_leave_little_starts(monkeypatch):
+async def test_a_diffs_excludes_are_taken_off_its_figure(monkeypatch):
     _diff_place(monkeypatch, {("a", "1"): 10 * GIB, ("b", "1"): 10 * GIB})
     asked = _found(monkeypatch, [VM])
-    assert await srv._too_costly("a", "1", "diff", OPTIONS) is None
+    assert f"come to {2 * GIB} and {2 * GIB} bytes" in await srv._too_costly("a", "1", "diff", OPTIONS)
     assert asked == [("a", "VM.vmdk", "/"), ("b", "VM.vmdk", "/")]
 
 
@@ -113,7 +113,7 @@ async def test_a_wildcard_exclude_matches_as_cdexps_does(monkeypatch):
     _diff_place(monkeypatch, {("a", "1"): 10 * GIB, ("b", "1"): 10 * GIB})
     _found(monkeypatch, [{"path": "/Users/x/AppData/Local/Temp/big.tmp", "kind": "file", "size": 4 * GIB},
                          {"path": "/Users/x/AppData/Local/Temp/sub/more.tmp", "kind": "file", "size": 4 * GIB}])
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["*/TEMP/*"]}) is None
+    assert f"come to {2 * GIB} and {2 * GIB} bytes" in await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["*/TEMP/*"]})
 
 
 async def test_a_file_two_patterns_name_is_taken_off_once(monkeypatch):
@@ -128,7 +128,7 @@ async def test_an_excluded_folder_takes_off_what_it_holds_only_with_a_star(monke
     asked = _found(monkeypatch, [{"path": "/VMs/disk.vmdk", "kind": "file", "size": 8 * GIB}])
     assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["/VMs"]})
     assert asked[0] == ("a", "VMs", "/")
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["/VMs*"]}) is None
+    assert f"come to {2 * GIB} and {2 * GIB} bytes" in await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": ["/VMs*"]})
     assert asked[-1] == ("b", "*", "/")
 
 

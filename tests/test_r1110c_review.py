@@ -41,7 +41,8 @@ async def test_an_exclude_cdexp_matches_takes_the_file_off(monkeypatch, pattern)
     _diff_place(monkeypatch, {("a", "1"): 10 * GIB, ("b", "1"): 10 * GIB})
     path = "/VMs/VM.vmdk" if pattern == "/VMs*" else "/V[M].vmdk" if "[" in pattern else "/VM.vmdk"
     _found(monkeypatch, [{"path": path, "kind": "file", "size": 8 * GIB}])
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": [pattern]}) is None
+    refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": [pattern]})
+    assert f"come to {2 * GIB} and {2 * GIB} bytes" in refused  # of the volumes' sizes, which start nothing by themselves
 
 
 def test_the_exclude_test_is_cdexps():
@@ -60,7 +61,7 @@ async def test_a_side_with_a_root_takes_nothing_off(monkeypatch):
     assert asked == [("a", "*", "/backup"), ("b", "*", "/backup")]
     one = {**OPTIONS, "exclude": ["/backup/*"], "root_b": "/"}  # "/" is no root
     _found(monkeypatch, [{"path": "/backup/VM.vmdk", "kind": "file", "size": 8 * GIB}])
-    assert await srv._too_costly("a", "1", "diff", one) is None
+    assert f"come to {2 * GIB} and {2 * GIB} bytes" in await srv._too_costly("a", "1", "diff", one)
 
 
 # -- D4: a hashed diff while a side's source waits out an outage ---------------------------------------------------------

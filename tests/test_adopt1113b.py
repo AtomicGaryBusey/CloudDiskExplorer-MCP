@@ -41,7 +41,7 @@ async def test_a_whole_volume_side_is_sized_by_cdexps_total_for_the_root(monkeyp
 
 
 async def test_a_whole_volume_total_under_the_limit_starts(monkeypatch):
-    _bytes_gate(monkeypatch, {"a": {"root": "/", "bytes": 3 * GIB}, "b": {"root": "/", "bytes": str(4 * GIB)}})
+    _bytes_gate(monkeypatch, {"a": {"root": "/", "bytes": 3 * GIB}, "b": {"root": "/", "bytes": str(4 * GIB - srv.DIFF_ESTIMATE_FILE)}})
     assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}) is None  # decimal text is a total
 
 
@@ -74,7 +74,7 @@ async def test_a_short_whole_volume_total_counts_the_volume(monkeypatch, answer)
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
     assert f"come to {10 * GIB} and 1 bytes" in refused
     assert (" Side A is compared from its whole volume, whose total cdexp gives short (its index build could not read "
-            "some folders): the volume's size is counted, an upper bound.") in refused
+            "some folders): the volume's size is counted.") in refused
 
 
 @pytest.mark.parametrize("answer", [{"root": "/"}, {"root": "/", "bytes": True}, {"root": "/", "bytes": -1},

@@ -23,13 +23,14 @@ SWAPPED = {**SAID, "index_builds": {"a": "old-1", "b": "pc-1"}}  # the job had c
 def diff(monkeypatch):
     """Two remote sides with one finished estimate: what cdexp is sent, the index builds there now, and the estimate's rows."""
     options = {**HASHED, "other_disk": "old", "other_volume": "1"}
+    kinds = monkeypatch.kinds = {}
     rows, builds, posts = [_limit(None, 1)], {"pc": "pc-1", "old": "old-1"}, []
     _gate(monkeypatch, [_run(options={**{k: v for k, v in options.items() if k != "hash"}, "hash_estimate": True})], {"9": (rows, SWAPPED)})
     gate_get = srv.client.get
 
     async def get(*segments, params=None):
         if segments[0] == "disks" and len(segments) == 2:
-            return {"volumes": [{"label": label, "index_build": builds[segments[1]]} for label in ("1", "2")]}, {}
+            return {"volumes": [{"label": label, "fs_type": kinds.get(segments[1], "ntfs"), "index_build": builds[segments[1]]} for label in ("1", "2")]}, {}
         return await gate_get(*segments, params=params)
 
     async def post(*segments, body=None):
@@ -134,7 +135,7 @@ def summed(diff, monkeypatch):
     async def answer(disk, *_a):
         asked.append(disk)
         builds[disk] = f"{builds[disk]}-again"
-        return {"bytes": GIB}
+        return {"bytes": GIB, "files": 1}
 
     async def nothing(*_a, **_k):
         return 0
@@ -348,6 +349,48 @@ async def test_no_size_but_known_indexes_start_by_a_small_estimate_or_a_token(di
     assert posts == [held, held]
 
 
+async def test_no_size_and_no_held_sizes_start_by_a_token_only(diff, unsized, monkeypatch):
+    run, posts, _, _, options = diff
+    declared = srv._declared
+
+    async def older(feature):
+        return feature != "diff-held-sizes" and await declared(feature)
+
+    monkeypatch.setattr(srv, "_declared", older)
+    with pytest.raises(Exception, match="gives no size for a side's volume") as refused:
+        await run()
+    assert posts == []
+    await run(confirm_cost=_token(refused))
+    assert posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+
+
+@pytest.mark.parametrize("kind", ["archive", None])
+@pytest.mark.parametrize("side", ["pc", "old"])
+@pytest.mark.parametrize("no_size", [False, True])
+async def test_no_estimate_starts_a_diff_of_an_archive(diff, monkeypatch, kind, side, no_size):
+    run, posts, _, _, options = diff
+    if no_size:
+        async def size(*_a):
+            return None
+
+        monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.kinds[side] = kind
+    with pytest.raises(Exception, match="not started") as refused:
+        await run()
+    assert posts == [] and (no_size or srv.DIFF_ARCHIVE in str(refused.value))
+    await run(confirm_cost=_token(refused))
+    assert posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+
+
+@pytest.mark.parametrize("kind, words", [("archive", "It does not decide here"), ("ntfs", "which then decides here")])
+async def test_an_estimate_is_not_said_to_decide_for_an_archive(diff, monkeypatch, kind, words):
+    run, _, _, rows, _ = diff
+    rows[0] = "no estimate"
+    monkeypatch.kinds["old"] = kind
+    with pytest.raises(Exception, match=words):
+        await run()
+
+
 async def test_no_size_known_of_two_local_disks_starts_as_any_size_of_theirs_does(diff, unsized, monkeypatch):
     run, posts, builds, _, options = diff
     builds["old"] = None
@@ -464,6 +507,7 @@ async def test_an_index_built_again_just_before_the_start_ends_the_diff_unread(c
 
     monkeypatch.setattr(srv, "_volume_size", size)
     monkeypatch.setattr(srv, "_disk_place", place)
+    monkeypatch.setattr(srv, "_packed", lambda _sides: _false())  # an archive always asks: this is of the indexes
     hashed = {"disk": f"e{again}-old", "volume": "0", "kind": "diff", "options": {**options, "hash": True}, "wait_seconds": 60}
     assert (await call("cdexp_run_analysis", **hashed))["job"]["status"] == "done"
     looked = srv._too_costly
@@ -526,3 +570,34 @@ async def test_an_index_inside_an_image_that_is_gone_is_built_again_with_nothing
     assert not indexes() & inner
     ran = await call("cdexp_run_analysis", **where, options={**options, "hash": True}, confirm_cost=_token(refused))
     assert ran["job"]["status"] == "done" and await srv._builds_now(pair) == builds and inner <= indexes()
+
+
+async def _false():
+    return False
+
+
+async def test_a_small_diff_starts_by_cdexps_total_and_an_archives_does_not(call, cdexp_env, tmp_path, monkeypatch):
+    """Real cdexp: two floppy disks taken for remote ones start without a question; the same files in two archives ask."""
+    if not {"expect-builds", "diff-held-sizes"} <= set(await srv._features() or []):
+        pytest.skip("this cdexp does not stop at a file's size in the index")
+    floppy = gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "floppy-1440.img.gz").read_bytes())
+    for name, data in {"old": floppy, "new": floppy[:-1] + bytes([floppy[-1] ^ 1])}.items():
+        (tmp_path / f"{name}.img").write_bytes(data)
+        with tarfile.open(tmp_path / f"{name}.tar", "w") as tar:
+            tar.add(tmp_path / f"{name}.img", "f.bin")
+        for kind in ("img", "tar"):
+            subprocess.run([str(CDEXP), "add", f"held-{name}-{kind}", str(tmp_path / f"{name}.{kind}")], env=cdexp_env, check=True, capture_output=True)
+            await call("cdexp_index_volume", disk=f"held-{name}-{kind}", volume="0", wait_seconds=60)
+
+    async def place(*_a):
+        return "remote"
+
+    monkeypatch.setattr(srv, "_disk_place", place)
+
+    async def run(kind):
+        return await call("cdexp_run_analysis", disk=f"held-old-{kind}", volume="0", kind="diff",
+                          options={"other_disk": f"held-new-{kind}", "other_volume": "0", "hash": True}, wait_seconds=60)
+
+    assert (await run("img"))["job"]["status"] == "done"
+    with pytest.raises(ToolFailed, match="a side is an archive"):
+        await run("tar")

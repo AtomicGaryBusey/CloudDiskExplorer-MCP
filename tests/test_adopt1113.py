@@ -402,7 +402,7 @@ async def test_a_short_folder_total_counts_the_whole_volume(monkeypatch, more, w
     if whole:
         assert f"come to {10 * GIB} and" in refused
         assert (" Side A is compared from a folder whose total cdexp gives short (its index build could not read "
-                "some folders, which may be under it): its whole volume is counted, an upper bound.") in refused
+                "some folders, which may be under it): its whole volume is counted.") in refused
         assert await srv._root_bytes("a", "1", None, BACKUP) is None
     else:
         assert f"come to {5 * GIB} and" in refused and "short" not in refused

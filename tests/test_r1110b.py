@@ -266,7 +266,6 @@ async def test_a_hashed_diff_over_a_large_side_is_refused_with_an_estimate(monke
 @pytest.mark.parametrize("sizes, options, place", [
     ({("a", "1"): 8 * GIB, ("b", "1"): 8 * GIB}, {"other_disk": "b", "other_volume": "1"}, "remote"),  # no hash
     ({("a", "1"): 8 * GIB, ("b", "1"): 8 * GIB}, {"other_disk": "b", "other_volume": "1", "hash": True}, "local"),
-    ({("a", "1"): 2 * GIB, ("b", "1"): 3 * GIB}, {"other_disk": "b", "other_volume": "1", "hash": True}, "remote"),
     ({("a", "1"): 8 * GIB}, {"other_disk": "b", "other_volume": "1", "hash": True}, "local"),  # a size not known
 ])
 async def test_a_diff_starts_where_it_is_not_large_or_not_hashed(monkeypatch, sizes, options, place):
@@ -281,9 +280,11 @@ async def test_a_hashed_diff_with_a_size_not_known_is_refused(monkeypatch):
     assert "gives no size for a side's volume" in refused
 
 
-async def test_a_diff_that_looks_inside_no_image_is_said_with_its_limit(monkeypatch):
-    _diff_place(monkeypatch, {("a", "1"): 8 * GIB, ("b", "1"): 8 * GIB})
-    assert "together), at most about" in await srv._too_costly("a", "1", "diff", {"other_disk": "b", "other_volume": "1", "hash": True})
+async def test_small_volumes_alone_do_not_start_a_hashed_diff(monkeypatch):
+    """They did until 2026-12-26: their files can come to far more than the volumes hold (security review, acf_920e6326)."""
+    _diff_place(monkeypatch, {("a", "1"): 2 * GIB, ("b", "1"): 3 * GIB})
+    refused = await srv._too_costly("a", "1", "diff", {"other_disk": "b", "other_volume": "1", "hash": True})
+    assert srv.DIFF_SIZES_NOT_HELD in refused and "together), about" in refused and "at most" not in refused
 
 
 async def test_one_side_read_over_a_network_is_enough(monkeypatch):

@@ -437,15 +437,17 @@ async def test_an_excluded_file_over_the_cap_is_taken_off_once(monkeypatch, path
 
 
 async def test_one_file_under_many_names_comes_off_the_sum_of_names(monkeypatch):
-    # 30 GiB volume: a 5 GiB file under 5 names and 20 GiB of small files; by name 45 GiB, cut to the volume's 30.
+    # 30 GiB volume: a 5 GiB file under 5 names and 20 GiB of small files; by name 45 GiB, which is counted.
     links = [(f"/snap/{i}/db", 5 * GIB) for i in range(5)]
     _gate(monkeypatch, 30 * GIB, 45 * GIB, links)
     text = await srv._diff_hash_refusal("a", "1", {**HASHED, "hash_max_size": GIB})
     assert _come_to(text) == 20 * GIB
     assert "is more than the volume holds" not in text and '"path"' not in text
-    _gate(monkeypatch, 30 * GIB, 65 * GIB, links)  # 40 GiB of other names: still more than the volume holds
+    _gate(monkeypatch, 30 * GIB, 65 * GIB, links)  # 40 GiB of other names
     text = await srv._diff_hash_refusal("a", "1", {**HASHED, "hash_max_size": GIB})
-    assert _come_to(text) == 30 * GIB and "is more than the volume holds" in text
+    assert _come_to(text) == 40 * GIB
+    text = await srv._diff_hash_refusal("a", "1", HASHED)
+    assert _come_to(text) == 65 * GIB and "is more than the volume holds" in text
 
 
 async def test_a_side_sized_by_its_volume_has_nothing_taken_off(monkeypatch):
@@ -457,11 +459,11 @@ async def test_a_side_sized_by_its_volume_has_nothing_taken_off(monkeypatch):
 
 
 async def test_the_words_for_the_largest_files_use_the_sum_of_names(monkeypatch):
-    links = [(f"/snap/{i}/db", 7 * GIB) for i in range(5)]
-    _gate(monkeypatch, 30 * GIB, 55 * GIB, links)
+    links = [(f"/snap/{i}/db", 9 * GIB) for i in range(4)]
+    _gate(monkeypatch, 30 * GIB, 40 * GIB, links)
     text = await srv._diff_hash_refusal("a", "1", HASHED)
-    assert _come_to(text) == 30 * GIB
-    assert "come to about 40.0 GiB" in text and "): about 40.0 GiB" in text  # 55 - 35 a side, not 30 - 30
+    assert _come_to(text) == 40 * GIB
+    assert "come to about 8.0 GiB" in text and "): about 8.0 GiB" in text  # 40 - 36 a side
 
 
 async def test_the_words_for_the_files_under_the_cap_start_from_what_it_left(monkeypatch):

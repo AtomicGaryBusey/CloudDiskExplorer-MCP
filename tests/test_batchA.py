@@ -57,12 +57,14 @@ def _bytes_gate(monkeypatch, answers: dict, listings: dict | None = None, featur
     asked: list = []
 
     async def get(*segments, params=None):
+        if len(segments) == 2:
+            return {"volumes": [{"label": "1", "fs_type": "ntfs"}]}, {}
         assert segments[-1] == "diff-root", segments
         asked.append((segments[1], params))
         answer = answers[segments[1]]
         if isinstance(answer, Exception):
             raise answer
-        return answer, {}
+        return {"files": 1, "deleted_files": 0, **answer}, {}
 
     async def select(disk, volume, pattern, deleted, under, kind, exclude, *rest, **kw):
         finds.append((disk, pattern, under, kw.get("extra")))
@@ -74,7 +76,7 @@ def _bytes_gate(monkeypatch, answers: dict, listings: dict | None = None, featur
     monkeypatch.setattr(srv, "_tm_root", REAL_TM_ROOT)
     monkeypatch.setattr(srv.client, "get", get)
     monkeypatch.setattr(srv, "_select", select)
-    _features(monkeypatch, list(features) + ["diff", "find-allocated"])
+    _features(monkeypatch, list(features) + ["diff", "find-allocated", "diff-held-sizes"])
     return finds, asked
 
 
@@ -121,7 +123,7 @@ async def _const(value):
 
 
 async def test_a_total_under_the_limit_starts(monkeypatch):
-    _bytes_gate(monkeypatch, {"a": {"root": BACKUP, "bytes": 3 * GIB}, "b": {"root": BACKUP, "bytes": 4 * GIB}})
+    _bytes_gate(monkeypatch, {"a": {"root": BACKUP, "bytes": 3 * GIB}, "b": {"root": BACKUP, "bytes": 4 * GIB - srv.DIFF_ESTIMATE_FILE}})
     assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}) is None
 
 
@@ -146,8 +148,7 @@ async def test_no_total_counts_the_whole_volume_and_never_falls_back_to_the_find
     monkeypatch.setattr(srv.client, "get", get)
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
     assert f"come to {10 * GIB} and {10 * GIB} bytes" in refused
-    assert (" Side A is compared from a folder whose total cdexp did not give: its whole volume is counted, an upper "
-            "bound.") in refused
+    assert (" Side A is compared from a folder whose total cdexp did not give: its whole volume is counted.") in refused
     assert finds == []
 
 

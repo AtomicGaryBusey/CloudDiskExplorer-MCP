@@ -188,10 +188,11 @@ async def test_a_folder_side_is_sized_by_its_files_less_its_excludes(monkeypatch
     assert ("a", "1", "*", "exclude", BACKUP, ["file"], "") in finds
 
 
-async def test_a_folder_under_the_limit_lets_the_diff_start(monkeypatch):
+async def test_a_folder_sized_by_a_find_starts_nothing_by_itself(monkeypatch):
     _gate(monkeypatch, {"a": BACKUP, "b": BACKUP}, {("a", BACKUP): ([_file(BACKUP + "/x", 4 * GIB)], False),
                                                   ("b", BACKUP): ([_file(BACKUP + "/x", 4 * GIB)], False)})
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}) is None
+    refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})  # this cdexp holds the diff to no index
+    assert f"come to {4 * GIB} and {4 * GIB} bytes" in refused and srv.DIFF_SIZES_NOT_HELD in refused
 
 
 @pytest.mark.parametrize("listing", [
@@ -205,13 +206,13 @@ async def test_a_folder_not_listed_whole_is_sized_by_its_volume(monkeypatch, lis
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, "exclude": ["/x"]})
     assert f"come to {10 * GIB} and {10 * GIB} bytes" in refused
     assert (" Side A is compared from a folder whose files one find could not list whole: its whole volume is "
-            "counted, an upper bound.") in refused
+            "counted.") in refused
 
 
 async def test_a_side_not_known_is_sized_by_its_volume_and_says_so(monkeypatch):
     finds = _gate(monkeypatch, {"a": "/", "b": None}, {("a", "/"): ([], False)})
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
-    assert " Where side B is compared from is not known: its whole volume is counted, an upper bound." in refused
+    assert " Where side B is compared from is not known: its whole volume is counted." in refused
     assert "Side A" not in refused and "side A is compared" not in refused
     assert finds == []  # no excludes on the whole-volume side, and no folder known on the other
 

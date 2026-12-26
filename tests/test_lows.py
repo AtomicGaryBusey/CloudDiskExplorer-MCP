@@ -467,18 +467,151 @@ async def test_the_start_locks_are_kept_few(monkeypatch):
     assert len(srv._ranges_starting) == 2 and ("1", "pc", "4") in srv._ranges_starting
 
 
-# -- 58: a whole-volume side's total capped at the volume's size ---------------------------------------------------------
+# -- 58: a whole-volume side's total over the volume's size (counted since 2026-12-26) ---------------------------------------------------------
 
 B1 = {"root": "/", "bytes": 1, "unread_dirs": 0, "unread_dirs_unnamed": 0}
 ROUTE = ["diff-root-route", "diff-root-bytes", "diff-root-unread"]
 
 
-async def test_a_whole_volume_total_over_the_volume_is_the_volumes_size(monkeypatch):
+async def test_a_whole_volume_total_over_the_volume_is_counted_whole(monkeypatch):
+    """A diff hashes each name's file at its full size: the volume's own size is no limit."""
     _bytes_gate(monkeypatch, {"a": {**B1, "bytes": 25 * GIB}, "b": B1}, features=ROUTE)
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
-    assert f"come to {10 * GIB} and 1 bytes" in refused
+    assert f"come to {25 * GIB} and 1 bytes" in refused
     assert ("Side A is compared from its whole volume: cdexp's total of its files' sizes is more than the volume "
-            "holds (each hard link's name is counted), so the volume's size is counted.") in refused
+            "holds. A diff hashes each name's file at its full size") in refused
+
+
+def test_no_side_comes_to_less_than_nothing():
+    assert [srv._side_less(9, 9, 7), srv._side_less(9, 3, 7), srv._side_less(9, None, 7)] == [2, 0, 9]
+
+
+@pytest.mark.parametrize("case, refused", [
+    ("as it is", True), ("a total that is small", False), ("both local", False), ("an older cdexp", None), ("no known build", None),
+    ("held to its builds", True)])
+async def test_a_small_volume_whose_files_come_to_more_is_judged_by_them(monkeypatch, case, refused):
+    """A sparse file, or many files on the same clusters: 5 GiB of files in a volume of 1 GiB."""
+    monkeypatch.setattr(srv, "COST_LARGE", 4 * GIB)
+    features = [] if case == "an older cdexp" else ROUTE
+    _bytes_gate(monkeypatch, {"a": {**B1, "bytes": 1 if case == "a total that is small" else 5 * GIB}, "b": B1}, features=features)
+
+    async def size(*_a):
+        return GIB
+
+    async def place(_disk):
+        return "local" if case == "both local" else None
+
+    async def unbound(builds, _sides):
+        if case == "held to its builds":
+            builds.update(a="1", b="2")
+        return builds is not None and not builds
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.setattr(srv, "_disk_place", place)
+    monkeypatch.setattr(srv, "_unbound", unbound)
+    builds = {} if case in ("no known build", "held to its builds") else None
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}, builds)
+    if refused is None:  # nothing limits it: the volumes' sizes, said to be none
+        assert f"come to {GIB} and {GIB} bytes" in said and srv.DIFF_NO_LIMIT in said and "at most" not in said
+    elif refused:
+        assert f"come to {5 * GIB} and 1 bytes" in said and "together), about" in said and srv.DIFF_NO_LIMIT not in said
+    else:
+        assert said is None
+
+
+SMALL = {**B1, "bytes": 5}
+
+
+@pytest.mark.parametrize("side", ["a", "b"])
+@pytest.mark.parametrize("answer, options, starts", [
+    ({"files": 4095}, {}, True), ({"files": 4096}, {}, False), ({"files": None}, {}, False),
+    ({"files": 4000, "deleted_files": 200, "deleted_bytes": 1}, {}, True), ({"files": 4000, "deleted_files": 200, "deleted_bytes": 1}, {"deleted": True}, False),
+    ({"deleted_files": None, "deleted_bytes": 1}, {"deleted": True}, False)])
+async def test_many_small_files_ask_for_a_page_each(monkeypatch, side, answer, options, starts):
+    """Each costs a page of the reader at least, which the sum of their sizes does not show."""
+    other = {**SMALL, "deleted_bytes": 7}
+    _bytes_gate(monkeypatch, {"a": other, "b": other, side: {**SMALL, **answer}}, features=[*ROUTE, "diff-root-deleted"])
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, **options})
+    assert (said is None) is starts
+    if not starts and None not in answer.values():
+        files = 1 + answer["files"] + (200 if options else 0)
+        assert srv.DIFF_MANY_FILES.format(files=files) in said and srv.DIFF_NO_LIMIT not in said
+
+
+@pytest.mark.parametrize("kind, starts", [("ntfs", True), ("archive", False), (None, False), (RuntimeError("no answer"), False)])
+async def test_an_archive_always_asks(monkeypatch, kind, starts):
+    _bytes_gate(monkeypatch, {"a": SMALL, "b": SMALL}, features=ROUTE)
+
+    async def fs(disk, _volume):
+        if disk == "b" and isinstance(kind, Exception):
+            raise kind
+        return kind if disk == "b" else "ntfs"
+
+    monkeypatch.setattr(srv, "_fs_type", fs)
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
+    assert said is None if starts else srv.DIFF_ARCHIVE in said
+
+
+@pytest.mark.parametrize("side", ["a", "b"])
+@pytest.mark.parametrize("answer, options, limited", [
+    (SMALL, {}, True), ({**SMALL, "root": "/"}, {"deleted": False}, True), ({"root": "/"}, {}, False), ({**SMALL, "bytes": None}, {}, False),
+    ({**SMALL, "unread_dirs": 1}, {}, False), (RuntimeError("down"), {}, False), ({**SMALL, "deleted_bytes": 7}, {"deleted": True}, True),
+    (SMALL, {"deleted": True}, False), ({**SMALL, "deleted_bytes": -1}, {"deleted": True}, False)])
+async def test_only_totals_of_both_sides_files_start_a_hashed_diff(monkeypatch, side, answer, options, limited):
+    other = {**SMALL, "deleted_bytes": 7}
+    _bytes_gate(monkeypatch, {"a": other, "b": other, side: answer}, features=[*ROUTE, "diff-root-deleted"])
+
+    async def size(*_a):
+        return 1000
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, **options})
+    assert said is None if limited else srv.DIFF_NO_LIMIT in said and "at most" not in said
+
+
+async def test_totals_are_no_limit_with_images_inside(monkeypatch):
+    _bytes_gate(monkeypatch, {"a": SMALL, "b": SMALL}, features=ROUTE)
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, "into_images": True})
+    assert srv.DIFF_IMAGES_UNBOUND in said and "together), about" in said and srv.DIFF_NO_LIMIT not in said
+
+
+async def test_without_held_sizes_nothing_starts_a_hashed_diff(monkeypatch):
+    """A file can hold more than its size in the index: until cdexp stops there, neither a total nor an estimate is a limit."""
+    _bytes_gate(monkeypatch, {"a": SMALL, "b": SMALL}, features=ROUTE)
+    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}) is None
+    declared = srv._declared
+
+    async def older(feature):
+        return feature != "diff-held-sizes" and await declared(feature)
+
+    monkeypatch.setattr(srv, "_declared", older)
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
+    assert srv.DIFF_SIZES_NOT_HELD in said and "come to 5 and 5 bytes" in said and "at most" not in said
+
+    async def estimated(*_a):
+        return "4", 9, {"a": "1", "b": "2"}
+
+    monkeypatch.setattr(srv, "_diff_estimated", estimated)
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
+    assert "reads 9 bytes" in said and srv.DIFF_SIZES_NOT_HELD in said and "at most" not in said and "up to" not in said
+
+
+async def test_deleted_files_need_a_cdexp_that_counts_them(monkeypatch):
+    _bytes_gate(monkeypatch, {"a": {**SMALL, "deleted_bytes": 7}, "b": {**SMALL, "deleted_bytes": 7}}, features=ROUTE)
+    assert srv.DIFF_NO_LIMIT in await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, "deleted": True})
+
+
+@pytest.mark.parametrize("size, starts", [(9, True), (5 * GIB, False)])
+async def test_an_estimate_of_the_held_builds_is_a_limit_where_no_total_is(monkeypatch, size, starts):
+    _bytes_gate(monkeypatch, {"a": {"root": "/"}, "b": {"root": "/"}}, features=ROUTE)
+
+    async def estimated(*_a):
+        return "4", size, {"a": "1", "b": "2"}
+
+    monkeypatch.setattr(srv, "_diff_estimated", estimated)
+    builds = {}
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}, builds)
+    assert (said is None) is starts and builds == {"a": "1", "b": "2"}
 
 
 async def test_a_whole_volume_total_at_the_volume_is_kept(monkeypatch):

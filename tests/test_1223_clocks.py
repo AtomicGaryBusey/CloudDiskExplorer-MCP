@@ -374,7 +374,7 @@ async def test_an_older_cdexp_is_not_asked_to_estimate(call, monkeypatch):
 
 def _limit(size, a=0, b=0, possible=0, where="(volumes)", **fetch):
     return {"where": where, "max_size": size, "files_a": 1, "bytes_a": a, "files_b": 1, "bytes_b": b, "possible_files": 0,
-            "possible_bytes": possible, "fetch_a": None, "fetch_b": None, "fetch_both": None, "fetch_unknown_files": None,
+            "possible_bytes": possible, "fetch_a": None, "fetch_b": None, "fetch_both": 0, "fetch_unknown_files": None,
             "fetch_unknown_bytes": None, **fetch}
 
 
@@ -393,6 +393,10 @@ def test_an_estimates_figure_counts_every_image_and_the_pages_fetched():
     fetched = {"fetch_both": 5000, "fetch_unknown_files": 2, "fetch_unknown_bytes": 30}
     assert srv._estimate_read([_limit(None, 1, **fetched)], SAID, None, False) == 5030 + 2 * srv.DIFF_ESTIMATE_FILE
     assert srv._estimate_read([_limit(None, 9000, fetch_both=5000)], SAID, None, False) == 9000
+    # what is fetched not known: a page beside each file's bytes
+    unknown = _limit(None, 9000, 1, 2, fetch_both=None, files_a=3, files_b=4, possible_files=5)
+    assert srv._estimate_read([unknown], SAID, None, False) == 9003 + 12 * srv.DIFF_ESTIMATE_FILE
+    assert srv._estimate_read([{**unknown, "possible_files": None}], SAID, None, False) is None
     assert srv._estimate_read([_limit(None, str(1 << 60))], SAID, None, False) == 1 << 60
 
 
@@ -423,7 +427,7 @@ def _gate(monkeypatch, runs, tables, lacking=(), sides=10 * GIB, closed=(), jobs
         return None
 
     async def declared(feature):
-        return feature in (srv.DIFF_ESTIMATE_FEATURE, "index-build", "expect-builds") and feature not in lacking
+        return feature in (srv.DIFF_ESTIMATE_FEATURE, "index-build", "expect-builds", "diff-held-sizes") and feature not in lacking
 
     async def place(_d):
         return "remote"
@@ -439,7 +443,7 @@ def _gate(monkeypatch, runs, tables, lacking=(), sides=10 * GIB, closed=(), jobs
             return ([{"id": run[0].partition("-")[2], "started": 100.0} for run in runs] if jobs is None else jobs), {}
         named = "index-build" not in lacking
         if segments[0] == "disks":
-            return {"volumes": [{"label": str(n), **({"index_build": "x"} if named else {})} for n in range(10)]}, {}
+            return {"volumes": [{"label": str(n), "fs_type": "ntfs", **({"index_build": "x"} if named else {})} for n in range(10)]}, {}
         rows, summary = tables[segments[1]]
         summary = {**({"index_builds": {"a": "x", "b": "x"}} if named else {}), **summary}
         return {"total": len(rows), "rows": rows[params["offset"]:params["offset"] + params["limit"]],
@@ -467,7 +471,7 @@ async def test_a_finished_estimate_decides_the_hashed_diff(monkeypatch):
     assert await srv._diff_hash_refusal("pc", "2", HASHED) is None
     _gate(monkeypatch, [_run()], {"9": ([_limit(GIB, 1), _limit(None, 3 * GIB, 3 * GIB)], SAID)})
     text = await srv._diff_hash_refusal("pc", "2", HASHED)
-    assert text.startswith("not started: by cdexp's own estimate (job 1-9)") and f"up to {6 * GIB} bytes (6.0 GiB)" in text
+    assert text.startswith("not started: by cdexp's own estimate (job 1-9)") and f"reads {6 * GIB} bytes (6.0 GiB)" in text
     assert text.endswith("To hash them anyway")
     assert await srv._diff_hash_refusal("pc", "2", {**HASHED, "hash_max_size": GIB}) is None
 
