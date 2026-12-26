@@ -508,3 +508,9 @@ async def test_only_search_index_is_compared_on_the_databases(monkeypatch):
 async def test_search_indexs_help_names_windows_11s_database(call):
     text = json.dumps(await call("cdexp_analysis_help", kind="search-index"))
     assert "Windows.db" in text and srv.SEARCH_DB_SQLITE_FEATURE in text
+
+
+def test_left_out_does_not_say_that_everything_was_read():
+    """A grep's files over its size limit are left out unsearched (cdexp 4f1bdbe2), as are sources outside what was asked."""
+    note = srv._no_rows({"no_rows": "left out"}, 0)["no_rows_note"]
+    assert "did not read at all" in note and "size limit" in note and "records were read, and every one" not in note

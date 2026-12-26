@@ -26438,18 +26438,21 @@ async def _paths_missing(job: dict[str, Any], links_only: bool = False) -> dict[
 
 
 # Batch 3 of cdexp's work (2026-12-23): a result with no row says why, as summary.no_rows, one of four fixed values:
-# "not read" (found, and not or only partly readable), "left out" (read, and every record outside what was asked for),
+# "not read" (found, and not or only partly readable), "left out" (outside what was asked for, read or not),
 # "not found", "empty" (read whole). With several sources, the first of these that any source has. A sqlite job on one
 # unreadable file, a failed job before, is now a done one of 0 rows, so nothing here said that it had read nothing.
 # "not found" and "empty" are what 0 rows says already: no word for them. A value not known here is no "nothing".
-NO_ROWS_READ = ("left out", "empty")  # the source was read whole, though it gave no row
+NO_ROWS_READ = ("left out", "empty")  # nothing failed to be read, though it gave no row
 NO_ROWS_PLAIN = ("not found", "empty")
 NO_ROWS_NOTES = {
     "not read": ("no_rows: what this analysis reads is there, and it could not be read, or only in part: 0 rows is no "
                  "absence here, so do not report it as nothing found. The summary's notes (cdexp_job_results) say what "
                  "was not read"),
-    "left out": ("no_rows: the records were read, and every one was outside what this job's options asked for: 0 rows "
-                 "is not an empty source. Run it again with wider options, or none, to see them"),
+    # norows.Looked: passed (records read) or aside (not read); a grep's files over its size limit were not searched
+    "left out": ("no_rows: there is something here that this job left out, as outside what its options asked for or over "
+                 "a size limit: records that it read, or files that it did not read at all. 0 rows is not an empty "
+                 "source; the summary's notes (cdexp_job_results) say what was left out. Run it again with wider "
+                 "options, or none, to see it"),
     "unknown": ("no_rows: cdexp gives a reason for the 0 rows that this server does not know (the summary's no_rows): "
                 "do not report it as nothing found. The summary's notes (cdexp_job_results) say more"),
 }
