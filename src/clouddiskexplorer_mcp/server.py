@@ -25781,6 +25781,26 @@ def _know_disk(disk: str, info: Any) -> None:
             del _tool_flags[key]  # not when the disk is closed: what it showed is still to be reported
 
 
+_index_builds: dict[tuple[str, str], str | None] = {}  # (disk, volume) -> its index_build (index-build) as last answered
+INDEX_BUILDS_KEPT = 4000
+
+
+def _know_builds(disk: str, info: Any) -> None:
+    """Forget what a volume's index showed once cdexp's answer for the disk names another build of it, or none: the cdexp
+    command line can build an index again, and no job here tells of that. Also at the first answer that names one, as what
+    was kept before it can be an older build's. Nothing from a cdexp that names no build."""
+    for volume in info.get("volumes") or []:
+        if not (isinstance(volume, dict) and isinstance(volume.get("label"), str)):
+            continue
+        key, build = (disk, volume["label"]), volume.get("index_build")
+        build = build if isinstance(build, str) else None
+        if _index_builds.pop(key, None) != build:
+            _forget_index_facts(*key)
+        _index_builds[key] = build
+    while len(_index_builds) > INDEX_BUILDS_KEPT:
+        del _index_builds[next(iter(_index_builds))]
+
+
 def _forget_layout(disk: Any) -> None:
     """cdexp no longer keeps this disk's layout (it was closed, unlocked or opened at an offset)."""
     _layouts_read.pop((_generation_now(), disk), None)
@@ -25799,6 +25819,7 @@ def _layout_after(segments: tuple[Any, ...], seen: dict[str, Any]) -> None:
     if len(segments) != 2 or not isinstance(data, dict) or data.get("layout_skipped"):
         return
     _know_disk(segments[1], data)
+    _know_builds(segments[1], data)
     key = (_generation_now(), segments[1])
     _layouts_read.pop(key, None)
     _layouts_read[key] = None
