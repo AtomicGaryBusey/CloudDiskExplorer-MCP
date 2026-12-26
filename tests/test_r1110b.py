@@ -281,6 +281,11 @@ async def test_a_hashed_diff_with_a_size_not_known_is_refused(monkeypatch):
     assert "gives no size for a side's volume" in refused
 
 
+async def test_a_diff_that_looks_inside_no_image_is_said_with_its_limit(monkeypatch):
+    _diff_place(monkeypatch, {("a", "1"): 8 * GIB, ("b", "1"): 8 * GIB})
+    assert "together), at most about" in await srv._too_costly("a", "1", "diff", {"other_disk": "b", "other_volume": "1", "hash": True})
+
+
 async def test_one_side_read_over_a_network_is_enough(monkeypatch):
     _diff_place(monkeypatch, {("a", "1"): 8 * GIB, ("b", "1"): 8 * GIB})
 

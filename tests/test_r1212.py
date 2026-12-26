@@ -747,9 +747,14 @@ async def test_a_small_side_holding_a_large_image_is_refused(monkeypatch):
     assert all(p == {"images": "1", "root": "/"} for _s, p in asked) and len(asked) == 2
 
 
-async def test_small_images_start_and_none_are_asked_without_into_images(monkeypatch):
-    _into_gate(monkeypatch, {"a": {**SIZED, "logical_bytes": 1 << 20}, "b": NONE})
-    assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None  # 1 GiB and a bit: under the bound
+async def test_small_images_refuse_too_and_none_are_asked_without_into_images(monkeypatch):
+    """An image's size bounds nothing: a sparse file inside is hashed at its own size (acf_920e6326, 2026-12-26)."""
+    for sides in ({"a": {**SIZED, "logical_bytes": 1 << 20}, "b": NONE}, {"a": NONE, "b": {**SIZED, "logical_bytes": 0}}):
+        _into_gate(monkeypatch, sides)
+        text = await srv._diff_hash_refusal("a", "1", OPTS_INTO)
+        assert "That is no limit: sparse" in text and "together), about " in text and "at most about" not in text
+    _into_gate(monkeypatch, {"a": NONE, "b": NONE})
+    assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None
     asked = _into_gate(monkeypatch, {"a": SIZED, "b": NONE})
     assert await srv._diff_hash_refusal("a", "1", {**OPTS_INTO, "into_images": False}) is None and asked == []
 
@@ -769,7 +774,8 @@ async def test_local_sides_and_an_older_cdexp_keep_the_old_rule(monkeypatch):
     _into_gate(monkeypatch, {"a": SIZED, "b": {**NONE, "unsized": 1}}, place="local")
     assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None  # both local: the gate's own exemption
     asked = _into_gate(monkeypatch, {"a": SIZED, "b": NONE}, features={srv.DIFF_ROOT_BYTES})
-    assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None and asked == []  # small outer sides, as before
+    assert (await srv._diff_hash_refusal("a", "1", OPTS_INTO)).count(srv.DIFF_IMAGES_UNBOUND) == 1 and asked == []
+    assert await srv._diff_hash_refusal("a", "1", {**OPTS_INTO, "into_images": False}) is None  # small outer sides
 
 
 # -- cdexp 04bf731d: a mail job's "PATH: None" notes stand for messages not listed, said first ----------------------

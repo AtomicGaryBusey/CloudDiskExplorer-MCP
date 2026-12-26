@@ -236,19 +236,21 @@ async def test_an_estimate_decides_where_no_side_holds_an_image(diff, inside, mo
     assert len(posts) == 1
 
 
-async def test_images_whose_own_sizes_are_small_start_without_any_estimate(diff, inside, monkeypatch):
-    """That bound is of the images' headers, so no index inside one can change it."""
+async def test_images_of_any_size_need_a_token(diff, inside, monkeypatch):
+    """Their own sizes bound nothing: sparse or cluster-sharing files inside come to more."""
     run, posts, _, rows, _ = diff
     rows[0] = "no estimate"
+
+    async def size(*_a):
+        return 1
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    inside["pc"] = (1, 1, 0)
     with pytest.raises(Exception) as refused:
         await run()
     assert srv.DIFF_ESTIMATE_INNER_ONLY in str(refused.value) and srv.DIFF_ESTIMATE_SUGGEST not in str(refused.value)
-
-    async def size(*_a):
-        return GIB
-
-    monkeypatch.setattr(srv, "_volume_size", size)
-    await run()
+    assert posts == []
+    await run(confirm_cost=_token(refused))
     assert len(posts) == 1
 
 
