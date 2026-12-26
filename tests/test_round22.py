@@ -376,6 +376,29 @@ async def test_search_bytes_names_a_finished_recovery_job_of_that_volume(call, m
     assert srv._size(on_volume) <= srv.PAGE_BUDGET
 
 
+async def test_owner_names_a_finished_recovery_job_where_an_offset_has_no_file(call, monkeypatch):
+    label = "at:1048576"
+    await call("cdexp_index_volume", disk="hidden", volume=label, wait_seconds=30)
+    job = (await call("cdexp_run_analysis", disk="hidden", volume=label, kind="fat-orphans", wait_seconds=30))["job"]
+    ask = {"disk": "hidden", "volume": label, "wait_seconds": 60}
+    empty = await call("cdexp_owner", offsets=[0], **ask)
+    assert not empty["rows"][0].get("path") and "recovered_job" not in empty  # the job has no rows
+    real = srv._recovered_job
+
+    async def with_rows(*a, **k):
+        return {**await real(*a, **k), "rows": 3}
+
+    monkeypatch.setattr(srv, "_recovered_job", with_rows)
+    for offsets in ([0], [HELLO - FAT, 0]):
+        out = await call("cdexp_owner", offsets=offsets, **ask)
+        assert out["recovered_job"] == job["id"] and out["recovered_note"] == srv.OWNER_RECOVERED_HINT_NOTE
+        assert len(out["rows"]) == len(offsets)
+    held = await call("cdexp_owner", offsets=[HELLO - FAT], **ask)
+    assert held["rows"][0]["path"] and "recovered_job" not in held  # every offset has its file
+    given = await call("cdexp_owner", offsets=[0], recovered=job["id"], **ask)
+    assert "recovered_job" not in given and "recovered" in given
+
+
 # -- 9: evtx's order, and check-archive's options -----------------------------------------------------------------
 
 async def test_evtx_out_of_time_order_points_at_sort(call, monkeypatch):

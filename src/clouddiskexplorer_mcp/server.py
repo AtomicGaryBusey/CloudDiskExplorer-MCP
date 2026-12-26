@@ -19992,6 +19992,10 @@ async def cdexp_owner(
     # not dropped; next_page (a call to job_results itself) is left out.
     carried = {k: v for k, v in rows.items()
                if k not in ("_untrusted", "rows", "total", "next_offset", "summary", "next_page", "next_page_note")}
+    # Round r1227: cdexp_search_bytes names a finished recovery job, and this did not, though an offset had no file
+    if place is None and any(isinstance(row, dict) and not row.get("path") for row in rows.get("rows", [])) \
+            and (hint := await _recovered_hint(disk, volume)):
+        carried |= {**hint, "recovered_note": OWNER_RECOVERED_HINT_NOTE}
     out = {"_untrusted": UNTRUSTED, "job": job["id"], **carried, "rows": rows.get("rows", []), "total": rows.get("total"),
            "next_offset": rows.get("next_offset"), "summary": rows.get("summary")}
     if _sent_bytes(out) > PAGE_BUDGET:
@@ -20009,6 +20013,9 @@ async def cdexp_owner(
 
 
 OWNER_RECOVERED_ROOM = 1500  # bytes kept for recovered's summary (about 700); without it, 200+ offsets passed the page
+OWNER_RECOVERED_HINT_NOTE = ("no file of the index covers some of these offsets. recovered_job is a finished recovery job of this "
+                             "volume that this server started: call again with recovered set to it to list its files that "
+                             "cover them, if any do")
 OWNER_RECOVERED_LATER = ("recovered is placed only once the owner job finishes: call cdexp_owner again with the same "
                          "offsets and recovered (the location table is cached, so it is quicker), or wait longer")
 OWNER_RECOVERED_NO_ROOM = ("the rows filled the page, so no offset was placed in the recovered job's rows: call with "
