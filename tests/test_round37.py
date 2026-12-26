@@ -50,7 +50,7 @@ async def test_one_change_in_two_logs_counts_once(call, monkeypatch):
     _flag_job(monkeypatch, TWICE, "clock-changes")
     status = await call("cdexp_job_status", job_id="1-1")
     assert status["clock_jumps"] == {"forward": 1, "back": 1, "large_records": 3, "security_4616": 1}
-    assert "each change once" in srv.CLOCK_JUMPS_NOTE and "large_records" in srv.CLOCK_JUMPS_NOTE
+    assert "each logged change once" in srv.CLOCK_JUMPS_NOTE and "large_records" in srv.CLOCK_JUMPS_NOTE
 
 
 async def test_a_change_seen_again_past_the_first_rows_is_still_one(call, monkeypatch):

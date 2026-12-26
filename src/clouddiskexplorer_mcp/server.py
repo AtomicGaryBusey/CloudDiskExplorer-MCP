@@ -27806,9 +27806,10 @@ FORM_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data")
 FORM_POSTS_WHERE = {"kind": {"eq": "http exchange"}, "request": {"prefix": "POST "}, "http": {"any": list(FORM_TYPES)}}
 CLOCK_JUMPS_WHERE = {"large": True}
 CLOCK_JUMPS_NOTE = ("clock_jumps counts this job's clock changes of more than 60 s, forward (the clock set later) and "
-                    "back (set earlier), each change once by its old and new time (one that the System log's "
+                    "back (set earlier), each logged change once by its old and new time (one that the System log's "
                     "Kernel-General 1 and the Security log's 4616 both record is one change); large_records counts "
-                    "the records of them, and security_4616 the job's Security log 4616 records (each names the "
+                    "the records of them; inferred, where given, counts apart the steps back in a log's own record order that no "
+                    "logged change is known to explain (one step can be seen in several logs); security_4616 counts the job's Security log 4616 records (each names the "
                     "process and account that set the clock). Times written near a large jump were stamped by the clock before or "
                     "after it: read these rows (cdexp_job_results with where " + json.dumps(CLOCK_JUMPS_WHERE)
                     + ") and say in the report which times they affect (clock-changes with check_times: [the times you "
@@ -27816,6 +27817,14 @@ CLOCK_JUMPS_NOTE = ("clock_jumps counts this job's clock changes of more than 60
                     "that jump's own row (its process and user columns), never from another jump's: jump_processes, "
                     "where given, counts the different processes the large jumps' rows name")
 LARGE_JUMPS_SHOWN = 20
+# Round r1229 (USB, W10, DL PC): cdexp also gives a row for each place where a log's own records step back. Where a logged
+# change explains the step, that row is the same change seen again, and names it; four changes were counted as twelve, each to be
+# reported. Such a row is left out here where the record it names is among the large rows read. The other steps are no log's record of a
+# change: counted apart (inferred), and listed with their basis. cdexp has no field for this, so its fixed source texts are read whole.
+CLOCK_TRACE = re.compile(r"the log's own records step back, as a logged change set back: (.{1,100}) \(record ([0-9]{1,20})\)")
+CLOCK_TRACE_BASIS = "a logged change whose record is not in the rows read"
+CLOCK_BASES = {"no change logged: the log's own records step back": "no change logged",
+               "not known: records stamped before the log's first boot": "records stamped before the log's first boot"}
 _ISO_CELL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})?")
 SLOW_CLOCK_KEYS = ("already_past_old", "slow_since", "stamped_early")
 # cdexp 7946010 (clock-changes-slow), with a1f6be6's semantics. The two counts are about different records and must
@@ -27832,7 +27841,9 @@ SLOW_CLOCK_SENTENCE = ("A forward change's records may give already_past_old, sl
 LARGE_JUMPS_NOTE = ("large_jumps lists each large clock change once, oldest logged first: logged (the time its record "
                     "was written, by the clock as it ran then), from and to (the times it was set from and to), "
                     "seconds and direction; records names that change's own records (source and record number: "
-                    "numbers repeat across logs). Each one is a finding: report every one with its time, direction, "
+                    "numbers repeat across logs). One with basis is inferred from the order of a log's records, and no log records it: basis says "
+                    "why, from and to are the times of the records on both sides, and several can be one step seen in several "
+                    "logs; report it as an inference. Each other one is a finding: report every one with its time, direction, "
                     "size, and the process and account of its own records' rows (process, where given, is that "
                     "change's own records' program, read from the disk: the jumps' programs can differ; "
                     "cdexp_job_results with where "
@@ -27850,7 +27861,7 @@ def _iso_key(text: Any) -> tuple[bool, Any]:
 
 
 def _jump_list(jumps: set[tuple[Any, ...]], records: set[tuple[Any, ...]] | None = None,
-               names: set[tuple[Any, str]] | None = None) -> list[dict[str, Any]]:
+               names: set[tuple[Any, str]] | None = None, bases: set[tuple[Any, str]] | None = None) -> list[dict[str, Any]]:
     """The large changes as fields, oldest logged first (a change with no logged time last); one change logged by
     both Kernel-General 1 and 4616 (the same from and to) once, at its earliest record. Round r1110, item 3: each with
     its records (log and record number, from `records`: (change, log, record)), so that each change's process is read
@@ -27858,7 +27869,8 @@ def _jump_list(jumps: set[tuple[Any, ...]], records: set[tuple[Any, ...]] | None
     the list rides on cdexp_flagged's fixed-words flags too. Round r1110b, item 2: two runs of three still credited
     every set-back to one jump's process with the records given, so each change also has `process`, its own rows'
     program file name (`names`: (change, name), only names _PROCESS_NAME takes), or `processes` where its records name
-    more than one. They are evidence, given on the job (labelled untrusted) and taken off the flag (_flag_jumps)."""
+    more than one. They are evidence, given on the job (labelled untrusted) and taken off the flag (_flag_jumps).
+    `bases`: (change, why it is inferred), for one that no log records."""
     first: dict[Any, tuple[Any, ...]] = {}
     for jump in sorted(jumps, key=lambda j: tuple(_iso_key(t) for t in j[:3])):
         first.setdefault(jump[4], jump)  # the change as _clock_counts counts it: its old and new time, else the row
@@ -27869,6 +27881,7 @@ def _jump_list(jumps: set[tuple[Any, ...]], records: set[tuple[Any, ...]] | None
     named: dict[Any, set[str]] = {}
     for change, name in names or ():
         named.setdefault(change, set()).add(name)
+    inferred = dict(bases or ())
     out = []
     for logged, old, new, seconds, change in first.values():
         mine = of.get(change, [])
@@ -27881,6 +27894,7 @@ def _jump_list(jumps: set[tuple[Any, ...]], records: set[tuple[Any, ...]] | None
                     for source, record, *slow in mine if isinstance(record, int)]
         out.append({"logged": logged, "from": old, "to": new, "seconds": seconds,
                     "direction": "forward" if seconds > 0 else "back",
+                    **({"basis": inferred[change]} if change in inferred and change not in of else {}),
                     **({"records": numbered[:JUMP_RECORDS_SHOWN]} if numbered else {}),
                     **({"process": programs[0]} if len(programs) == 1 else
                        {"processes": programs[:JUMP_RECORDS_SHOWN]} if programs else {})})
@@ -27904,6 +27918,9 @@ JUMP_PROGRAMS_NOTE = ("jump_programs counts the large clock changes by the progr
 
 def _jump_programs(jumps: Any) -> dict[str, Any]:
     if not isinstance(jumps, list) or not jumps:
+        return {}
+    jumps = [jump for jump in jumps if not (isinstance(jump, dict) and "basis" in jump)]  # an inferred one has no record to name any
+    if not jumps:
         return {}
     counts = {"svchost.exe": 0, "another program": 0, "none named": 0}
     for jump in jumps:
@@ -28088,10 +28105,13 @@ def _slow_clock(row: dict[str, Any]) -> tuple[Any, Any, Any]:
 def _clock_counts(rows: list[Any]) -> dict[str, Any]:
     """Review of 16db817 (2): forward and back are sets of changes, each its (old_time, new_time) (a row without both
     is a change of its own), so that one change logged by Kernel-General 1 and by 4616 counts once; large_records and
-    security_4616 count records."""
+    security_4616 count records. Steps back that no log records as a change are inferred, and one that is a logged change's
+    own trace is not counted again."""
     counts: dict[str, Any] = {"forward": set(), "back": set(), "large_records": 0, "security_4616": 0,
                               "jump_processes": set(), "large_jumps": set(), "jump_records": set(),
-                              "jump_names": set()}
+                              "jump_names": set(), "jump_bases": set()}
+    logged_rows = {(row.get("source"), row.get("record")) for row in rows if isinstance(row, dict) and row.get("large") is True}
+    inferred = set()
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -28099,14 +28119,25 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
         if row.get("large") is True and isinstance(jump, (int, float)) and not isinstance(jump, bool) and jump:
             old, new = row.get("old_time"), row.get("new_time")
             change = (old, new) if isinstance(old, str) and isinstance(new, str) else object()
-            counts["forward" if jump > 0 else "back"].add(change)
-            counts["large_records"] += 1
+            source = row.get("source") if isinstance(row.get("source"), str) else ""
+            trace = CLOCK_TRACE.fullmatch(source)
+            if trace and (trace[1], int(trace[2])) in logged_rows:
+                continue
+            basis = CLOCK_TRACE_BASIS if trace else CLOCK_BASES.get(source)
+            if basis:
+                inferred.add(change)
+            else:
+                counts["forward" if jump > 0 else "back"].add(change)
+                counts["large_records"] += 1
             # Round r1109, item 3: a report gave one jump with no time and left another out though both were
             # counted. Each change's times (cdexp's own ISO texts, checked) and seconds, never a text cell.
             times = tuple(t if isinstance(t, str) and _ISO_CELL.fullmatch(t) else None
                           for t in (row.get("logged"), old, new))
             key = change if isinstance(change, tuple) else object()
             counts["large_jumps"].add((*times, float(jump), key))
+            if basis:
+                counts["jump_bases"].add((key, basis))
+                continue
             record = row.get("record")  # round r1110, item 3: which records, and which process, are this change's
             counts["jump_records"].add((key, row["source"] if row.get("source") in CLOCK_SOURCES else None,
                                         record if isinstance(record, int) and not isinstance(record, bool) else None,
@@ -28120,7 +28151,8 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
                 if _PROCESS_NAME.fullmatch(name):  # round r1110b, item 2: a program's file name only, never other text
                     counts["jump_names"].add((key, name))
         counts["security_4616"] += row.get("source") == CLOCK_4616_SOURCE
-    return counts
+    inferred -= counts["forward"] | counts["back"]  # the same times as a logged change's: that change
+    return {**counts, **({"inferred": inferred} if inferred else {})}
 
 
 # Round 38, item 2: a message recovered from a store's unused space carried a video as its attachment, and the report
@@ -28412,12 +28444,13 @@ async def _row_counts(job_id: str, analysis: Any, rows: list[Any], total: Any, s
         counts = dict(raw)
         records = counts.pop("jump_records", None)
         names = counts.pop("jump_names", None)
+        bases = counts.pop("jump_bases", None)
         # Review of the r1110b change (7): the names are evidence shown, so scrubbed as row cells are; one the
         # scrub changes is left out.
         scrub = _cell_scrubber()
         if names and scrub is not None:
             names = {(change, name) for change, name in names if scrub(name) == name}
-        counts = {k: (_jump_list(v, records, names) if k == "large_jumps" else _typed_list(v, scrub)
+        counts = {k: (_jump_list(v, records, names, bases) if k == "large_jumps" else _typed_list(v, scrub)
                       if k == "typed_installs" else len(v)) if isinstance(v, set) else v
                   for k, v in counts.items()}
         if raw.get("renamed_type_changed"):  # round r1222, item 3: the where reads exactly them
