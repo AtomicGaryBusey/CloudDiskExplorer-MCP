@@ -190,3 +190,40 @@ def test_a_query_after_a_saved_disks_name_or_a_hidden_source_stays(monkeypatch, 
     monkeypatch.setattr(srv, "_saved_sources", {"kept-name": "/cases/hidden-image.vhd"})
     monkeypatch.setattr(srv, "_check_sources", lambda: None)
     assert srv._scrub("kept-name?a=b hidden-image.vhd?a=b") == f"kept-name?a=b {srv.HIDDEN_SOURCE}?a=b"
+
+
+# -- cdexp_job_result_text's window of a CSV ------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("size", [40, 97, 333, None])
+async def test_a_window_of_a_csv_keeps_its_columns(call, monkeypatch, secret, size):
+    lone = f'said, "{HOST}/a,keptout and more'  # quoted, as every cell that holds a comma
+    filler = [["/plain", 'a "quoted" one,\r\n with a line', "0", "end"]] * 60  # past the bytes read before a window
+    rows = [ROWS[0], *filler, ["/l", lone, "12", "end"], *ROWS[1:]]
+    data = _csv(rows).encode()
+
+    async def job_in(_job_id):
+        return "1"
+
+    async def job(job_id):
+        return {"id": job_id, "analysis": "exif", "status": "done", "kind": "analysis"}
+
+    async def post(*_segments, body=None):
+        return {"ticket": "t"}
+
+    async def chunks(_segments, _ticket, _params=None, headers=None):
+        for at in range(0, len(data), 101):
+            yield data[at:at + 101]
+
+    monkeypatch.setattr(srv, "SCRUB_URL_CONTEXT", 1)
+    for where, name, fn in ((srv, "_job_in", job_in), (srv, "_job", job), (srv.client, "post", post), (srv.client, "chunks", chunks)):
+        monkeypatch.setattr(where, name, fn)
+    table, data = data, f"open of {HOST}/a,keptout failed\n".encode()  # in a txt, a comma ends nothing
+    assert "keptout" not in (await call("cdexp_job_result_text", job_id="1-1", format="txt"))["data"]
+    data = table
+    text, at = "", 0
+    while at is not None:
+        page = await call("cdexp_job_result_text", job_id="1-1", format="csv", offset=at, **({"max_bytes": size} if size else {}))
+        text, at = text + page["data"], page["next_offset"]
+    got = list(csv.reader(io.StringIO(_once(text), newline="")))
+    assert [len(row) for row in got] == [4] * len(rows) and [row[3] for row in got][:-6] == [row[3] for row in rows][:-6]
+    assert "keptout" not in text and "one.example" not in text and "SIGAAAA" not in text and got[1:61] == filler

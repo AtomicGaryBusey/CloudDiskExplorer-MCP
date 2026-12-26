@@ -181,9 +181,11 @@ class CdexpClient:
 
     async def download(self, segments: tuple[str, ...], ticket: str, offset: int, max_bytes: int,
                        params: dict[str, Any] | None = None,
-                       headers: dict[str, str] | None = None) -> tuple[bytes, bool]:
+                       headers: dict[str, str] | None = None,
+                       passed: Callable[[bytes], None] | None = None) -> tuple[bytes, bool]:
         """Bytes [offset, offset + max_bytes) of a ticketed download (offset counted from the first byte it
-        sends), and whether more followed; headers, if given, gets the response's headers."""
+        sends), and whether more followed; headers, if given, gets the response's headers, and passed the bytes
+        before offset, a piece at a time."""
         skipped, kept = 0, bytearray()
         stream = self.chunks(segments, ticket, params, **({"headers": headers} if headers is not None else {}))
         try:
@@ -191,6 +193,8 @@ class CdexpClient:
                 if skipped < offset:
                     take = min(len(chunk), offset - skipped)
                     skipped += take
+                    if passed is not None:
+                        passed(chunk[:take])
                     chunk = chunk[take:]
                 if not chunk:
                     continue

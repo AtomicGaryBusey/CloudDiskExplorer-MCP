@@ -33186,9 +33186,17 @@ async def cdexp_job_result_text(
     wanted = max_bytes or RESULT_TEXT_DEFAULT
     # cdexp's result download has no range: the bytes before offset are read and discarded. margin bytes on each side
     # are read for the scrub (review of 9ea2e5c, 1): a form cut by the window's edge is found whole there.
+    quotes = 0  # in the CSV before the bytes shown, where something is hidden: whether they start inside a quoted cell
+
+    def passed(piece: bytes) -> None:
+        nonlocal quotes
+        quotes += piece.count(b'"')
+
+    by_cell = window is not None and format == "csv"
     data, more = await client.download(("jobs", number, "result", "download"), ticket, offset - before,
-                                       wanted + before + margin)
+                                       wanted + before + margin, **({"passed": passed} if by_cell and offset > before else {}))
     context, data = data[:before], data[before:]
+    passed(context)
     data, following = data[:wanted], data[wanted:]
     more = more or bool(following)
     head = context[len(context) - back:] if back else b""
@@ -33205,7 +33213,7 @@ async def cdexp_job_result_text(
         # pattern from matching (automated review of e0e61f3). The context around the piece is read as it is.
         text = _blind_lines(head, data, head_known) if blind else data
         if window is not None:  # in a thread: a large result's scrub is not the event loop's (C1)
-            text = await asyncio.to_thread(window[0], context, text, full[len(data):])
+            text = await asyncio.to_thread(window[0], context, text, full[len(data):], *([quotes % 2 == 1] if by_cell else []))
         out = {"_untrusted": UNTRUSTED, **partial, "format": format, "offset": offset, "bytes": len(data),
                "truncated": more,
                "next_offset": offset + len(data) if more else None, **_encode(text, base_offset=offset)}
