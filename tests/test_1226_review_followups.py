@@ -71,7 +71,7 @@ def test_a_line_that_the_piece_cuts_is_judged_by_what_is_around_it():
 
 @pytest.mark.parametrize("start, end", [("INCOMPLETE: part ", " is missing and quokka is here, so only the 1 part before it is read"),
                                         ("image: split into 3 parts (", " ...)"), ("note: split into 3 parts (", " ...)")])
-@pytest.mark.parametrize("fill", ["x" * 70000, "x\n" * 40000])
+@pytest.mark.parametrize("fill", ["x" * 70000, "x\n" * 40000], ids=["one line", "many lines"])  # Windows takes no test ID that long
 async def test_a_name_whose_end_is_not_in_what_was_read_is_hidden(call, monkeypatch, start, end, fill):
     monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
     monkeypatch.setattr(srv, "_window_scrubber", lambda: None)
