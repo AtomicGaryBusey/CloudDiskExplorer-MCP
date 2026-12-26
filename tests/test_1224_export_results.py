@@ -235,14 +235,16 @@ async def test_a_blind_check_image_report_is_not_saved(call, root, monkeypatch):
         await call("cdexp_export_results", job_id="1-1", purpose="test")
 
 
-async def test_a_cancelled_jobs_rows_and_failed_reads_are_said(call, indexed_ntfs, root, monkeypatch):
+@pytest.mark.parametrize("ended, words", [({"status": "cancelled"}, "was cancelled"),
+                                          ({"status": "error", "error_code": "pattern_timeout"}, "did not end")])
+async def test_a_partial_jobs_rows_and_failed_reads_are_said(call, indexed_ntfs, root, monkeypatch, ended, words):
     real, job_id = srv._job, (await _job(call, indexed_ntfs))["id"]
 
     async def job(which):
-        return {**await real(which), "status": "cancelled", "partial_rows": 3, "read_failures": 2}
+        return {**await real(which), **ended, "partial_rows": 3, "read_failures": 2}
     monkeypatch.setattr(srv, "_job", job)
     out = await call("cdexp_export_results", job_id=job_id, purpose="test", folder="part")
-    assert out["partial_rows"] == 3 and out["partial_note"] == srv.PARTIAL_NOTE and out["read_failures"] == 2
+    assert out["partial_rows"] == 3 and words in out["partial_note"] and out["read_failures"] == 2
     start, record, _ = _records(root / "part" / export.LOG_NAME)
     assert start["partial_rows"] == record["partial_rows"] == 3 and start["read_failures"] == record["read_failures"] == 2
 

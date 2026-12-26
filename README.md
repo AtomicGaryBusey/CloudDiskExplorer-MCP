@@ -543,6 +543,7 @@ It was last checked against cdexp `8302027`.
 | a file whose archive ends inside it: `cut_short` on its row and on every read, search and type of it; not hashed, with the reason | `6d515341`, `62e50bb0` (feature `archive-cut-short`) |
 | `entry_note` on a live entry's row (what is damaged or odd in it; on ext and XFS, a link whose target could not be read) | `ab01012d` (ext and XFS; no feature) |
 | A `hash_estimate` diff no longer decides after an index was built again by the cdexp command line | `59ceab13` (feature `index-build`; with older builds only a build in the server's own job list is seen) |
+| A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | feature `pattern-timeout` (an older build searches on without a limit) |
 
 ## Changes that break older callers
 

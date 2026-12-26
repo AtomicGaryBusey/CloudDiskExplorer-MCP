@@ -23210,7 +23210,7 @@ async def cdexp_export_results(
         raise ToolError(await _why_no_result(job_id, exc) + (_whole_as_text(job_id, job) if exc.code == "bad_format" else "")
                         ) from None
     rows = _count_of(job.get("result"), "rows")
-    partial = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE} if _partial(job) else {}
+    partial = {"partial_rows": job["partial_rows"], "partial_note": _partial_note(job)} if _partial(job) else {}
     noted = {**partial, **_read_failures(job, None), **await _no_rows_text(job)}
     options = _jobs_started.get(str(job_id).strip(), {}).get("options")
     what = {"job_id": str(job_id).strip(), "analysis": kind, "disk": disk, "volume": volume or None, "rows": rows,
@@ -24912,6 +24912,14 @@ PARTIAL_NOTE = ("partial_rows: this analysis was cancelled, and these are the ro
                 "end (the summary's first note says how far it got). Report them as a part; run it again, to its "
                 "end, for the whole")
 PARTIAL_NONE = "; it was cancelled before it kept any row"
+# cdexp's pattern-timeout (security review, acf_62c2a8d7 and acf_b0588a82): a regular expression that takes too long on one
+# text or piece of a file is stopped. The job ends as an error with error_code pattern_timeout, and its rows are kept as a
+# cancelled job's are, the summary having pattern_timeout: true. No rows then is never "nothing found".
+PATTERN_TIMEOUT = "pattern_timeout"
+PATTERN_NOTE = ("partial_rows: INCOMPLETE. The search did not end: its regular expression took too long on one text or one piece "
+                "of a file, and cdexp stopped it. These are the rows it had found before that, which can be none; what it does "
+                "not list may be there all the same, so report nothing as absent. The same pattern would be stopped again: run "
+                "it with a simpler one, or on fewer files")
 NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
 PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
 READ_FAILURES_TOP = ("source_failures", "source_failures_note", "read_failures", "read_failures_note", "errors_unexpected",
@@ -26509,7 +26517,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     out = {**_no_rows_kept(str(job.get("id")), page.get("summary"), page.get("total")),
            **_prefetch_name(job, page.get("total")), **out}
     if partial:  # cdexp 2f07dd5: first, before every other note
-        out = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE, **out}
+        out = {"partial_rows": job["partial_rows"], "partial_note": _partial_note(job), **out}
     out = {**await _concurrent(str(job.get("id"))), **out}  # backlog item 52: first of all
     # Last, so that the page is sized with every note above (review of 7298a72: evtx's notes came after it).
     later = (await _drive_later(str(job.get("id")), len(rows), page.get("total"))
@@ -27238,7 +27246,7 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     # cdexp 2f07dd5: a cancelled job's rows are a part, flags too. Review of 9ea2e5c (D4): one that kept no rows has
     # nothing to flag (PARTIAL_NONE says so where its rows are asked for).
     if isinstance(out.get("partial_rows"), int) and out["partial_rows"] > 0:
-        flags = [{"flag": "partial_result", "count": out["partial_rows"]},
+        flags = [{"flag": PATTERN_TIMEOUT if _pattern_stopped(out) else "partial_result", "count": out["partial_rows"]},
                  *({**f, "partial": True} for f in flags)]
     return flags
 
@@ -28343,6 +28351,8 @@ async def _form_posts_read_with(job_id: str, rows: list[Any], total: Any, known:
 FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, and count is the rows it kept from "
                                 "before the cancel (partial_rows): not the whole result, and its other flags, marked "
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
+FLAG_NOTES[PATTERN_TIMEOUT] = ("pattern_timeout: count is the rows this analysis kept, and its other flags, marked partial, count "
+                               "those rows only. " + PATTERN_NOTE.partition(": ")[2])
 FLAG_NOTES["nothing_read"] = (
     "nothing_read: this analysis finished with 0 rows because what it reads is there and could not be read, or only in part "
     "(or for a reason this server does not know): what it would have shown is not known, so do not report it as absent. "
@@ -28577,9 +28587,18 @@ async def _why_no_result(job_id: str, exc: CdexpApiError) -> str:
     return text
 
 
+def _pattern_stopped(job: Any) -> bool:
+    return isinstance(job, dict) and job.get("status") == "error" and job.get("error_code") == PATTERN_TIMEOUT
+
+
+def _partial_note(job: Any) -> str:
+    return PATTERN_NOTE if _pattern_stopped(job) else PARTIAL_NOTE
+
+
 def _partial(job: Any) -> bool:
-    """Whether a job is a cancelled analysis that kept rows (cdexp 2f07dd5's partial_rows)."""
-    return isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") == "cancelled" \
+    """Whether a job is an analysis that kept rows (cdexp 2f07dd5's partial_rows) and was cancelled, or stopped for its
+    regular expression."""
+    return isinstance(job, dict) and job.get("kind") == "analysis" and (job.get("status") == "cancelled" or _pattern_stopped(job)) \
         and isinstance(job.get("partial_rows"), int) and not isinstance(job["partial_rows"], bool) \
         and job["partial_rows"] >= 0
 
@@ -28773,6 +28792,9 @@ NOT_FINISHED_READS = (". read_failures on one: that many of its reads from the d
 NOT_FINISHED_INDEX = (". index_folders on one: that many folders were not read when its volume's index was built, for want of an answer "
                       "from the disk's source: build the index again (cdexp_index_volume rebuild: true) before running it again")
 
+NOT_FINISHED_PATTERN = (". pattern_timeout on one: its search did not end, because its regular expression took too long: the same pattern "
+                        "would be stopped again, so run it with a simpler one")
+
 
 def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
     """The analyses this server started that ended without a result and that no later finished run covers: job ID, kind
@@ -28781,6 +28803,7 @@ def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
               if isinstance(job, dict) and job.get("kind") == "analysis"]
     return [{"job_id": f"{generation}-{job.get('id')}", "kind": job.get("analysis"),
              "status": job["status"] if job.get("status") in ("error", "cancelled") else "unknown",
+             **({PATTERN_TIMEOUT: True} if _pattern_stopped(job) else {}),
              **({"read_failures": failed} if (failed := _count(job.get("read_failures"))) else {}),
              **({"index_folders": short} if (short := _source_failures(job.get("source_failures")).get("index_folders")) else {})}
             for job in listed if job.get("status") not in ("done", "running") and not (_partial(job) and job["partial_rows"])
@@ -28951,7 +28974,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     if ended := _not_finished(jobs, generation):
         out.update(not_finished=ended, not_finished_note=NOT_FINISHED_NOTE + (
             NOT_FINISHED_READS if any("read_failures" in job for job in ended) else "") + (
-            NOT_FINISHED_INDEX if any("index_folders" in job for job in ended) else ""))
+            NOT_FINISHED_INDEX if any("index_folders" in job for job in ended) else "") + (
+            NOT_FINISHED_PATTERN if any(PATTERN_TIMEOUT in job for job in ended) else ""))
     offered = await _offered_not_run()  # round 38, item 1
     if offered:
         out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE + (
@@ -30278,6 +30302,8 @@ async def cdexp_job_results(
     if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
         failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
+    elif isinstance(page.get("summary"), dict) and page["summary"].get(PATTERN_TIMEOUT) is True:
+        failures = {"partial_rows": total, "partial_note": PATTERN_NOTE, **failures}
     if offset == 0 and not rows_from:  # complete-lists runs (2026-11-04), item 1: first on the first page
         place = (_runs.get(str(job_id)) or (None, None))[:2]
         forte = page.get("analysis") == "mail" and await _forte_read(*place)  # round r1212, item 9
@@ -33256,7 +33282,7 @@ async def cdexp_job_result_text(
     blind = _hide_sources() and (job if job is not None else await _job(job_id)).get("analysis") == "check-image"
     job = job or {}
     # cdexp 2f07dd5: a cancelled job's text is of the rows it kept, said first.
-    partial = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE} \
+    partial = {"partial_rows": job["partial_rows"], "partial_note": _partial_note(job)} \
         if _partial(job) and await _declared(ANALYSIS_PARTIAL_FEATURE) else {}
     partial = {**partial, **await _no_rows_text(job)}
     # Security review, acf_f55851ed: a page can start, or end, inside a part's name that has line breaks in it. So a blind
