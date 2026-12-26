@@ -111,3 +111,30 @@ async def test_a_source_that_stops_answering_is_said_first_and_logged(call, cdex
         end = json.loads(log.read_text().splitlines()[-1])
         assert (end["record"], end["files"], end["not_exported"]) == ("end", len(read), len(missing))
         assert end["source_failures"] == {"reads": 1, "files": 1, **ended, "paths": ["/f3.txt"]}
+
+
+@pytest.mark.parametrize("how", ["one member", "gone"])
+async def test_an_archives_member_that_was_not_read_is_said_on_every_page(call, cdexp_env, quick, how):
+    """check-archive's status "not read" (cdexp gives it only where its source did not answer): the job, each page of its
+    results, one filtered to other members too, and cdexp_flagged say so, not that member's row alone."""
+    if srv.SOURCE_FAILURES_FEATURE not in (await srv._features() or []):
+        pytest.skip("this cdexp does not say what its source did not give")
+    disk = "arch" + how[:3]
+    subprocess.run([str(CDEXP), "add", disk, quick.url], env=cdexp_env, check=True, capture_output=True)
+    await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=60)
+    if how == "gone":
+        quick.last = quick.at[3] + MIDDLE
+    else:
+        quick.bad = [(quick.at[3] + MIDDLE, quick.at[3] + MIDDLE + 512)]
+    started = await call("cdexp_run_analysis", disk=disk, volume="0", kind="check-archive", wait_seconds=60)
+    job_id = started["job"]["id"]
+    whole = await call("cdexp_job_results", job_id=job_id)
+    others = await call("cdexp_job_results", job_id=job_id, where={"status": {"not_in": ["not read"]}})
+    unread = [row["path"] for row in whole["rows"] if row["status"] == "not read"]
+    # A source that is gone ends the run: no row at all then for the member that was being read, or for those after it.
+    assert (unread, len(whole["rows"])) == (([], 3) if how == "gone" else (["/f3.txt"], 8)), whole["rows"]
+    assert others["rows"] and "not read" not in {row["status"] for row in others["rows"]}
+    for said in (started, whole, others):
+        assert said["source_failures"]["paths"][0] == "/f3.txt" and said["source_failures"].get("ended_early", False) == (how == "gone")
+        assert said["source_failures_note"].startswith("source_failures: INCOMPLETE")
+    assert any(f["flag"] == "source_failures" and f.get("job_id", job_id) == job_id for f in (await call("cdexp_flagged"))["flagged"])
