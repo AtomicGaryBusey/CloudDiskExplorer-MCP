@@ -40,8 +40,10 @@ class Source:
             def log_message(self, *args):
                 pass
 
-            def answer(self, status, data=b"", length=None):
+            def answer(self, status, data=b"", length=None, first=None):
                 self.send_response(status)
+                if first is not None:  # RFC 9110: a 206 names its range, and cdexp refuses one that does not
+                    self.send_header("Content-Range", f"bytes {first}-{first + len(data) - 1}/{len(source.data)}")
                 self.send_header("Content-Length", str(len(data) if length is None else length))
                 self.send_header("ETag", '"one"')
                 self.end_headers()
@@ -56,7 +58,7 @@ class Source:
                 if source.gone or any(first < end and start <= last for start, end in source.bad):
                     self.answer(503)
                 else:
-                    self.answer(206, source.data[first:last + 1])
+                    self.answer(206, source.data[first:last + 1], first=first)
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
