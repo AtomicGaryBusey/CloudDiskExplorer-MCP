@@ -2577,6 +2577,7 @@ def _scrubber_full(secrets: dict[tuple[str, str], tuple[str, str]],
             items += [(re.escape(n), n.casefold(), None) for n in sorted(names, key=len, reverse=True) if given.match(n)]
             items += sets
         items += [i for i, f in zip(literal, ordered) if not _URL_HOST.match(f)]
+        items += [(src, need, SECRET_SOURCE.format(ref=ref)) for ref, url in secrets.values() for src, need in _cut_signatures(url)]
         stem_spellings = {other: families for stem, families in stems.items()
                           for other in (stem, unquote(stem), quote(unquote(stem), safe=":/?&=@+#"),
                                         json.dumps(stem)[1:-1])}
@@ -2693,6 +2694,29 @@ _URL_HOST = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://([^/?#\s]+)")
 # start scanned the run to its end); a scheme is at most 32 characters, so each start scans at most that far.
 _URL_TOKEN = r"[a-z][a-z0-9+.\-]{{0,31}}://(?:[^\s'\"<>()\[\]{{}}/@]*@)?{host}(?::[0-9]*)?(?:[/?#][^\s'\"<>()\[\]{{}}]*)?"
 _URL_QUERY = r"(?:\?[^\s'\"<>()\[\]{}=]*=[^\s'\"<>()\[\]{}]*)?"
+# The start of a secret URL's signature, where a message cut it: so many characters of it after its parameter's name, or
+# standing alone. Of a signature only (SAS sig, X-Amz-Signature, X-Goog-Signature): any other value can begin with a word, or
+# as every value of its kind does (an AWS session token), and would hide evidence.
+SIGNATURE_AFTER_NAME, SIGNATURE_ALONE, SIGNATURE_MIN = 6, 12, 16
+_SIGNATURE_NAME = re.compile(r"(?i)sig|(?:.*[-_])?signature")
+_SIGNATURE_REST = r"[^\s'\"<>()\[\]{}&,;]*"
+
+
+def _cut_signatures(url: str) -> list[tuple[str, str]]:
+    """(regex, the folded literal it needs) for the start of each signature in a secret URL's query, as written, decoded and
+    in JSON."""
+    out = []
+    for piece in urlsplit(url).query.split("&"):
+        key, _, value = piece.partition("=")
+        if not _SIGNATURE_NAME.fullmatch(key) or len(value) < SIGNATURE_MIN:
+            continue
+        for spelled in dict.fromkeys(f for v in (value, unquote(value)) for f in (v, v.replace("/", "\\/"))):
+            named, alone = f"{key}={spelled[:SIGNATURE_AFTER_NAME]}", spelled[:SIGNATURE_ALONE]
+            out += [(f"(?<={re.escape(key)}=)" + re.escape(spelled[:SIGNATURE_AFTER_NAME]) + _SIGNATURE_REST, named.casefold()),
+                    (re.escape(alone) + _SIGNATURE_REST, alone.casefold())]
+    return out
+
+
 SCRUB_PATTERN_CACHE = 256  # restricted patterns kept per _ScrubPattern
 TURKISH_I = "\u0130\u0131"
 
