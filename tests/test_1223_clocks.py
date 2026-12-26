@@ -96,7 +96,9 @@ def _posts(monkeypatch, lacking=()):
     return posts
 
 
-KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
+NEEDS = {**dict.fromkeys(("execution", "explorer", "jumplists", "launched", "shellbags", "tasks"), "registry-clock-corrected"),
+         "srum": "srum-clock-corrected"}  # cdexp ffa1f4b8
+KINDS = tuple(NEEDS)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -110,8 +112,8 @@ async def test_the_registrys_kinds_take_clock_corrected(call, monkeypatch, kind)
 
 @pytest.mark.parametrize("kind", KINDS)
 async def test_an_older_cdexp_is_not_sent_clock_corrected(call, monkeypatch, kind):
-    posts = _posts(monkeypatch, lacking=("registry-clock-corrected",))
-    with pytest.raises(ToolFailed, match="registry-clock-corrected"):
+    posts = _posts(monkeypatch, lacking=(NEEDS[kind],))
+    with pytest.raises(ToolFailed, match=NEEDS[kind]):
         await call("cdexp_run_analysis", disk="pc", volume="2", kind=kind, options={"clock_corrected": True})
     assert posts == []
 
@@ -142,7 +144,7 @@ def test_the_help_names_the_times_cdexp_judges(kind, times):
     assert srv.re.split(r", | and ", listed) == times
 
 
-@pytest.mark.parametrize("kind", ["lnk", *srv.CLOCK_REGISTRY_KINDS])
+@pytest.mark.parametrize("kind", ["lnk", "srum", *srv.CLOCK_REGISTRY_KINDS])
 async def test_a_default_page_shows_the_corrected_times_asked_for(call, monkeypatch, kind):
     default = {k: "x" for k in srv.COLUMNS_DEFAULT.get(kind, ("path",))}
     row = {**default, "other": "x", "time_corrected": E, "clock_note": "a note", "time_estimated": None}
@@ -166,8 +168,14 @@ async def test_a_default_page_shows_the_corrected_times_asked_for(call, monkeypa
 
 
 def test_the_clock_jobs_note_names_every_kind_and_tool():
-    for word in (*srv.CLOCK_KINDS, *srv.CLOCK_TOOLS.values(), "registry-clock-corrected"):
+    for word in (*srv.CLOCK_KINDS, *srv.CLOCK_TOOLS.values(), "registry-clock-corrected", "srum-clock-corrected"):
         assert word in srv.CLOCK_WINDOWS_NOTE
+
+
+def test_srums_help_says_what_its_corrected_time_does_not_cover():
+    text = srv.ANALYSIS_HELP["srum"]
+    assert "srum-clock-corrected" in text and "clock_note for time and connected_since" in text and "within that hour" in text
+    assert srv._covered({"disk": "pc", "volume": "2", "kind": "srum", "options": {}}, [("pc", "2", "srum", {"clock_corrected": True})])
 
 
 # -- registry-clock-corrected: usb, accounts, network and system ------------------------------------------------------

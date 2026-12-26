@@ -256,7 +256,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "reiserfs-deleted": frozenset({"hash"}),
     "burns": frozenset(),
     # Parity with cdexp REST (2026-11-03): cdexp's gui/analysis.py KINDS and _options, the read-only options.
-    "srum": frozenset({"path", "tables"}),
+    "srum": frozenset({"path", "tables", "clock_corrected"}),
     "tasks": frozenset({"clock_corrected"}),
     "tcc": frozenset(),
     "biome": frozenset({"streams"}),
@@ -7400,7 +7400,7 @@ COVERING_EXTRAS: dict[str, frozenset[str]] = {
     "contents_info": frozenset({"recycle-bin"}), "search_once": frozenset({"browser-history"}),
     # cdexp 22eb63a0: columns beside the recorded times, on the same rows
     "clock_corrected": frozenset({"evtx", "prefetch", "journal", "browser-history", "lnk", "execution", "explorer",
-                                  "jumplists", "launched", "shellbags", "tasks"}),
+                                  "jumplists", "launched", "shellbags", "tasks", "srum"}),
     "check_times": frozenset({"clock-changes"}),  # answers beside the same rows
     # cdexp f144a2aa: visits_once leaves out only same_as copies, each of a row it keeps
     "visits_once": frozenset({"browser-history"}),
@@ -18002,6 +18002,7 @@ CONFIRM_INSIDE_OPTIONS = ("confirm_cost goes beside options, as cdexp_run_analys
 CLOCK_CORRECTED_EP_FEATURE = "clock-corrected-evtx-prefetch"
 CLOCK_CORRECTED_JL_FEATURE = "clock-corrected-journal-lnk"
 CLOCK_CORRECTED_REG_FEATURE = "registry-clock-corrected"  # cdexp f4384b0b: these kinds, and the tools of CLOCK_TOOLS
+CLOCK_CORRECTED_SRUM_FEATURE = "srum-clock-corrected"  # cdexp ffa1f4b8
 CLOCK_REGISTRY_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
 TEXT_LOGS_ADDRESS_FEATURE = "text-logs-address"
 R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "1e04b1d5"),
@@ -18035,6 +18036,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("journal", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
                  ("lnk", "clock_corrected"): (CLOCK_CORRECTED_JL_FEATURE, "a6da1186"),
                  **{(k, "clock_corrected"): (CLOCK_CORRECTED_REG_FEATURE, "f4384b0b") for k in CLOCK_REGISTRY_KINDS},
+                 ("srum", "clock_corrected"): (CLOCK_CORRECTED_SRUM_FEATURE, "ffa1f4b8"),
                  ("evtx", "ranges"): ("evtx-ranges", "34c8bc8"),
                  # an older cdexp ignores them and reads and hashes the whole image
                  **{("check-image", k): ("check-image-sample", "b41819e0") for k in ("sample", "seed", "resume")}}
@@ -18176,7 +18178,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "unified-log": frozenset({"fast"}), "xfs-deleted": frozenset({"no_hash"}), "xfs-log": frozenset({"no_hash"}),
     "grep": frozenset({"ignore_case"}), "nonzero-map": frozenset({"live"}),
     "systemd-journal": frozenset({"fields"}),
-    **{k: frozenset({"clock_corrected"}) for k in CLOCK_REGISTRY_KINDS},
+    **{k: frozenset({"clock_corrected"}) for k in (*CLOCK_REGISTRY_KINDS, "srum")},
 }
 BOOLEAN_MORE = {("check-archive", "all"): " (false: the txt report lists only members that do not check out)",
                 ("doc-meta", "recovered"): " (here a boolean, not a job ID as in cdexp_search_bytes and cdexp_owner)"}
@@ -25245,7 +25247,7 @@ CLOCK_WINDOWS_NOTE = ("clock_verdicts (cdexp 626b3975+): cdexp's own verdict per
                       "holds the two cannot be told apart, so a step there stays in unlogged_clock_steps. On NTFS, timeline and "
                       "browser-history, and with this cdexp's clock-corrected-evtx-prefetch evtx and prefetch, its "
                       "registry-clock-corrected execution, explorer, jumplists, launched, shellbags and tasks, and its "
-                      "clock-corrected-journal-lnk journal and lnk, take "
+                      "clock-corrected-journal-lnk journal and lnk, its srum-clock-corrected srum, take "
                       "options clock_corrected: true for each affected time corrected beside it (time_corrected); so do "
                       "cdexp_usb, cdexp_accounts, cdexp_network and cdexp_system, as their own argument (clock_times). For any other time "
                       "this Windows wrote that you report (a registry key's, a file's), clock-changes with check_times: "
@@ -25388,8 +25390,8 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
 CLOCK_KINDS = {"browser-history": "browser-clock-corrected", "evtx": "clock-corrected-evtx-prefetch",
                "prefetch": "clock-corrected-evtx-prefetch", "timeline": "clock-corrected",
                "journal": "clock-corrected-journal-lnk", "lnk": "clock-corrected-journal-lnk",
-               **dict.fromkeys(CLOCK_REGISTRY_KINDS, CLOCK_CORRECTED_REG_FEATURE)}
-CLOCK_CALLS_SHOWN = 12  # one for each kind
+               "srum": CLOCK_CORRECTED_SRUM_FEATURE, **dict.fromkeys(CLOCK_REGISTRY_KINDS, CLOCK_CORRECTED_REG_FEATURE)}
+CLOCK_CALLS_SHOWN = 13  # one for each kind
 _clock_affected: dict[tuple[Any, Any, Any], None] = {}  # (generation, disk, volume) with a large clock change
 CLOCK_CALLS_NOTE = ("clock_corrected_calls: analyses of this volume run without clock_corrected, though its clock was changed "
                     "by a large step (affected_windows on the clock-changes job): each call is the same run with "
@@ -33882,6 +33884,10 @@ for _kind, _keys, _more in (  # cdexp f4384b0b: the times each judges, the first
         + (" (the first two columns speak of the first of these)" if " and " in _keys else "") + "." + _more))
 
 
+_help_more("srum", (  # cdexp ffa1f4b8
+    "clock_corrected: bool (feature srum-clock-corrected, cdexp ffa1f4b8+, refused without it; NTFS): beside the recorded times, "
+    "time_corrected and time_estimated (an estimate, never a corrected time) of time, and clock_note for time and connected_since. A row "
+    "adds up what was used before its time: where the clock was changed within that hour, part of it was used on the other clock."))
 # cdexp 832936f7 and d6131f1e (round r1215's two gains): evtx's clock_corrected sentence is in EVTX_IDS_NOTE (evtx's
 # help is held under 1,300 characters).
 _help_more("prefetch", (
