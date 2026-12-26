@@ -455,6 +455,18 @@ mcp = MCPServer(name="clouddiskexplorer", instructions=INSTRUCTIONS, lifespan=li
                 version=importlib.metadata.version("clouddiskexplorer-mcp"))
 
 
+ERROR_MAX = 8000  # characters of an error: one that quotes an argument (a path of 50,000) was sent whole
+
+
+def _error_cut(text: str) -> str:
+    """An error's text, already scrubbed, with its middle left out where it is too long for a page: what failed is at its
+    start, and what to do next at its end."""
+    if len(text) <= ERROR_MAX:
+        return text
+    half = ERROR_MAX // 2
+    return f"{text[:half]} [... {len(text) - 2 * half} characters left out ...] {text[-half:]}"
+
+
 def cdexp_errors(fn):
     """cdexp's own (scrubbed) error messages become tool errors, with its code and a next step."""
 
@@ -516,14 +528,15 @@ def cdexp_errors(fn):
             if exc.code not in LEARN_SKIPPED:
                 await _learn_sources(force=True)
             others = _in_flight.get(named, 1) - 1 if named is not None else 0
-            raise ToolError(_describe(exc) + await _fat_at_note(exc, kwargs) + await _path_link_note(exc, kwargs)
-                            + _scrub(await _volume_note(exc, kwargs)) + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s",
-                                                                  were="was" if others == 1 else "were")
-                                              if exc.code in IN_FLIGHT_CODES and others > 0 else "")) from None
+            raise ToolError(_error_cut(
+                _describe(exc) + await _fat_at_note(exc, kwargs) + await _path_link_note(exc, kwargs)
+                + _scrub(await _volume_note(exc, kwargs))
+                + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s", were="was" if others == 1 else "were")
+                   if exc.code in IN_FLIGHT_CODES and others > 0 else ""))) from None
         except CdexpStartError as exc:
             raise ToolError(_scrub(f"cannot start cdexp gui: {exc}")) from None
         except ToolError as exc:  # many carry cdexp's text (a job's message, an item's error): scrubbed once more
-            raise ToolError(_scrub(str(exc))) from None
+            raise ToolError(_error_cut(_scrub(str(exc)))) from None
         finally:
             _in_tool.reset(token)
             if parse_token is not None:

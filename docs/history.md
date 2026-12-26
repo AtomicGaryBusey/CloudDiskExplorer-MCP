@@ -6998,3 +6998,6 @@ export roots) brought up to date.
   RTX ran it on Windows 11 ARM64, corrected the test's expected lists, and found that a change made before a failure was never told of: each is noted as it is made. A deliberate grant to another account (Backup Operators) goes too; a handle opened before the change still reads.
 - **A window of a CSV keeps its columns whatever is hidden in it (2026-12-25, left over from acf_c5848ad1).** cdexp_job_result_text scrubbed a CSV as plain text, so a hidden URL took the row's next cells with it, as cdexp_export_results did before. A match now ends with its cell there too: the quotes in the bytes passed over before the window are counted (`client.download`'s `passed`), as a window can start inside a quoted cell.
   Tests: tests/test_1225_pages_and_csv.py (7 mutants, all caught).
+- **An error that quotes a very long argument is cut in its middle (2026-12-25, found by a probe of long arguments).** A path of 50,000 characters came back whole in "not found", past a page. An error over `ERROR_MAX` (8,000 characters) keeps its first and last 4,000, with how many were left out, after the scrub.
+  Not changed: a find's page can be some 2% over the budget, which counts its entries and not the notes beside them.
+  Tests: tests/test_1225_long_errors.py (6 mutants, all caught).
