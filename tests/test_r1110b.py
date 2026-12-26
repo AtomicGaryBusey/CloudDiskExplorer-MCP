@@ -267,11 +267,18 @@ async def test_a_hashed_diff_over_a_large_side_is_refused_with_an_estimate(monke
     ({("a", "1"): 8 * GIB, ("b", "1"): 8 * GIB}, {"other_disk": "b", "other_volume": "1"}, "remote"),  # no hash
     ({("a", "1"): 8 * GIB, ("b", "1"): 8 * GIB}, {"other_disk": "b", "other_volume": "1", "hash": True}, "local"),
     ({("a", "1"): 2 * GIB, ("b", "1"): 3 * GIB}, {"other_disk": "b", "other_volume": "1", "hash": True}, "remote"),
-    ({("a", "1"): 8 * GIB}, {"other_disk": "b", "other_volume": "1", "hash": True}, "remote"),  # a size not known
+    ({("a", "1"): 8 * GIB}, {"other_disk": "b", "other_volume": "1", "hash": True}, "local"),  # a size not known
 ])
 async def test_a_diff_starts_where_it_is_not_large_or_not_hashed(monkeypatch, sizes, options, place):
     _diff_place(monkeypatch, sizes, place)
     assert await srv._too_costly("a", "1", "diff", options) is None
+
+
+async def test_a_hashed_diff_with_a_size_not_known_is_refused(monkeypatch):
+    """It started until 2026-12-26 (security review, acf_920e6326)."""
+    _diff_place(monkeypatch, {("a", "1"): 8 * GIB})
+    refused = await srv._too_costly("a", "1", "diff", {"other_disk": "b", "other_volume": "1", "hash": True})
+    assert "gives no size for a side's volume" in refused
 
 
 async def test_one_side_read_over_a_network_is_enough(monkeypatch):
