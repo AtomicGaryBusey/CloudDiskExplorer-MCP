@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import os
 import sqlite3
-import sys
 from pathlib import Path
 from typing import Callable
+
+from . import privateroot
 
 STATE_ENV = "CDEXP_MCP_STATE_DIR"
 RECORD = "job-numbers.sqlite"
@@ -24,21 +25,16 @@ class NumbersError(RuntimeError):
 
 
 def folder() -> Path:
-    """$CDEXP_MCP_STATE_DIR, else a folder of this account: where a program's own data goes, but on Windows, where a packaged
-    app (MSIX) can be given an AppData of its own, and a server started by one would keep another record (RTX)."""
+    """$CDEXP_MCP_STATE_DIR, else one directly in the account's home. Not where a program's data goes on each system: on Windows a
+    packaged app (MSIX) can be given an AppData of its own, and a server started by one would keep another record (RTX); on
+    Linux the folders above it are often writable by a group, as a umask of 0002 makes them, which reserve() refuses."""
     configured = os.environ.get(STATE_ENV)
     if configured:
         path = Path(configured).expanduser()
         if not path.is_absolute():  # it would be another record for each folder that a server is started in
             raise NumbersError(f"{STATE_ENV} is not an absolute path")
         return path
-    if sys.platform == "win32":
-        return Path.home() / ".clouddiskexplorer-mcp"
-    if sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
-    return base / "clouddiskexplorer-mcp"
+    return Path.home().resolve() / ".clouddiskexplorer-mcp"  # some systems' /home is a link, and reserve() refuses links
 
 
 def reserve(first: Callable[[], int], room: int) -> tuple[int, int]:
@@ -46,7 +42,10 @@ def reserve(first: Callable[[], int], room: int) -> tuple[int, int]:
     block reserved where that is higher, as after the clock was set back. NumbersError where it cannot be recorded."""
     try:
         where = folder()
-        where.mkdir(mode=0o700, parents=True, exist_ok=True)
+        where.mkdir(mode=0o700, exist_ok=True)
+        # Another account that could change the record could have a block given out again, or hold its lock. mkdir makes a new
+        # folder private, and says nothing of one that is there (ASUS).
+        privateroot.check(where, [RECORD])
         record = sqlite3.connect(where / RECORD, timeout=WAIT_SECONDS, isolation_level=None)
         try:
             record.execute("PRAGMA fullfsync = ON")  # macOS: on the disk itself before the numbers are used
@@ -59,6 +58,8 @@ def reserve(first: Callable[[], int], room: int) -> tuple[int, int]:
             record.execute("COMMIT")
         finally:
             record.close()  # without a COMMIT, nothing is kept
+    except privateroot.NotPrivate as exc:
+        raise NumbersError(f"the record of job numbers must be where no other account can change it: {exc}") from None
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
         if isinstance(exc, NumbersError):
             raise

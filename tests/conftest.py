@@ -6,7 +6,6 @@ elsewhere, as cdexp's own GUI sweep (tests/gui/sweep.py) does.
 
 from __future__ import annotations
 
-import atexit
 import gzip
 import io
 import json
@@ -43,9 +42,6 @@ CDEXP = Path(os.environ.get("CDEXP_MCP_CDEXP")
 CDEXP_SRC = Path(_PIN_SRC).expanduser() if _PIN_SRC else CDEXP.parents[2]
 CDEXP_PYTHON = Path(os.environ.get("CDEXP_TEST_CDEXP_PYTHON")
                     or CDEXP.parent / ("python.exe" if sys.platform == "win32" else "python")).expanduser()
-# The servers that the tests start reserve their job numbers here, not in this account's own record.
-os.environ["CDEXP_MCP_STATE_DIR"] = tempfile.mkdtemp(prefix="cdexp-mcp-state-")
-atexit.register(shutil.rmtree, os.environ["CDEXP_MCP_STATE_DIR"], ignore_errors=True)
 FIXTURES = Path(os.environ.get("CDEXP_FIXTURES", CDEXP_SRC / "tests" / "fixtures")).expanduser()
 
 
@@ -270,6 +266,12 @@ def cdexp_wrapper(folder: Path, script: str) -> str:
         wrapper.write_text(f"#!{CDEXP_PYTHON.absolute()} -I\n{script}", encoding="utf-8")
         wrapper.chmod(0o700)
     return str(wrapper)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _job_numbers_folder(tmp_path_factory):
+    """The servers that the tests start reserve their job numbers here, not in this account's own record."""
+    os.environ["CDEXP_MCP_STATE_DIR"] = str(tmp_path_factory.mktemp("job-numbers"))
 
 
 @pytest.fixture(scope="session")
