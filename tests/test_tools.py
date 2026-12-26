@@ -840,7 +840,7 @@ async def test_open_inner_warns_when_nothing_inside_is_recognised(call, monkeypa
     monkeypatch.setattr(srv.client, "post", raw)
     monkeypatch.setattr(srv, "_features", features)
     opened = await call("cdexp_open_inner", disk="case", volume="0", path="/VM.vmdk")
-    assert "no volume has a recognised filesystem" in opened["warning"]
+    assert "no volume has a recognised filesystem" in opened["warning"] and "locked_note" not in opened
 
 
 async def test_close_inner_never_removes_a_saved_disk(call):

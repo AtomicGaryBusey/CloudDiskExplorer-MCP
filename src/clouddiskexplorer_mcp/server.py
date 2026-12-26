@@ -1114,6 +1114,9 @@ def _source_waiting_note(retry_after: Any = None) -> str:
 AFF4_CERTIFICATE_NOTE = ("one that a certificate's private key opens (an AFF4 container's key bags, an Apple image "
                          "encrypted to a certificate, FTK Imager's AD encryption) takes method image_keyfile, the "
                          "key's 1Password reference stored base64")
+INNER_LOCKED_NOTE = ("locked_volumes: cdexp knows what these are, and they are encrypted (an archive's list of files can be too): "
+                     "nothing in them can be read yet. cdexp_unlock on this disk takes the password's or key's 1Password reference, "
+                     "and a person approves it. Without it, report that they are there and could not be read")
 IMAGE_LOCKED_NOTE = ("the whole image is encrypted (an Apple disk image, a LUKS-encrypted qcow2, or an encrypted AFF4 "
                      "container): unlock it with cdexp_unlock, volume \"image\" and method image_password, with the "
                      "password's 1Password reference (a person approves it; a LUKS image or an AFF4 container takes a "
@@ -1314,6 +1317,9 @@ def _job_out(job: Any, generation: int) -> Any:
             job["source_trying_note"] = JOB_TRYING_NOTE
         if job.get("kind") == "index":
             job.update(_index_seen(job))
+        if job.get("analysis") == "check-archive" and job.get("status") == "error" \
+                and _ARCHIVE_LIST_ENCRYPTED.search(str(job.get("message"))):
+            job["encrypted_note"] = ARCHIVE_LIST_ENCRYPTED_NOTE
         if job["id"] in _ranges_jobs:  # backlog item 24
             job["server_check"] = RANGES_JOB_NOTE
     return job
@@ -4446,6 +4452,17 @@ ARCHIVE_ENCRYPTED_NOTE = ("members unchecked as encrypted were not read. For a z
                           "cdexp_unlock (method password, a 1Password reference) on the archive opened as a disk (one "
                           "stored as a file inside a volume: cdexp_open_inner first), then check-archive on that disk, "
                           "without path")
+
+
+# An archive whose list of files is encrypted too (7z -mhe, RAR -hp, PKWARE's zip): a check-archive of it as a file ends in an
+# error that says to unlock "the volume", with cdexp's own command. The volume that holds the archive is not the one meant.
+_ARCHIVE_LIST_ENCRYPTED = re.compile(r"\((?:the file list is encrypted|the RAR headers are encrypted) \([^()]*\): unlock the volume with its password "
+                                     r"\(cdexp unlock -v VOLUME[^()]*\)\)\Z")
+ARCHIVE_LIST_ENCRYPTED_NOTE = ("the archive's list of files is itself encrypted: not even its names can be read without the password. "
+                               "It is the archive that has to be unlocked, not the volume that holds it: open it as a disk "
+                               "(cdexp_open_inner), then cdexp_unlock on that disk (method password, a 1Password reference; a person "
+                               "approves it), then check-archive on that disk, without path. Without the password, report that the "
+                               "archive is there and could not be read")
 
 
 def _archive_encrypted(analysis: Any, rows: list[Any]) -> dict[str, str]:
@@ -16521,7 +16538,10 @@ async def cdexp_open_inner(
     if "description" in opened:
         result["description"] = _source(opened.get("name"), opened["description"])
     volumes = opened.get("volumes") or []
-    if volumes and not any(v.get("fs_type") for v in volumes):
+    locked = [v.get("label") for v in volumes if v.get("locked") is True]
+    if locked:
+        result["locked_volumes"], result["locked_note"] = locked, INNER_LOCKED_NOTE
+    elif volumes and not any(v.get("fs_type") for v in volumes):
         # cdexp 6e4f1ed and later refuse, with a named reason, the image formats they know they cannot read
         # (ESXi delta VMDKs, encrypted qcow2, qcow v1, VDI differencing); anything else unknown is still read as a raw
         # disk.

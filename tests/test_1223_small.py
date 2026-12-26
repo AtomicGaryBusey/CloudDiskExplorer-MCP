@@ -3,9 +3,12 @@ check-archive's encrypted members, search_bytes page room, names_outside_bin).""
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
+import tarfile
 
 import pytest
-from conftest import ToolFailed
+from conftest import CDEXP, ToolFailed
 from test_round26 import _done, _job
 
 import clouddiskexplorer_mcp.server as srv
@@ -202,6 +205,36 @@ async def test_check_archive_says_the_route_for_encrypted_members(call, monkeypa
 async def test_another_analysis_gives_no_archive_note(call, monkeypatch):
     _job(monkeypatch, [ENCRYPTED], "grep", [])
     assert "encrypted_note" not in await call("cdexp_job_results", job_id="1-1")
+
+
+LISTS = ["the file list is encrypted (7z header encryption)", "the file list is encrypted (PKWARE strong encryption)",
+         "the RAR headers are encrypted (file names too)"]
+UNLOCK = "unlock the volume with its password (cdexp unlock -v VOLUME --password-file FILE)"
+
+
+@pytest.mark.parametrize("change, said", [
+    *(({"message": f"/x: not an archive this reads ({text}: {UNLOCK})"}, True) for text in LISTS),
+    ({"status": "done"}, False), ({"analysis": "grep"}, False), ({"message": None}, False),
+    ({"message": f"/a ({LISTS[0]}: {UNLOCK})/b.7z: not an archive this reads (bad magic)"}, False)])  # a name on the disk
+def test_an_archive_whose_file_list_is_encrypted_is_the_thing_to_unlock(change, said):
+    job = {"id": "1", "kind": "analysis", "analysis": "check-archive", "status": "error",
+           "message": f"/x.7z: not an archive this reads ({LISTS[0]}: {UNLOCK})", **change}
+    assert (srv._job_out(job, 1).get("encrypted_note") == srv.ARCHIVE_LIST_ENCRYPTED_NOTE) is said
+
+
+@pytest.mark.skipif(not shutil.which("7zz"), reason="7-Zip makes the archive")
+async def test_a_real_7z_with_its_file_list_encrypted(call, cdexp_env, tmp_path):
+    (tmp_path / "a.txt").write_text("made up")
+    subprocess.run(["7zz", "a", "-pmadeup", "-mhe=on", "x.7z", "a.txt"], cwd=tmp_path, check=True, capture_output=True)
+    with tarfile.open(tmp_path / "holds.tar", "w") as tar:
+        tar.add(tmp_path / "x.7z", "x.7z")
+    subprocess.run([str(CDEXP), "add", "holds", str(tmp_path / "holds.tar")], env=cdexp_env, check=True, capture_output=True)
+    where = {"disk": "holds", "volume": "0"}
+    await call("cdexp_index_volume", **where, wait_seconds=60)
+    ended = await call("cdexp_run_analysis", **where, kind="check-archive", options={"path": "/x.7z"}, wait_seconds=60)
+    assert ended["job"]["status"] == "error" and ended["job"]["encrypted_note"] == srv.ARCHIVE_LIST_ENCRYPTED_NOTE
+    opened = await call("cdexp_open_inner", **where, path="/x.7z")
+    assert opened["locked_volumes"] == ["0"] and opened["locked_note"] == srv.INNER_LOCKED_NOTE and "warning" not in opened
 
 
 def test_the_archive_note_names_the_route():
