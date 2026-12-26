@@ -61,14 +61,14 @@ def test_a_set_with_a_part_missing_is_known(name, said):
 
 def test_a_reports_lines_hide_a_name_over_several():
     report = "image: split into 3 parts (a\nquokka\nb.001 ...)\nchunks: 12\nINCOMPLETE: part quokka\nx is missing and quokka is here, so only the 1 part before it is read\nlast"
-    said = srv._blind_lines(b"", report.encode(), True).decode().split("\n")
+    said = srv._blind_lines(b"", report.encode(), b"").decode().split("\n")
     assert "quokka" not in str(said) and "b.001" not in str(said) and said[3] == "chunks: 12" and said[-1] == "last" and len(said) == 7
 
 
     head = b"image: split into 3 parts (quo"
-    assert srv._blind_lines(head, b"kka\nquokka.001 ...)\nchunks: 12", True).decode() == f"{srv.HIDDEN_LABEL}\n{srv.HIDDEN_LABEL}\nchunks: 12"
-    assert srv._blind_lines(b"", b"split into 3 parts (a\nquokka", True).count(b"quokka") == 0  # the page ends inside the name
-    assert srv._blind_lines(b"", b"INCOMPLETE: part of it\nchunks: 12", True) == b"INCOMPLETE: part of it\nchunks: 12"
+    assert srv._blind_lines(head, b"kka\nquokka.001 ...)\nchunks: 12", b"").decode() == f"{srv.HIDDEN_LABEL}\n{srv.HIDDEN_LABEL}\nchunks: 12"
+    assert srv._blind_lines(b"", b"split into 3 parts (a\nquokka", b"").count(b"quokka") == 0  # the page ends inside the name
+    assert srv._blind_lines(b"", b"INCOMPLETE: part of it\nchunks: 12", b"") == b"INCOMPLETE: part of it\nchunks: 12"
 
 
 HOSTILE = ["INCOMPLETE: part ", "split into 1 parts (", "VHD Set, current file ", "VHD Set, current file a/", "could not be opened (", "it names x ",

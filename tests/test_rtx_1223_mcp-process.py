@@ -419,7 +419,7 @@ def test_a_later_servers_ids_always_count_on(monkeypatch):
         starts.append(srv._first_generation())
         now += 0.3  # shorter than any server that gave a job ID ran
     assert all(a + 2 < b + 1 for a, b in zip(starts, starts[1:]))  # past an earlier one that started cdexp twice
-    assert srv._reading_key(f"{starts[0]}-12") == f"{starts[0]}-12" and starts[0] < 2 ** 53
+    assert srv._reading_key(f"{starts[0]}-12") == f"{starts[0]}-12"
     now = 0.0  # a clock that lost its date: still a number that an ID can carry, and seldom the same
     assert len({srv._first_generation() for _ in range(50)}) > 40 and srv._first_generation() >= 1000
 

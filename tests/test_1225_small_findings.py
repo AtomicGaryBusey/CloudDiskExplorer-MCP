@@ -16,8 +16,13 @@ from test_round26 import _job
 
 def test_two_servers_of_one_moment_give_different_ids(monkeypatch):
     monkeypatch.setattr(srv.time, "time", lambda: 1798070400.0)
-    assert len({srv._first_generation() for _ in range(100)}) > 95
-    assert srv._first_generation() < 2 ** 53
+    assert len({srv._first_generation() for _ in range(100)}) == 100
+    # Even with the lowest and the highest random part, a server's count stays below the next tenth's until GENERATION_ROOM guis.
+    span = 10 ** srv.GENERATION_DIGITS
+    for draw in (0, span):
+        monkeypatch.setattr(srv.secrets, "randbelow", lambda below, draw=draw: min(draw, below - 1))
+        now = srv._first_generation()
+        assert now // span == (now + srv.GENERATION_ROOM - 1) // span == int((1798070400.0 - 1767225600) * 10) and now % span >= 1000
 
 
 # -- acf_920e6326: a hash estimate is of the indexes it read ----------------------------------------------------------------

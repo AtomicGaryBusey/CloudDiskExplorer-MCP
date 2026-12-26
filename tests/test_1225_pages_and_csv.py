@@ -227,3 +227,12 @@ async def test_a_window_of_a_csv_keeps_its_columns(call, monkeypatch, secret, si
     got = list(csv.reader(io.StringIO(_once(text), newline="")))
     assert [len(row) for row in got] == [4] * len(rows) and [row[3] for row in got][:-6] == [row[3] for row in rows][:-6]
     assert "keptout" not in text and "one.example" not in text and "SIGAAAA" not in text and got[1:61] == filler
+
+
+async def test_a_short_listing_that_cdexp_cut_says_so_too(monkeypatch):
+    for headers, cut in (({}, False), ({"X-Cdexp-Truncated": "0"}, False), ({"X-Cdexp-Truncated": "1"}, True)):
+        async def get(*_segments, params=None, headers=headers):
+            return [_dir("Pictures")], headers
+
+        monkeypatch.setattr(srv.client, "get", get)
+        assert await srv._picture_folders("pc", "2", "/Users/alice", "exif") == (["/Users/alice/Pictures"], cut)

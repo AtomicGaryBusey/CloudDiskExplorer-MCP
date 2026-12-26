@@ -35,8 +35,8 @@ import os
 import stat
 import sys
 import platform
-import random
 import re
+import secrets
 import signal
 import threading
 import time
@@ -4608,21 +4608,29 @@ LOST_FOLDER_NOTE = ("lost_folder_rows counts the entries here under a folder tha
                     "missing from the index: a file not found on this volume may have been there")
 
 
+LOST_FOLDER_UNCHECKED_NOTE = ("lost_folder_unchecked_rows counts the entries here under a folder whose name has that form and was not "
+                              "checked: cdexp gives it to a folder whose MFT record is damaged, but a folder on the disk can have such "
+                              "a name too. cdexp_stat on the folder tells: entry_note says so of a damaged one")
+
+
 async def _lost_folders(rows: list[Any], disk: Any, volume: Any) -> dict[str, Any]:
     """lost_folder_rows and its note, for entries under a folder whose MFT record is lost; {} without any. A folder on the
-    disk can have such a name (security review, acf_1ee04f3c), so cdexp's own note on the folder decides; one that cannot be
-    asked of, or past LOST_FOLDERS_ASKED, counts by its name."""
+    disk can have such a name (security review, acf_1ee04f3c), so cdexp's own note on the folder decides; those under one that
+    cannot be asked of, or past LOST_FOLDERS_ASKED, are counted apart, and nothing is said of what they are."""
     under = Counter(found[1] for r in rows if isinstance(r, dict) and isinstance(r.get("path"), str)
                     and (found := LOST_FOLDER.match(r["path"])))
+    lost = 0
     for folder in list(under)[:LOST_FOLDERS_ASKED]:
         try:
             entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": folder})
-            if not str(entry.get("entry_note") or "").startswith(LOST_FOLDER_MARK):
-                del under[folder]
-        except Exception:  # noqa: BLE001 - not known: the note is given
+            if str(entry.get("entry_note") or "").startswith(LOST_FOLDER_MARK):
+                lost += under[folder]
+            del under[folder]
+        except Exception:  # noqa: BLE001 - not known: it stays among the unchecked
             continue
-    n = sum(under.values())
-    return {"lost_folder_rows": n, "lost_folder_note": LOST_FOLDER_NOTE} if n else {}
+    unchecked = sum(under.values())
+    return {**({"lost_folder_rows": lost, "lost_folder_note": LOST_FOLDER_NOTE} if lost else {}),
+            **({"lost_folder_unchecked_rows": unchecked, "lost_folder_unchecked_note": LOST_FOLDER_UNCHECKED_NOTE} if unchecked else {})}
 
 
 async def _exfat_unchecked(rows: list[Any], disk: Any, volume: Any) -> dict[str, Any]:
@@ -8715,7 +8723,8 @@ async def cdexp_find(
         result["past_end_note"] = FIND_PAST_END_NOTE.format(offset=offset, n=len(rows))
     if rows_as == "names":
         asked = rows[offset:] if limit == FIND_DEFAULT else rows[offset:offset + limit]
-        by_name, taken = _names_by_folder(asked, PAGE_BUDGET - _sent_bytes(result) - FIND_NAMES_ROOM - len(LOST_FOLDER_NOTE))
+        by_name, taken = _names_by_folder(asked, PAGE_BUDGET - _sent_bytes(result) - FIND_NAMES_ROOM - len(LOST_FOLDER_NOTE)
+                                          - len(LOST_FOLDER_UNCHECKED_NOTE) - 80)
         end = offset + taken
         return {**result, **await _lost_folders(asked[:taken], disk, volume),
                 **({"stopped": "page_budget"} if taken < len(asked) else {}), "offset": offset,
@@ -13521,6 +13530,7 @@ async def cdexp_hash_files(
                             **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {}),
                             **({"never_read_note": NEVER_READ_NOTE} if nevers else {}),
                             **({"data_errors_note": DATA_ERRORS_NOTE} if wrongs else {}),
+                            "data_is_note": HASHED_NOTHING_NOTE,  # its data may be nothing but zeros (acf_4edf5a97)
                             **_damage_notes([passes])}) \
                 > PAGE_BUDGET:
             break
@@ -21415,9 +21425,9 @@ async def _picture_folders(disk: str, volume: str, paths: Any, kind: str) -> tup
 
 async def _live_folders(disk: str, volume: str, path: str) -> tuple[set[Any], bool]:
     """The live folders in a folder, and whether its listing was cut."""
-    rows, _ = await client.get("disks", disk, "volumes", volume, "ls", params={"path": path, "limit": PICTURE_ENTRIES})
+    rows, headers = await client.get("disks", disk, "volumes", volume, "ls", params={"path": path, "limit": PICTURE_ENTRIES})
     return ({r.get("name") for r in rows if isinstance(r, dict) and r.get("kind") == "dir" and not r.get("deleted")},
-            len(rows) >= PICTURE_ENTRIES)
+            len(rows) >= PICTURE_ENTRIES or headers.get("X-Cdexp-Truncated") not in (None, "0"))
 
 
 def _wide_paths_words(disk: str, volume: str, kind: str, options: dict[str, Any], refusal: str,
@@ -33227,9 +33237,14 @@ async def cdexp_job_result_text(
     partial = {"partial_rows": job["partial_rows"], "partial_note": PARTIAL_NOTE} \
         if _partial(job) and await _declared(ANALYSIS_PARTIAL_FEATURE) else {}
     partial = {**partial, **await _no_rows_text(job)}
-    back = min(offset, BLIND_BACK) if blind else 0
+    # Security review, acf_f55851ed: a page can start, or end, inside a part's name that has line breaks in it. So a blind
+    # report is read from its start, and some way past the page.
+    if blind and offset > BLIND_BACK:
+        raise ToolError(f"offset {offset}: with the disks' sources hidden, a check-image report is given as text up to byte {BLIND_BACK} only. "
+                        "Read its rows with cdexp_job_results")
+    back = offset if blind else 0
     window = _window_scrubber()  # round r1104, item 1: any report can quote cdexp's per-item errors
-    margin = window[1] if window is not None else 0
+    margin = max(window[1] if window is not None else 0, BLIND_AHEAD if blind else 0)
     before = min(offset, max(back, margin))
     wanted = max_bytes or RESULT_TEXT_DEFAULT
     # cdexp's result download has no range: the bytes before offset are read and discarded. margin bytes on each side
@@ -33247,9 +33262,6 @@ async def cdexp_job_result_text(
     passed(context)
     data, following = data[:wanted], data[wanted:]
     more = more or bool(following)
-    head = context[len(context) - back:] if back else b""
-    head_known = back == offset or b"\n" in head
-    head = head[head.rfind(b"\n") + 1:]
     full = data + following
 
     async def shown(data: bytes, more: bool) -> dict[str, Any]:
@@ -33259,9 +33271,9 @@ async def cdexp_job_result_text(
             data = data[:textutil.boundary(data, len(data), "utf-8")]  # between two characters (hunt 2, item 1)
         # Blinded first, then scrubbed (as before the window scrub): a placeholder put in first could keep a blind
         # pattern from matching (automated review of e0e61f3). The context around the piece is read as it is.
-        text = _blind_lines(head, data, head_known) if blind else data
+        text = _blind_lines(context, data, full[len(data):]) if blind else data
         if window is not None:  # in a thread: a large result's scrub is not the event loop's (C1)
-            text = await asyncio.to_thread(window[0], context, text, full[len(data):], *([quotes % 2 == 1] if by_cell else []))
+            text = await asyncio.to_thread(window[0], context[-window[1]:], text, full[len(data):], *([quotes % 2 == 1] if by_cell else []))
         out = {"_untrusted": UNTRUSTED, **partial, "format": format, "offset": offset, "bytes": len(data),
                "truncated": more,
                "next_offset": offset + len(data) if more else None, **_encode(text, base_offset=offset)}
@@ -33281,7 +33293,8 @@ async def cdexp_job_result_text(
 
 
 RESULT_TEXT_DEFAULT = 32 * 1024
-BLIND_BACK = 64 * 1024  # bytes before offset read to find where its line starts, in a blind check-image report
+BLIND_BACK = 32 << 20  # the furthest offset of a blind check-image report's text: all before it is read
+BLIND_AHEAD = 64 * 1024  # bytes read past such a page, to see where a name that it ends in ends
 # check-image's json report (indent 2): one summary field per line, "description": "...", (cut short at a page's end)
 _JSON_LABELS = re.compile(r'^(\s*"(?:description|case|case number|evidence number|examiner|notes|command)": ).*?(,?)$',
                           re.M)
@@ -33307,41 +33320,47 @@ def _blind_line(text: str) -> str:
     return _JSON_LABELS.sub(lambda m: f'{m[1]}"{HIDDEN_LABEL}"{m[2]}', _blind_image(text))
 
 
-def _blind_lines(head: bytes, data: bytes, head_known: bool) -> bytes:
-    """data (a piece of a check-image report) with each line blinded; head is the start of its first line, before the
-    piece. A first line whose start is unknown (head_known false), or that blinding changes, is shown as the label
-    placeholder alone: its part in the piece cannot be told apart from the rest. So is a last line cut short (no
-    newline) that starts a label or the image description."""
+def _blind_lines(before: bytes, data: bytes, after: bytes) -> bytes:
+    """data (a piece of a check-image report) with each line blinded; before is all of the report before it, and after some of
+    what follows. A part's name can have line breaks in it: a line inside one is shown as the label placeholder alone, wherever
+    the name began. So is a first line that data starts inside of and that blinding changes: its part in the piece cannot be
+    told apart from the rest. So is a last line cut short that starts a label or the image description."""
+    begun = before.rfind(b"\n") + 1
+    head, first = before[begun:], before.count(b"\n")
+    every = [line.decode("utf-8", "surrogateescape") for line in (before + data + after).split(b"\n")]
     lines = data.split(b"\n")
+    final = first + len(lines) - 1  # the piece's last line, which can go on in after
+    last = {end: max((i for i, line in enumerate(every) if end.search(line)), default=0) for end in (_PARTS_END, _INCOMPLETE_END)}
     out = []
     ends = None  # of a part's name with a line break in it, going on from the lines before
-    last = {end: max((i for i, line in enumerate(lines) if end.search(line.decode("utf-8", "surrogateescape"))), default=0)
-            for end in (_PARTS_END, _INCOMPLETE_END)}
-    for i, line in enumerate(lines):
-        whole = head + line if i == 0 else line
-        text = whole.decode("utf-8", "surrogateescape")
+    for i in range(final + 1):
+        line = lines[i - first] if i >= first else b""
+        text = every[i] if i < first else ((head if i == first else b"") + line).decode("utf-8", "surrogateescape")
         if ends is not None:
             out.append(HIDDEN_LABEL.encode())
             ends = None if ends.search(text) else ends
             continue
         for start, end in ((_PARTS_START, _PARTS_END), (_INCOMPLETE_START, _INCOMPLETE_END)):
             if ends is None and (m := start.search(text)) and not end.search(text, m.end()) and (
-                    last[end] > i or start is _PARTS_START and i + 1 < len(lines)):  # (other words can follow "INCOMPLETE: part")
+                    last[end] > i or i == final and end.search(every[i], m.end())
+                    or start is _PARTS_START and i + 1 < len(every)):  # (other words can follow "INCOMPLETE: part")
                 ends, text = end, f"{text[:m.end()]}{PARTS_HIDDEN}"
-        if ends is not None:
-            out.append((HIDDEN_LABEL if i == 0 and head else _blind_line(text)).encode("utf-8", "surrogateescape"))
+        if i < first:
             continue
-        if i == len(lines) - 1 and line and _LABEL_START.match(text):
+        if ends is not None:
+            out.append((HIDDEN_LABEL if i == first and head else _blind_line(text)).encode("utf-8", "surrogateescape"))
+            continue
+        if i == final and line and _LABEL_START.match(text):
             out.append(HIDDEN_LABEL.encode())
             continue
         blinded = _blind_line(text)
-        if i == 0 and head and (blinded != text or not head_known):
+        if i == first and head and blinded != text:
             out.append(HIDDEN_LABEL.encode())
         elif blinded != text:
             out.append(blinded.encode("utf-8", "surrogateescape"))
         else:
             out.append(line)
-    return b"\n".join(out)
+    return b"\n".join(out[-len(lines):])
 
 
 RESULT_OFFSET_NOTE = ("cdexp's results download has no range, so the bytes before offset were read too and "
@@ -33539,11 +33558,17 @@ def _stop_signals() -> list[int]:
 
 
 def _first_generation() -> int:
-    """Where this server's count of cdexp guis starts: tenths of a second since 2026, then six random digits. So each server's
-    job IDs are past those of the one before (it counts one for each cdexp gui), and two servers started in one tenth of a
-    second do not give the same IDs (security review, acf_acfabb6a: one's job ID was then taken for the other's). A clock set
-    before 2026 leaves the random part alone."""
-    return max(0, int((time.time() - 1767225600) * 10)) * 1_000_000 + random.randrange(1000, 1_000_000)
+    """Where this server's count of cdexp guis starts: tenths of a second since 2026, then GENERATION_DIGITS digits from the
+    system's random source. The count goes up by one for each cdexp gui, so each server's job IDs are past those of the one before.
+    When can two servers give one ID (security review, acf_acfabb6a: one's job was taken for the other's)? Started in different
+    tenths of a second, never, before one of them has started GENERATION_ROOM guis. Started in the same tenth (or with a clock
+    set back to it, or before 2026), only where their random parts lie no further apart than the guis they start: for two that
+    start up to 1,000 each, a chance under 2,000 in 10**12 minus GENERATION_ROOM."""
+    span = 10 ** GENERATION_DIGITS
+    return max(0, int((time.time() - 1767225600) * 10)) * span + secrets.randbelow(span - GENERATION_ROOM - 1000) + 1000
+
+
+GENERATION_DIGITS, GENERATION_ROOM = 12, 1_000_000
 
 
 def main() -> None:

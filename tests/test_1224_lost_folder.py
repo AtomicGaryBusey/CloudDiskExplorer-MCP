@@ -85,15 +85,21 @@ async def test_a_folder_of_that_name_on_the_disk_is_no_lost_folder(call, cdexp_e
     assert found["entries"][0]["path"] == FOLDER + "/a.txt" and "lost_folder_rows" not in found
 
 
-async def test_a_folder_that_cannot_be_asked_of_counts_by_its_name(monkeypatch):
+async def test_a_folder_that_cannot_be_asked_of_is_counted_apart(monkeypatch):
     asked = []
 
     async def get(*_segments, params=None):
         asked.append(params["path"])
         if params["path"].endswith("(MFT record 1, sequence 1)"):
             raise RuntimeError("no")
-        return {"entry_note": None}, {}
+        return {"entry_note": srv.LOST_FOLDER_MARK + "is lost" if params["path"].endswith("(MFT record 2, sequence 1)") else None}, {}
 
     monkeypatch.setattr(srv.client, "get", get)
     rows = [{"path": f"/$Orphan/(MFT record {n}, sequence 1)/a"} for n in range(1, srv.LOST_FOLDERS_ASKED + 3)]
-    assert (await srv._lost_folders(rows * 2, "d", "0"))["lost_folder_rows"] == 6 and len(asked) == srv.LOST_FOLDERS_ASKED
+    assert await srv._lost_folders(rows * 2, "d", "0") == {
+        "lost_folder_rows": 2, "lost_folder_note": srv.LOST_FOLDER_NOTE,
+        "lost_folder_unchecked_rows": 6, "lost_folder_unchecked_note": srv.LOST_FOLDER_UNCHECKED_NOTE}
+    assert len(asked) == srv.LOST_FOLDERS_ASKED
+    # Nine folders of the disk's own with such names, and one that cannot be looked at: nothing is said to be damaged.
+    assert "lost_folder_rows" not in await srv._lost_folders(rows[2:], "d", "0") and "lost_folder_rows" not in await srv._lost_folders(rows[:1], "d", "0")
+    assert await srv._lost_folders(rows[2:4], "d", "0") == {} and "damaged, but a folder on the disk" in srv.LOST_FOLDER_UNCHECKED_NOTE

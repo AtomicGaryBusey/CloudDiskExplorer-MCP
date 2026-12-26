@@ -1007,7 +1007,7 @@ async def test_an_erofs_volume_says_its_compact_inodes_show_the_build_time(call,
 
 @pytest.mark.parametrize("cut", [b"command: aimage /dev/sd", b'  "command": "aimage /dev/sd'])
 def test_a_command_line_cut_at_a_pages_end_is_hidden_whole(cut):
-    shown = srv._blind_lines(b"", b"md5 check: matches\n" + cut, True)
+    shown = srv._blind_lines(b"", b"md5 check: matches\n" + cut, b"")
     assert b"/dev/sd" not in shown and b"md5 check: matches" in shown
 
 
