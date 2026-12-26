@@ -45,6 +45,13 @@ The main `cdexp` parser, GUI authentication, cloud providers, and native depende
 
 The policy makes no blanket exclusion for local or same-user findings. A process already running as the examiner may have broad authority, but that fact alone does not resolve whether an MCP caller, a different local user, or crafted evidence crosses a narrower adapter boundary. Pre-existing export-root and parent-directory permissions, the host client's logging rules, and upstream GUI exception handling must be checked in the actual deployment before claiming isolation or confidentiality.
 
+**Job IDs are not globally unique (owner decision, 2026-12-25).** A job ID starts with a number that this server takes when it starts: tenths of a second since 2026, then 22 decimal digits from the system's random source. It counts up by one for each `cdexp gui` that this server starts, and the server refuses to start another after 1,000,000.
+- Two servers that start in different tenths of a second cannot give the same ID, as long as the clock is not set back.
+- Two servers that start in the same tenth, or after the clock was set back to it, can. The chance for one such pair is about 2,000 in 10^22 where each starts up to 1,000 guis, and at most about 2,000,000 in 10^22 at the limit. Each more pair adds its own chance.
+- This chance is accepted. No ID is checked against another server's.
+
+**An index built again just before a hashed diff.** A `hash_estimate` job decides whether a large diff may start only if both indexes are still the builds it read. An index that another program builds again after this check and before the diff starts is not seen. The estimate then bounds the wrong index: the diff can read more than it said, and `index_builds` in its summary names the builds that it read.
+
 ## Validated: export placement and provenance against a different account (2026-12-11)
 
 The security review's findings H2 (ordinary export placement) and H3 (replacement of the root-wide provenance log) are

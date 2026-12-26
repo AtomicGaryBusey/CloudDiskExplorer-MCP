@@ -20931,6 +20931,10 @@ DIFF_ESTIMATE_OPTIONS = frozenset({"hash", "hash_max_size", "hash_estimate", "la
 DIFF_NOT_KEPT_MARK = "a source here is not strongly versioned"  # cdexp's note
 DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents "
                          "and gives what this diff would read under each hash_max_size, which then decides here.")
+# Without index-build no estimate decides (_builds_stand), and the agent is not told that one would.
+DIFF_ESTIMATE_ONLY_SHOWS = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and "
+                            "gives what this diff would read under each hash_max_size. With this version of cdexp it does not "
+                            "decide here: it helps to choose the limit.")
 DIFF_ESTIMATED = ("not started: by cdexp's own estimate (job {job}) this diff with hash reads up to {size} bytes "
                   "({gib:.1f} GiB), both sides together, at most about {when} (at {pace}). That job's rows give what each "
                   "hash_max_size would read.")
@@ -20980,11 +20984,9 @@ def _indexes_stand(listed: list[Any], number: str, sides: list[tuple[Any, Any]])
 
 async def _builds_stand(summary: Any, sides: list[tuple[Any, Any]]) -> bool:
     """Whether these volumes' indexes are the very builds that a diff job's summary says it read: the cdexp command line can
-    build one again, which no job here tells of (security review, acf_920e6326). True from a cdexp that does not say which
-    build it is (59ceab13 does); false where either side's is not known. The two are compared without their order, as the job
-    can have swapped its sides (older_first)."""
-    if not await _declared(INDEX_BUILD_FEATURE):
-        return True
+    build one again, which no job here tells of (security review, acf_920e6326). False where either side's is not known, as
+    from a cdexp before 59ceab13, which does not say which build it is. The two are compared without their order, as the job
+    can have swapped its sides (older_first). An index built again after this look and before the diff starts is not seen."""
     said = summary.get("index_builds") if isinstance(summary, dict) else None
     now = []
     for disk, volume in sides:
@@ -21171,7 +21173,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + folders
-            + image_words + (DIFF_ESTIMATE_SUGGEST if await _declared(DIFF_ESTIMATE_FEATURE) else "") + DIFF_HASH_SUGGEST
+            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST
+                             if await _declared(INDEX_BUILD_FEATURE) else DIFF_ESTIMATE_ONLY_SHOWS) + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 
@@ -33636,7 +33639,7 @@ def _first_generation() -> int:
     When can two servers give one ID (security review, acf_acfabb6a: one's job was taken for the other's)? Started in different
     tenths of a second, never: CdexpServer starts no more than GENERATION_ROOM guis. Started in the same tenth (or with a clock
     set back to it, or before 2026), only where their random parts lie no further apart than the guis they start: for two that
-    start up to 1,000 each, a chance of about 2,000 in 10**22."""
+    start up to 1,000 each, a chance of about 2,000 in 10**22. The risk that is accepted is in SECURITY.md."""
     span = 10 ** GENERATION_DIGITS
     return max(0, int((time.time() - 1767225600) * 10)) * span + secrets.randbelow(span - GENERATION_ROOM - 1000) + 1000
 

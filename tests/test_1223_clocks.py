@@ -423,7 +423,7 @@ def _gate(monkeypatch, runs, tables, lacking=(), sides=10 * GIB, closed=(), jobs
         return None
 
     async def declared(feature):
-        return feature == srv.DIFF_ESTIMATE_FEATURE and feature not in lacking
+        return feature in (srv.DIFF_ESTIMATE_FEATURE, "index-build") and feature not in lacking
 
     async def place(_d):
         return "remote"
@@ -437,7 +437,11 @@ def _gate(monkeypatch, runs, tables, lacking=(), sides=10 * GIB, closed=(), jobs
     async def get(*segments, params=None):
         if segments == ("jobs",):
             return ([{"id": run[0].partition("-")[2], "started": 100.0} for run in runs] if jobs is None else jobs), {}
+        named = "index-build" not in lacking
+        if segments[0] == "disks":
+            return {"volumes": [{"label": str(n), **({"index_build": "x"} if named else {})} for n in range(10)]}, {}
         rows, summary = tables[segments[1]]
+        summary = {**({"index_builds": {"a": "x", "b": "x"}} if named else {}), **summary}
         return {"total": len(rows), "rows": rows[params["offset"]:params["offset"] + params["limit"]],
                 "summary": summary}, {}
 

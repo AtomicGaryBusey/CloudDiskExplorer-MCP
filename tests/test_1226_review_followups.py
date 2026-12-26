@@ -141,7 +141,7 @@ async def test_an_estimate_stands_for_the_builds_it_read_only(monkeypatch, read,
 
         monkeypatch.setattr(srv, "_declared", declared)
         monkeypatch.setattr(srv.client, "get", get)
-        assert (await srv._diff_hash_refusal("pc", "2", options) is None) is (stands or not since)
+        assert (await srv._diff_hash_refusal("pc", "2", options) is None) is (stands and since)
 
 
 @pytest.mark.parametrize("again", ["old", "new"])
@@ -160,3 +160,18 @@ async def test_an_index_built_again_by_the_command_line_is_seen(call, cdexp_env,
     assert (await srv._diff_estimated(*hashed))[0] == job["job"]["id"]
     subprocess.run([str(CDEXP), "index", f"{again}-{again}", "-v", "0"], env=cdexp_env, check=True, capture_output=True)
     assert await srv._diff_estimated(*hashed) is None
+
+
+@pytest.mark.parametrize("lacking, words, none", [
+    ((), "which then decides here", "does not decide here"), (("index-build",), "it does not decide here", "which then decides here"),
+    (("diff-hash-estimate",), "with hash", "hash_estimate")])
+async def test_an_estimate_is_said_to_decide_only_where_it_does(monkeypatch, lacking, words, none):
+    _gate(monkeypatch, [], {}, lacking=lacking)
+    refusal = await srv._diff_hash_refusal("pc", "2", HASHED)
+    assert words in refusal and none not in refusal
+
+
+@pytest.mark.parametrize("lacking, decides", [((), True), (("index-build",), False)])
+async def test_an_estimate_decides_nothing_with_a_cdexp_that_names_no_build(monkeypatch, lacking, decides):
+    _gate(monkeypatch, [_run()], {"9": ([_limit(None, 1)], SAID)}, lacking=lacking)
+    assert (await srv._diff_hash_refusal("pc", "2", HASHED) is None) is decides
