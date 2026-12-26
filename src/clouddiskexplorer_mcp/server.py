@@ -340,7 +340,7 @@ BROWSER_KINDS = ("visit", "search", "download", "host")  # review D-901: cdexp t
 EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam", "recentfilecache")
 DIFF_FEATURE = "diff-filters"
 DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (honoured since f44b238)
-INDEX_BUILD_FEATURE = "index-build"  # cdexp 59ceab13: which build of a volume's index it is, whichever program made it
+EXPECT_BUILDS_FEATURE = "expect-builds"  # a diff of the index builds it is given, or none
 DIFF_ESTIMATE_FEATURE = "diff-hash-estimate"  # cdexp 164023eb: what a hashed diff would read, before it is run
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
 FIND_MODE_FEATURE = "find-mode"  # cdexp 0161e57b, d7f55df1: find's mode (ext and XFS; cdexp's 400 elsewhere)
@@ -20931,10 +20931,14 @@ DIFF_ESTIMATE_OPTIONS = frozenset({"hash", "hash_max_size", "hash_estimate", "la
 DIFF_NOT_KEPT_MARK = "a source here is not strongly versioned"  # cdexp's note
 DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents "
                          "and gives what this diff would read under each hash_max_size, which then decides here.")
-# Without index-build no estimate decides (_builds_stand), and the agent is not told that one would.
+# Without expect-builds no estimate decides (_diff_estimated), and the agent is not told that one would.
 DIFF_ESTIMATE_ONLY_SHOWS = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and "
                             "gives what this diff would read under each hash_max_size. With this version of cdexp it does not "
                             "decide here: it helps to choose the limit.")
+CONFIRM_INDEX_CHANGED = ("that confirm_cost token was given before a volume's index was built again, so the cost was judged anew. ")
+INDEX_CHANGED_NOTE = ("index_changed: nothing was compared. A volume's index was built again just after this diff's cost was "
+                      "judged by it, so cdexp stopped before it read a file. This is no sign that the sides are alike: run it again "
+                      "with the same options, and its cost is judged anew (a refusal then gives a new confirm_cost token)")
 DIFF_ESTIMATED = ("not started: by cdexp's own estimate (job {job}) this diff with hash reads up to {size} bytes "
                   "({gib:.1f} GiB), both sides together, at most about {when} (at {pace}). That job's rows give what each "
                   "hash_max_size would read.")
@@ -20982,24 +20986,32 @@ def _indexes_stand(listed: list[Any], number: str, sides: list[tuple[Any, Any]])
                    and (_number(job.get("finished")) or began) >= began for job in listed)
 
 
-async def _builds_stand(summary: Any, sides: list[tuple[Any, Any]]) -> bool:
-    """Whether these volumes' indexes are the very builds that a diff job's summary says it read: the cdexp command line can
-    build one again, which no job here tells of (security review, acf_920e6326). False where either side's is not known, as
-    from a cdexp before 59ceab13, which does not say which build it is. The two are compared without their order, as the job
-    can have swapped its sides (older_first). An index built again after this look and before the diff starts is not seen."""
-    said = summary.get("index_builds") if isinstance(summary, dict) else None
+async def _builds_now(sides: list[tuple[Any, Any]]) -> dict[str, str] | None:
+    """The index builds that these two volumes have now, the first as a and the second as b; None where one is not known."""
     now = []
     for disk, volume in sides:
         info, _ = await client.get("disks", disk)
         now.append(next((v.get("index_build") for v in info["volumes"] if isinstance(v, dict) and v.get("label") == volume), None))
+    return {"a": now[0], "b": now[1]} if all(isinstance(b, str) and b for b in now) else None
+
+
+async def _builds_stand(summary: Any, sides: list[tuple[Any, Any]]) -> dict[str, str] | None:
+    """These volumes' index builds, the first as a and the second as b, where they are the very ones that a diff job's summary
+    says it read: the cdexp command line can build one again, which no job here tells of (security review, acf_920e6326).
+    None where either side's is not known, as from a cdexp before 59ceab13, which does not say which build it is. The two are
+    compared without their order, as the job can have swapped its sides (older_first). An index built again after this look
+    is seen by cdexp, which is given these with the diff (expect_builds)."""
+    said = summary.get("index_builds") if isinstance(summary, dict) else None
     read = [said.get("a"), said.get("b")] if isinstance(said, dict) else []
-    return all(isinstance(b, str) and b for b in [*read, *now]) and sorted(read) == sorted(now)
+    now = await _builds_now(sides)
+    return now if now and all(isinstance(b, str) for b in read) and sorted(read) == sorted(now.values()) else None
 
 
-async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tuple[str, int] | None:
-    """(job, bytes) of the newest finished hash_estimate job of this same diff that bounds what it reads, or None."""
+async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tuple[str, int, dict[str, str]] | None:
+    """(job, bytes, index builds) of the newest finished hash_estimate job of this same diff that bounds what it reads, or
+    None. None too with a cdexp that cannot be told which builds to diff: one built again just after this would be read."""
     try:
-        if not await _declared(DIFF_ESTIMATE_FEATURE):
+        if not await _declared(DIFF_ESTIMATE_FEATURE) or not await _declared(EXPECT_BUILDS_FEATURE):
             return None
         asked, cap = _diff_asks(options), options.get("hash_max_size")
         sides = [(disk, volume), (options.get("other_disk") or disk, options.get("other_volume") or volume)]
@@ -21015,17 +21027,18 @@ async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tu
             last, _ = await client.get("jobs", number, "result", params={
                 "offset": max(0, page["total"] - DIFF_ESTIMATE_LIMITS), "limit": DIFF_ESTIMATE_LIMITS})
             size = _estimate_read(last["rows"], page.get("summary"), cap, options.get("into_images") is True)
-            if size is not None and await _builds_stand(page.get("summary"), sides):
-                return job_id, size
+            if size is not None and (builds := await _builds_stand(page.get("summary"), sides)):
+                return job_id, size, builds
     except Exception:  # noqa: BLE001 - this server's own count stands
         pass
     return None
 
 
-async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) -> str | None:
+async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None) -> str | None:
     """The refusal of a diff with hash where a side's volume, less the files its excludes leave out (or the folder it
     is compared from, backlog item 36), is over COST_LARGE and either side is not known to be local; None otherwise, or
-    when a side's size is not known."""
+    when a side's size is not known. builds is given the index builds that the sizes and the estimate here are of, looked at
+    first: the diff is started with them, so that an index built again meanwhile ends it unread (acf_920e6326)."""
     other_disk = options.get("other_disk") if isinstance(options.get("other_disk"), str) else disk
     other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
     sides = [(disk, volume), (other_disk, other_volume)]
@@ -21040,6 +21053,11 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
     into = options.get("into_images") is True and await _declared(DIFF_ROOT_IMAGES)  # round r1212, item 17
     if max(sizes) <= COST_LARGE and not into:
         return None
+    if builds is not None and await _declared(EXPECT_BUILDS_FEATURE):
+        try:
+            builds.update(await _builds_now(sides) or {})
+        except Exception:  # noqa: BLE001 - not known: then no estimate decides either
+            pass
     excludes = [x for x in options.get("exclude") or [] if isinstance(x, str) and x.strip()] \
         if isinstance(options.get("exclude"), list) else []
     # Review of 30f9016 (D3): cdexp matches excludes against paths relative to a side's root (root_a, root_b, or a Time
@@ -21146,6 +21164,8 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
              for (d, v), place in zip(sides, places)]
     estimated = await _diff_estimated(disk, volume, options)
     if estimated is not None:
+        if builds is not None:
+            builds.update(estimated[2])
         if estimated[1] <= COST_LARGE:
             return None
         rate = min(rates)
@@ -21174,7 +21194,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any]) ->
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + folders
             + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST
-                             if await _declared(INDEX_BUILD_FEATURE) else DIFF_ESTIMATE_ONLY_SHOWS) + DIFF_HASH_SUGGEST
+                             if await _declared(EXPECT_BUILDS_FEATURE) else DIFF_ESTIMATE_ONLY_SHOWS) + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 
@@ -21337,9 +21357,9 @@ async def _lnk_all_cost(disk: str, volume: str, n: Any) -> str:
     return words + (LNK_ALL_COST_LONG if seconds > LNK_ALL_LONG and not local and not about else "")
 
 
-async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[str, Any]) -> str | None:
+async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[str, Any], builds: dict[str, str] | None = None) -> str | None:
     """The fixed refusal for an analysis asked for in its slowest form on a volume over COST_LARGE: a whole journal,
-    exif over the root or /Users, evtx carving free space. None when it may start."""
+    exif over the root or /Users, evtx carving free space. None when it may start. builds: as _diff_hash_refusal's."""
     if kind == "grep" and _grep_binding(disk, volume, options) in _grep_costly:  # round r1215, item 5
         return GREP_SAME_COST
     if kind == "evtx" and options.get("free") is True and volume:
@@ -21347,7 +21367,7 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
     if kind == "check-image":
         return await _check_image_refusal(disk, options.get("sample"))
     if kind == "diff" and options.get("hash") is True and options.get("hash_estimate") is not True and volume:
-        return await _diff_hash_refusal(disk, volume, options)
+        return await _diff_hash_refusal(disk, volume, options, builds)
     if kind == "lnk" and options.get("all") is True and volume:
         return await _lnk_all_refusal(disk, volume)
     if kind == "nonzero-map" and volume:
@@ -21967,22 +21987,26 @@ async def cdexp_run_analysis(
         await _require(DIFF_FEATURE, "350fb7d")  # an older cdexp ignores them: a whole diff, read as filtered
     if kind == "diff" and "undetermined" in (options.get("only") or []):
         await _require(NEVER_READ_FEATURE, "790f9f72")
-    refused = await _too_costly(disk, volume, kind, options)
-    binding = ("analysis", disk, volume, kind, json.dumps(options, sort_keys=True, default=str))
-    confirmed = isinstance(confirm_cost, str) and _cost_tokens.get(confirm_cost) == binding
+    builds: dict[str, str] = {}  # those a hashed diff's cost was judged by: cdexp compares these builds or none
+    refused = await _too_costly(disk, volume, kind, options, builds)
+    call = ("analysis", disk, volume, kind, json.dumps(options, sort_keys=True, default=str))
+    binding = (*call, *sorted(builds.items()))
+    held = _cost_tokens.get(confirm_cost, ()) if isinstance(confirm_cost, str) else ()
+    confirmed = held == binding
     beside = None if confirmed else await _concurrent_refusal()  # backlog item 52
     if beside:
         refused = beside + (". " + refused if refused else CONCURRENT_ANYWAY)
     if refused:
         if not confirmed:
             token = _cost_token(binding)
-            raise ToolError(f"{_not_this_token(confirm_cost)}{refused}, pass confirm_cost: \"{token}\" "
+            not_this = CONFIRM_INDEX_CHANGED if held[:len(call)] == call else _not_this_token(confirm_cost)
+            raise ToolError(f"{not_this}{refused}, pass confirm_cost: \"{token}\" "
                             f"(confirm_cost_token: {token}; true is not enough), with the same options"
                             + CONFIRM_BESIDE_OPTIONS + await _source_place(disk))
     segments =("disks", disk, "analysis", kind) if disk_level else ("disks", disk, "volumes", volume, "analysis", kind)
     if await _parse_unsafe():
         await _await_parses()  # backlog item 56: not started beside another call's parsing request
-    started = await _with_job(await _post(*segments, body=options))
+    started = await _with_job(await _post(*segments, body={**options, "expect_builds": builds} if builds else options))
     if isinstance(started, dict) and started.get("job"):
         if isinstance(started["job"], dict) and started["job"].get("id") is not None:
             _remember_options(str(started["job"]["id"]), options)
@@ -26379,7 +26403,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     if not (isinstance(job, dict) and (job.get("status") == "done" or _partial(job)) and job.get("kind") == "analysis"
             and isinstance(job.get("result"), dict)):
         if isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") in ("error", "cancelled"):
-            return {**_read_failures(job, None), **job}
+            changed = {"index_changed_note": INDEX_CHANGED_NOTE} if job.get("error_code") == "index_changed" else {}
+            return {**changed, **_read_failures(job, None), **job}
         return {**_source_failures_said(job), **job} if isinstance(job, dict) and job.get("kind") == "export" else job
     if str(job.get("id")) in _ranges_jobs:  # review of the 2026-11-12 work: this server's own check, no evtx run's notes
         return job

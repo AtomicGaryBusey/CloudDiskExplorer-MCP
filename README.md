@@ -543,8 +543,8 @@ It was last checked against cdexp `8302027`.
 | `check-disk`'s rows `not readable: ...` (`nonzero` null) for a damaged or missing part of an image, and `disk_not_read` first on the finished job and as a `cdexp_flagged` flag; an older build stops with an error at the first such place | `96954937`, `aeb3928c` (feature `check-disk-not-readable`) |
 | a file whose archive ends inside it: `cut_short` on its row and on every read, search and type of it; not hashed, with the reason | `6d515341`, `62e50bb0` (feature `archive-cut-short`) |
 | `entry_note` on a live entry's row (what is damaged or odd in it; on ext and XFS, a link whose target could not be read) | `ab01012d` (ext and XFS; no feature) |
-| A `hash_estimate` diff no longer decides after an index was built again by the cdexp command line | `59ceab13` (feature `index-build`; with older builds no estimate decides, and the agent is told so) |
-| A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | feature `pattern-timeout` (an older build searches on without a limit) |
+| A `hash_estimate` diff decides whether the hashed diff may start, and that diff is of the index builds its cost was judged by or reads no file | feature `expect-builds` (with older builds no estimate decides, and the agent is told so) |
+| A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | `a089a371` (feature `pattern-timeout`; an older build searches on without a limit) |
 
 ## Changes that break older callers
 

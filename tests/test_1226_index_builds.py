@@ -65,7 +65,7 @@ def test_the_builds_kept_are_bounded(monkeypatch):
 
 
 async def test_an_index_the_command_line_built_again_is_seen(call, cdexp_env, tmp_path):
-    if srv.INDEX_BUILD_FEATURE not in (await srv._features() or []):
+    if "index-build" not in (await srv._features() or []):
         pytest.skip("this cdexp names no index build")
     disk = f"builds-{tmp_path.name}"
     with tarfile.open(tmp_path / "a.tar", "w") as tar:

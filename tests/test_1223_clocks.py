@@ -423,7 +423,7 @@ def _gate(monkeypatch, runs, tables, lacking=(), sides=10 * GIB, closed=(), jobs
         return None
 
     async def declared(feature):
-        return feature in (srv.DIFF_ESTIMATE_FEATURE, "index-build") and feature not in lacking
+        return feature in (srv.DIFF_ESTIMATE_FEATURE, "index-build", "expect-builds") and feature not in lacking
 
     async def place(_d):
         return "remote"

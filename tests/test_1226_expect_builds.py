@@ -1,0 +1,186 @@
+"""A hashed diff that this server let start is of the index builds that its cost was judged by, or of none (cdexp's expect-builds;
+security review, acf_920e6326: an index could be built again between this server's look and the diff's start)."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import tarfile
+
+import pytest
+from conftest import CDEXP
+
+import clouddiskexplorer_mcp.server as srv
+from test_1223_clocks import GIB, HASHED, SAID, _gate, _limit, _run
+
+SWAPPED = {**SAID, "index_builds": {"a": "old-1", "b": "pc-1"}}  # the job had changed its sides (older_first)
+
+
+@pytest.fixture
+def diff(monkeypatch):
+    """Two remote sides with one finished estimate: what cdexp is sent, the index builds there now, and the estimate's rows."""
+    options = {**HASHED, "other_disk": "old", "other_volume": "1"}
+    rows, builds, posts = [_limit(None, 1)], {"pc": "pc-1", "old": "old-1"}, []
+    _gate(monkeypatch, [_run(options={**{k: v for k, v in options.items() if k != "hash"}, "hash_estimate": True})], {"9": (rows, SWAPPED)})
+    gate_get = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments[0] == "disks" and len(segments) == 2:
+            return {"volumes": [{"label": label, "index_build": builds[segments[1]]} for label in ("1", "2")]}, {}
+        return await gate_get(*segments, params=params)
+
+    async def post(*segments, body=None):
+        posts.append(body)
+        return {}
+
+    async def nothing(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_with_job", lambda started: nothing())
+    for name in ("_require", "_check_diff_roots", "_concurrent_refusal", "_parse_unsafe"):
+        monkeypatch.setattr(srv, name, nothing)
+
+    async def saved():
+        return {"pc", "old"}
+
+    async def words(*_a, **_k):
+        return ""
+
+    monkeypatch.setattr(srv, "_saved_names", saved)
+
+    monkeypatch.setattr(srv, "_source_place", words)
+
+    async def run(**more):
+        return await srv.cdexp_run_analysis("pc", "diff", volume="2", options=options, **more)
+
+    return run, posts, builds, rows, options
+
+
+def _token(refused) -> str:
+    return re.search(r"confirm_cost_token: (cost-[0-9a-f]{12})", str(refused.value))[1]
+
+
+async def test_a_diff_that_an_estimate_lets_start_names_its_builds_in_the_requests_order(diff):
+    run, posts, _, _, options = diff
+    await run()
+    assert posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+
+
+async def test_a_token_confirms_the_cost_of_the_index_builds_it_was_given_for_only(diff):
+    run, posts, builds, rows, options = diff
+    rows[0] = _limit(None, 90 * GIB)
+    with pytest.raises(Exception, match="by cdexp's own estimate") as refused:
+        await run()
+    builds["old"] = "old-2"
+    with pytest.raises(Exception, match="before a volume's index was built again.*can read every file's data") as again:
+        await run(confirm_cost=_token(refused))
+    assert posts == []
+    await run(confirm_cost=_token(again))
+    assert posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-2"}}]
+    builds["old"] = "old-1"
+    await run(confirm_cost=_token(refused))
+    assert posts[1:] == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+    with pytest.raises(Exception, match="not for this call"):
+        await run(confirm_cost="cost-000000000000")
+
+
+async def test_builds_are_looked_at_before_the_sizes_and_the_estimate(diff, monkeypatch):
+    run, posts, builds, _, _ = diff
+
+    async def root(*_a):  # sized by the index: it is built again while that is under way
+        builds["pc"] = "pc-2"
+
+    monkeypatch.setattr(srv, "_tm_root", root)
+    with pytest.raises(Exception, match="can read every file's data") as refused:
+        await run()
+    assert srv._cost_tokens[_token(refused)][-2:] == (("a", "pc-1"), ("b", "old-1")) and posts == []
+
+
+@pytest.mark.parametrize("known", [False, None], ids=["an older cdexp", "a side with no index"])
+async def test_without_known_builds_none_is_named(diff, monkeypatch, known):
+    run, posts, builds, _, options = diff
+    if known is None:
+        builds["old"] = None
+    else:
+        declared = srv._declared
+
+        async def older(feature):
+            return feature != "expect-builds" and await declared(feature)
+
+        monkeypatch.setattr(srv, "_declared", older)
+    with pytest.raises(Exception, match="can read every file's data") as refused:
+        await run()
+    await run(confirm_cost=_token(refused))
+    assert posts == [options]
+
+
+async def test_a_disk_that_does_not_answer_is_no_reason_to_fail(diff, monkeypatch):
+    run, posts, _, _, options = diff
+
+    async def gone(_sides):
+        raise KeyError("volumes")
+
+    monkeypatch.setattr(srv, "_builds_now", gone)
+    with pytest.raises(Exception, match="can read every file's data"):
+        await run()
+
+
+async def test_an_estimate_that_decides_always_gives_its_builds(diff, monkeypatch):
+    """Also where the disk did not answer the look before it."""
+    run, posts, _, _, options = diff
+    looks, real = [], srv._builds_now
+
+    async def second(sides):
+        looks.append(sides)
+        return await real(sides) if len(looks) > 1 else None
+
+    monkeypatch.setattr(srv, "_builds_now", second)
+    await run()
+    assert posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+
+
+async def test_the_ended_job_says_that_nothing_was_compared():
+    job = {"id": 1, "kind": "analysis", "analysis": "diff", "status": "error", "error_code": "index_changed", "message": "x"}
+    out = await srv._finished(job)
+    assert next(iter(out)) == "index_changed_note" and "no sign that the sides are alike" in out["index_changed_note"]
+    assert "index_changed_note" not in await srv._finished({**job, "error_code": "other"})
+
+
+@pytest.mark.parametrize("again", ["old", "new"])
+async def test_an_index_built_again_just_before_the_start_ends_the_diff_unread(call, cdexp_env, tmp_path, monkeypatch, again):
+    if "expect-builds" not in (await srv._features() or []):
+        pytest.skip("this cdexp cannot be told which builds to compare")
+    for name in ("old", "new"):
+        (tmp_path / "f.txt").write_text(name * 100)
+        with tarfile.open(tmp_path / f"{name}.tar", "w") as tar:
+            tar.add(tmp_path / "f.txt", "f.txt")
+        subprocess.run([str(CDEXP), "add", f"e{again}-{name}", str(tmp_path / f"{name}.tar")], env=cdexp_env, check=True, capture_output=True)
+        await call("cdexp_index_volume", disk=f"e{again}-{name}", volume="0", wait_seconds=60)
+    options = {"other_disk": f"e{again}-new", "other_volume": "0"}
+    await call("cdexp_run_analysis", disk=f"e{again}-old", volume="0", kind="diff", options={**options, "hash_estimate": True}, wait_seconds=60)
+
+    async def size(*_a):
+        return 90 * GIB
+
+    async def place(*_a):
+        return "remote"
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.setattr(srv, "_disk_place", place)
+    hashed = {"disk": f"e{again}-old", "volume": "0", "kind": "diff", "options": {**options, "hash": True}, "wait_seconds": 60}
+    assert (await call("cdexp_run_analysis", **hashed))["job"]["status"] == "done"
+    looked = srv._too_costly
+
+    async def then_built_again(*args):
+        refused = await looked(*args)
+        subprocess.run([str(CDEXP), "index", f"e{again}-{again}", "-v", "0"], env=cdexp_env, check=True, capture_output=True)
+        return refused
+
+    monkeypatch.setattr(srv, "_too_costly", then_built_again)
+    out = await call("cdexp_run_analysis", **hashed)
+    assert out["job"]["status"] == "error" and out["job"]["error_code"] == "index_changed" and "index_changed_note" in out["job"], out
+    assert "index_changed_note" in await call("cdexp_job_status", job_id=out["job"]["id"])
+    monkeypatch.setattr(srv, "_too_costly", looked)
+    assert (await call("cdexp_run_analysis", **hashed))["job"]["status"] == "done"

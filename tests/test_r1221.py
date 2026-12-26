@@ -167,7 +167,7 @@ async def test_an_image_not_open_or_waiting_gets_no_token(call, monkeypatch, why
 async def test_the_bound_token_starts_check_image(call, monkeypatch):
     started = []
 
-    async def refused(disk, volume, kind, options):
+    async def refused(disk, volume, kind, options, _builds):
         return "not started: about 358 minutes. To verify it anyway"
 
     async def post(*segments, body=None):
