@@ -103,13 +103,16 @@ def test_mains_server_reserves_its_numbers(state, monkeypatch):
 
 @pytest.mark.parametrize("system, env, under", [
     ("darwin", {}, "Library/Application Support"), ("linux", {}, ".local/state"), ("linux", {"XDG_STATE_HOME": "/x/y"}, "/x/y"),
-    ("win32", {"LOCALAPPDATA": "/l/a"}, "/l/a"), ("win32", {}, "AppData/Local")])
+    ("win32", {"LOCALAPPDATA": "/l/a"}, None)])
 def test_the_folder_is_the_systems_own_for_a_programs_data(monkeypatch, system, env, under):
     for name in (jobnumbers.STATE_ENV, "XDG_STATE_HOME", "LOCALAPPDATA"):
         monkeypatch.delenv(name, raising=False)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(jobnumbers.sys, "platform", system)
+    if system == "win32":  # not in AppData, of which a packaged app can have its own
+        assert jobnumbers.folder() == Path.home() / ".clouddiskexplorer-mcp"
+        return
     assert jobnumbers.folder() == (Path(under) if env else Path.home() / under) / "clouddiskexplorer-mcp"
 
 
@@ -117,3 +120,11 @@ def test_the_folder_is_the_systems_own_for_a_programs_data(monkeypatch, system, 
 def test_a_folder_it_makes_is_the_accounts_alone(state):
     jobnumbers.reserve(lambda: 1, 1)
     assert state.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows' access lists")
+def test_a_folder_it_makes_on_windows_is_the_accounts_alone(state):
+    from clouddiskexplorer_mcp import winfs
+    from clouddiskexplorer_mcp.privateroot import NotPrivate
+    jobnumbers.reserve(lambda: 1, 1)
+    winfs._private_component(str(state), inside=True, me=winfs.user_sid(), error=NotPrivate)

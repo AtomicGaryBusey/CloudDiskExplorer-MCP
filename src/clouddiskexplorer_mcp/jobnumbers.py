@@ -24,7 +24,8 @@ class NumbersError(RuntimeError):
 
 
 def folder() -> Path:
-    """$CDEXP_MCP_STATE_DIR, else this account's folder for a program's own data."""
+    """$CDEXP_MCP_STATE_DIR, else a folder of this account: where a program's own data goes, but on Windows, where a packaged
+    app (MSIX) can be given an AppData of its own, and a server started by one would keep another record (RTX)."""
     configured = os.environ.get(STATE_ENV)
     if configured:
         path = Path(configured).expanduser()
@@ -32,8 +33,8 @@ def folder() -> Path:
             raise NumbersError(f"{STATE_ENV} is not an absolute path")
         return path
     if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
+        return Path.home() / ".clouddiskexplorer-mcp"
+    if sys.platform == "darwin":
         base = Path.home() / "Library" / "Application Support"
     else:
         base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
