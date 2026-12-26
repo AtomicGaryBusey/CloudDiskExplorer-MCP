@@ -218,7 +218,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "collect": frozenset({"targets", "deleted", "streams", "dry_run", "max_size"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
                        "label_b", "noise", "root_a", "root_b", "folder_depth", "into_images", "older_first",
-                       "hash_max_size", "atime", "hash_estimate"}),
+                       "hash_max_size", "atime", "hash_estimate", "fetch_limit"}),
     "mail-diff": frozenset({"other_disk", "other_volume", "path"}),
     "check-archive": frozenset({"path", "all"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
@@ -343,6 +343,7 @@ DIFF_ROOTS_FEATURE = "diff-roots"  # cdexp c2cd0a0 declares root_a and root_b (h
 EXPECT_BUILDS_FEATURE = "expect-builds"  # a diff of the index builds it is given, or none
 DIFF_HELD_SIZES_FEATURE = "diff-held-sizes"  # such a diff with hash reads no file further than its size in that index
 DIFF_ESTIMATE_FEATURE = "diff-hash-estimate"  # cdexp 164023eb: what a hashed diff would read, before it is run
+DIFF_FETCH_LIMIT_FEATURE = "diff-fetch-limit"  # cdexp 35d3314b: a diff that ends before it asks remote sources for more than that
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
 FIND_MODE_FEATURE = "find-mode"  # cdexp 0161e57b, d7f55df1: find's mode (ext and XFS; cdexp's 400 elsewhere)
 DIFF_BY_FOLDER_FEATURE = "diff-by-folder"  # cdexp 5fbcffc: folder_depth and summary.by_folder
@@ -7398,6 +7399,7 @@ COVERING_EXTRAS: dict[str, frozenset[str]] = {
     # older_first swaps its sides and the labels name them, the same rows either way.
     "older_first": frozenset({"diff"}), "label_a": frozenset({"diff"}), "label_b": frozenset({"diff"}),
     "atime": frozenset({"diff"}),  # cdexp f5510c3e: a diff with atime lists every row one without it does, and more
+    "fetch_limit": frozenset({"diff"}),  # cdexp 35d3314b: a run that finished never reached it (one that did is an error)
     "resume": frozenset({"check-image"}),  # it goes on with the sample of the same share
     "fields": frozenset({"systemd-journal"}),  # one column more, on the same rows
 }
@@ -18294,6 +18296,9 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         cap = options.get("hash_max_size")  # cdexp 9eab2a64, 49af5d50: as cdexp reads it
         if "hash_max_size" in options and not (isinstance(cap, int) and not isinstance(cap, bool) and cap >= 1):
             raise _option_error("diff hash_max_size: a whole number of bytes, at least 1", cap)
+        most = options.get("fetch_limit")
+        if "fetch_limit" in options and not (isinstance(most, int) and not isinstance(most, bool) and most >= 0):
+            raise _option_error("diff fetch_limit: a whole number of bytes, 0 or more", most)
     if kind == "collect" and "max_size" in options:
         value = options["max_size"]
         if not (isinstance(value, int) and not isinstance(value, bool) and value >= 0):
@@ -19850,7 +19855,12 @@ _help_more("diff", (  # cdexp 164023eb
     "have: reads no file's contents and compares nothing. Its rows, one for each maximum size, give where ((volumes), an image's path, or "
     "(all)), max_size (null: no limit), files_a, bytes_a, files_b, bytes_b (certainly read), possible_files and possible_bytes "
     "(the most read beside them, to match moved files), and for a remote source what would be fetched. A hashed "
-    "diff with a remote side always needs a confirm_cost: the estimate is a forecast, not a limit."))
+    "diff with a remote side needs a confirm_cost or a small fetch_limit: the estimate is a forecast, not a limit."))
+_help_more("diff", (  # cdexp 35d3314b
+    "fetch_limit: bytes, 0 or more (feature diff-fetch-limit, cdexp 35d3314b+, refused without it): the diff ends before it asks its remote "
+    "sources for more than that, each try of each request counted (0: only what the cache holds already). With one of at most 4 GiB a "
+    "hashed diff needs no confirm_cost. One that reaches it ends in an error with error_code fetch_limit and keeps the rows it had "
+    "(partial_rows): what it does not list may have changed all the same."))
 _help_more("udf-history", (  # cdexp 23c998e0
     "From cdexp 23c998e0 removed is when an entry left the tree (the modified time of the first version of its parent "
     "that no longer names it, on a disc written as a VAT partition) and last_named the version before it; a rename "
@@ -20959,7 +20969,7 @@ async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) ->
 # lacks, a source whose reads are not kept (a page fetched again for each file), or files whose fetch it does not know.
 DIFF_ESTIMATE_FILE = 1 << 20  # an allowance for a file's own records and read-ahead, not a bound of them
 DIFF_ESTIMATE_LIMITS = 16  # more than the rows cdexp gives for one place, one for each limit
-DIFF_ESTIMATE_OPTIONS = frozenset({"hash", "hash_max_size", "hash_estimate", "label_a", "label_b"})
+DIFF_ESTIMATE_OPTIONS = frozenset({"hash", "hash_max_size", "hash_estimate", "fetch_limit", "label_a", "label_b"})
 DIFF_NOT_KEPT_MARK = "a source here is not strongly versioned"  # cdexp's note, before the field fetch_pages_kept
 DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and gives "
                          "what this diff would read under each hash_max_size. It starts nothing by itself: it helps to choose the limit.")
@@ -21003,6 +21013,15 @@ DIFF_ESTIMATE_INNER = (" That is no limit here: what it counted inside disk imag
 # Security review of f1381b3 (2026-12-26): cdexp's fetch figure is a plan, and no budget holds the run to it. So no estimate starts a diff.
 DIFF_FORECAST = (" That is a forecast, not a limit: pages that the cache does not keep, or that leave it before the run, are fetched "
                  "again.")
+
+
+DIFF_LIMIT_OFFER = (" Or add fetch_limit (bytes, at most {most}): it then starts without a confirm_cost, and cdexp ends it before it asks the "
+                    "remote sources for more than that. One that is stopped so is not whole. Leave room over an estimate: a request that "
+                    "failed and is made again counts twice.")
+
+
+async def _limit_offer() -> str:
+    return DIFF_LIMIT_OFFER.format(most=COST_LARGE) if await _declared(DIFF_FETCH_LIMIT_FEATURE) else ""
 
 
 def _diff_asks(options: dict[str, Any]) -> dict[str, Any]:
@@ -21140,15 +21159,15 @@ async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds:
         for d, v in sides:
             if not v.startswith("at:") and await _no_such_volume(d, v):
                 raise ToolError(DIFF_NO_VOLUME.format(volume=json.dumps(v), disk=json.dumps(d)))
-        raise ToolError(DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS) + DIFF_HASH_SUGGEST)
+        raise ToolError(DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS + await _limit_offer()) + DIFF_HASH_SUGGEST)
     if waits:
         return DIFF_HASH_WAITING
-    return DIFF_UNSIZED + DIFF_HASH_SUGGEST + ". To hash them anyway"
+    return DIFF_UNSIZED + await _limit_offer() + DIFF_HASH_SUGGEST + ". To hash them anyway"
 
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None) -> str | None:
-    """The refusal of a diff with hash where either side is not known to be local, however little it seems to read: nothing holds
-    the run to a figure given before it. It says what is known of the cost. None for local disks
+    """The refusal of a diff with hash where either side is not known to be local, however little it seems to read: nothing but a
+    small fetch_limit, which cdexp stops it at, holds the run to a figure given before it. It says what is known of the cost. None for local disks
     (a side's size not known: _diff_unsized). builds is given the index builds that the sizes and the estimate here are of, looked at
     first: the diff is started with them, so that an index built again meanwhile ends it unread (acf_920e6326). Where they
     are not known, or cdexp cannot be told them, nothing that an index says is taken off the volumes: another index could be
@@ -21156,6 +21175,10 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     other_disk = options.get("other_disk") if isinstance(options.get("other_disk"), str) else disk
     other_volume = options.get("other_volume") if isinstance(options.get("other_volume"), str) else volume
     sides = [(disk, volume), (other_disk, other_volume)]
+    limit = options.get("fetch_limit")  # cdexp holds the run to it, whatever the figures say, so they are not looked for
+    if isinstance(limit, int) and not isinstance(limit, bool) and 0 <= limit <= COST_LARGE and await _declared(DIFF_FETCH_LIMIT_FEATURE):
+        await _unbound(builds, sides)
+        return None
     sizes = [await _volume_size(d, v) for d, v in sides]
     if any(size is None for size in sizes):
         return await _diff_unsized(disk, volume, options, builds, sides, sizes)
@@ -21280,7 +21303,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             builds.update(estimated[2])
         rate = min(rates)
         return DIFF_ESTIMATED.format(job=estimated[0], size=estimated[1], gib=estimated[1] / (1 << 30), pace=f"{rate / 1e6:.2f} MB/s",
-                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else DIFF_FORECAST) + DIFF_HASH_SUGGEST + ". To hash them anyway"
+                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else DIFF_FORECAST) + await _limit_offer() + DIFF_HASH_SUGGEST + ". To hash them anyway"
     seconds = sum(size / rate for size, rate in zip(sizes, rates))
     words = [f"{rate / 1e6:.2f} MB/s " + ("measured on it here" if _pace(d, v) else
                                           "for a local disk" if place == "local" else "typical over a network")
@@ -21305,7 +21328,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + (DIFF_UNBOUND if unbound else folders) + (
                 DIFF_SIZES_NOT_HELD if not held else DIFF_NO_LIMIT if not limited else DIFF_ARCHIVE if packed else
                 DIFF_FETCH_MORE)
-            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST) + DIFF_HASH_SUGGEST
+            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST) + await _limit_offer() + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 
@@ -22093,6 +22116,8 @@ async def cdexp_run_analysis(
         await _require(DIFF_BY_FOLDER_FEATURE, "5fbcffc")
     if kind == "diff" and "hash_max_size" in options:  # an older cdexp ignores it, and hashes every file
         await _require(DIFF_HASH_MAX_FEATURE, "49af5d50")
+    if kind == "diff" and "fetch_limit" in options:  # an older cdexp ignores it, and fetches without a limit
+        await _require(DIFF_FETCH_LIMIT_FEATURE, "35d3314b")
     if kind == "diff" and (DIFF_NEW_OPTIONS & set(options)
                            or {"moved", "deleted"} & set(options.get("only") or [])):
         await _require(DIFF_FEATURE, "350fb7d")  # an older cdexp ignores them: a whole diff, read as filtered
@@ -25061,6 +25086,13 @@ PATTERN_NOTE = ("partial_rows: INCOMPLETE. The search did not end: its regular e
                 "of a file, and cdexp stopped it. These are the rows it had found before that, which can be none; what it does "
                 "not list may be there all the same, so report nothing as absent. The same pattern would be stopped again: run "
                 "it with a simpler one, or on fewer files")
+# cdexp 35d3314b: a diff that reached its fetch_limit ends as an error too, with error_code fetch_limit and the rows it had.
+FETCH_LIMIT = "fetch_limit"
+FETCH_LIMIT_NOTE = ("partial_rows: INCOMPLETE. The comparison did not end: it reached its fetch_limit, the most it was allowed to ask the "
+                    "remote sources for. These are the rows it had found before that, which can be none; a file that it does not list may "
+                    "have changed all the same, so report nothing as unchanged or absent. Run it again with a higher fetch_limit, or on "
+                    "less (under, exclude, hash_max_size)")
+STOPPED_NOTES = {PATTERN_TIMEOUT: PATTERN_NOTE, FETCH_LIMIT: FETCH_LIMIT_NOTE}  # by error_code, and the summary's key of that name
 NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
 PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
 READ_FAILURES_TOP = ("source_failures", "source_failures_note", "read_failures", "read_failures_note", "errors_unexpected",
@@ -27409,7 +27441,7 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
     # cdexp 2f07dd5: a cancelled job's rows are a part, flags too. Review of 9ea2e5c (D4): one that kept no rows has
     # nothing to flag (PARTIAL_NONE says so where its rows are asked for).
     if isinstance(out.get("partial_rows"), int) and out["partial_rows"] > 0:
-        flags = [{"flag": PATTERN_TIMEOUT if _pattern_stopped(out) else "partial_result", "count": out["partial_rows"]},
+        flags = [{"flag": _stopped_by(out) or "partial_result", "count": out["partial_rows"]},
                  *({**f, "partial": True} for f in flags)]
     return flags
 
@@ -28516,6 +28548,8 @@ FLAG_NOTES["partial_result"] = ("partial_result: this analysis was cancelled, an
                                 "partial, count those rows only. " + PARTIAL_NOTE.partition(": ")[2])
 FLAG_NOTES[PATTERN_TIMEOUT] = ("pattern_timeout: count is the rows this analysis kept, and its other flags, marked partial, count "
                                "those rows only. " + PATTERN_NOTE.partition(": ")[2])
+FLAG_NOTES[FETCH_LIMIT] = ("fetch_limit: count is the rows this comparison kept, and its other flags, marked partial, count those rows "
+                           "only. " + FETCH_LIMIT_NOTE.partition(": ")[2])
 FLAG_NOTES["nothing_read"] = (
     "nothing_read: this analysis finished with 0 rows because what it reads is there and could not be read, or only in part "
     "(or for a reason this server does not know): what it would have shown is not known, so do not report it as absent. "
@@ -28750,18 +28784,20 @@ async def _why_no_result(job_id: str, exc: CdexpApiError) -> str:
     return text
 
 
-def _pattern_stopped(job: Any) -> bool:
-    return isinstance(job, dict) and job.get("status") == "error" and job.get("error_code") == PATTERN_TIMEOUT
+def _stopped_by(job: Any) -> str | None:
+    """The error_code of a job that cdexp stopped at a limit and whose rows until then it kept (STOPPED_NOTES), else None."""
+    code = job.get("error_code") if isinstance(job, dict) and job.get("status") == "error" else None
+    return code if isinstance(code, str) and code in STOPPED_NOTES else None
 
 
 def _partial_note(job: Any) -> str:
-    return PATTERN_NOTE if _pattern_stopped(job) else PARTIAL_NOTE
+    return STOPPED_NOTES.get(_stopped_by(job) or "", PARTIAL_NOTE)
 
 
 def _partial(job: Any) -> bool:
-    """Whether a job is an analysis that kept rows (cdexp 2f07dd5's partial_rows) and was cancelled, or stopped for its
-    regular expression."""
-    return isinstance(job, dict) and job.get("kind") == "analysis" and (job.get("status") == "cancelled" or _pattern_stopped(job)) \
+    """Whether a job is an analysis that kept rows (cdexp 2f07dd5's partial_rows) and was cancelled, or stopped at a
+    limit (_stopped_by)."""
+    return isinstance(job, dict) and job.get("kind") == "analysis" and (job.get("status") == "cancelled" or _stopped_by(job)) \
         and isinstance(job.get("partial_rows"), int) and not isinstance(job["partial_rows"], bool) \
         and job["partial_rows"] >= 0
 
@@ -28935,6 +28971,8 @@ def _superseding(job: dict[str, Any], listed: list[dict[str, Any]], generation: 
         # An option true by default that J gave as false asked for less: K, which left it alone, gave that and more.
         wanted = {**offer, "options": {k: v for k, v in options.items()
                                        if (kind, k) not in DEFAULT_TRUE or run[3].get(k) is False}}
+        if kind == "diff":  # a run that finished did so within its fetch_limit: it left nothing out for it
+            wanted["options"].pop(FETCH_LIMIT, None)
         if _covered(wanted, [run]) or _wider_run(wanted, [(other_id, *run, "done")]) is not None:
             return other_id
     return None
@@ -28958,6 +28996,9 @@ NOT_FINISHED_INDEX = (". index_folders on one: that many folders were not read w
 NOT_FINISHED_PATTERN = (". pattern_timeout on one: its search did not end, because its regular expression took too long: the same pattern "
                         "would be stopped again, so run it with a simpler one")
 
+NOT_FINISHED_LIMIT = (". fetch_limit on one: it reached the most it was allowed to ask the remote sources for before it listed a change: run it "
+                      "again with a higher fetch_limit, or on less")
+
 
 def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
     """The analyses this server started that ended without a result and that no later finished run covers: job ID, kind
@@ -28966,7 +29007,7 @@ def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
               if isinstance(job, dict) and job.get("kind") == "analysis"]
     return [{"job_id": f"{generation}-{job.get('id')}", "kind": job.get("analysis"),
              "status": job["status"] if job.get("status") in ("error", "cancelled") else "unknown",
-             **({PATTERN_TIMEOUT: True} if _pattern_stopped(job) else {}),
+             **({stopped: True} if (stopped := _stopped_by(job)) else {}),
              **({"read_failures": failed} if (failed := _count(job.get("read_failures"))) else {}),
              **({"index_folders": short} if (short := _source_failures(job.get("source_failures")).get("index_folders")) else {})}
             for job in listed if job.get("status") not in ("done", "running") and not (_partial(job) and job["partial_rows"])
@@ -29138,7 +29179,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
         out.update(not_finished=ended, not_finished_note=NOT_FINISHED_NOTE + (
             NOT_FINISHED_READS if any("read_failures" in job for job in ended) else "") + (
             NOT_FINISHED_INDEX if any("index_folders" in job for job in ended) else "") + (
-            NOT_FINISHED_PATTERN if any(PATTERN_TIMEOUT in job for job in ended) else ""))
+            NOT_FINISHED_PATTERN if any(PATTERN_TIMEOUT in job for job in ended) else "") + (
+            NOT_FINISHED_LIMIT if any(FETCH_LIMIT in job for job in ended) else ""))
     offered = await _offered_not_run()  # round 38, item 1
     if offered:
         out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE + (
@@ -30465,8 +30507,8 @@ async def cdexp_job_results(
     if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
         failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
-    elif isinstance(page.get("summary"), dict) and page["summary"].get(PATTERN_TIMEOUT) is True:
-        failures = {"partial_rows": total, "partial_note": PATTERN_NOTE, **failures}
+    elif isinstance(page.get("summary"), dict) and (stopped := [n for key, n in STOPPED_NOTES.items() if page["summary"].get(key) is True]):
+        failures = {"partial_rows": total, "partial_note": stopped[0], **failures}
     if offset == 0 and not rows_from:  # complete-lists runs (2026-11-04), item 1: first on the first page
         place = (_runs.get(str(job_id)) or (None, None))[:2]
         forte = page.get("analysis") == "mail" and await _forte_read(*place)  # round r1212, item 9

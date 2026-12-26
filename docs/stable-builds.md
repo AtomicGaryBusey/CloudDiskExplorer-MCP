@@ -81,6 +81,34 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261226: ac7cbdb (named 2026-12-26, tag object 23f58fbe)
+
+cdexp: `stable-20261226` (b6c07863, tag object b1ea2573).
+
+Since mcp-stable-20261225b (each with its reasons and tests in docs/history.md):
+- **The fixes for the security review of this server** (docs/history.md names each finding). Among them: secret URLs are hidden also where a message cuts them; an export root's log is made private; each server's job numbers are kept in a record so that no two share one; no pattern is sent to a cdexp that cannot stop it.
+- **A hashed diff with a remote side always asks for a confirm_cost.** The figure it shows, a sum of sizes or a finished hash_estimate, is a forecast: nothing holds the run to it.
+- A diff ends unread (`index_changed`) where an index was built again just before it.
+- Archives whose list of files is encrypted say what to unlock.
+
+**Before the update of cdexp: close open Google Cloud readers.** This cdexp refuses readers that an earlier version made, and `gcp open` now needs the permission compute.instances.getGuestAttributes (from cdexp's session).
+
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at ac7cbdb, cdexp pinned at b6c07863, five parts at once, each its own `--basetemp`) | 1 | 11,553 passed, 0 failed, 88 skipped (exit 0) | 5 min 59 s (the longest part) |
+| Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,518 passed, 0 failed, 123 skipped (each part exit 0; the skips are links without Developer Mode, and POSIX, Linux and macOS checks) | 9 min 57 s |
+
+No package changes in either half: cdexp now names urllib3, which its lock already had, as a direct dependency.
+
+Known in this build: a confirmed hashed diff can fetch more than its figure said (pages that the cache does not keep are fetched again). A budget that stops the run is planned in cdexp.
+
+Deployed on this Mac (by 03:25 PST): both tags good; no Google Cloud reader among the saved sources; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
+server_info gave cdexp b6c07863 (dirty false) and mcp_server {tag mcp-stable-20261226, commit ac7cbdb, dirty false}, carving off, no export root. To go back: mcp-stable-20261225b with stable-20261225b.
+Windows 11 x64 (the laptop, reported the same night): both tags good; no saved disks there, so no reader to close; reinstalled from the lock files; both trees clean; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same
+pair, dirty false; one export through the server gave the expected hash.
+
 ### mcp-stable-20261225b: e2b0426 (named 2026-12-25, tag object debfc204)
 
 cdexp: `stable-20261225b` (e9a1adac, tag object 493e6dcf).
