@@ -20953,6 +20953,7 @@ DIFF_UNBOUND = (" These are the whole volumes: which index the diff would read c
                 "hash_max_size.")
 DIFF_UNSIZED = ("not started: a diff with hash can read every file's data on both sides to hash it. cdexp gives no size for a "
                 "side's volume, so how much that is, and how long it would take, is not known.")
+DIFF_NO_VOLUME = "not started: there is no volume {volume} on disk {disk}: cdexp_disk_info lists the labels"
 DIFF_UNSIZED_WAITS = (" It is waiting out an outage of a side's source just now (cdexp_disk_info's source_waiting): try again "
                       "once the source answers.")
 DIFF_UNSIZED_BUILDS = (" Nor can the diff be held to an estimate here: that needs an index of both volumes (cdexp_index_volume) and a "
@@ -21067,6 +21068,16 @@ async def _unbound(builds: dict[str, str] | None, sides: list[tuple[Any, Any]]) 
     return builds is not None and not builds
 
 
+async def _no_such_volume(disk: str, volume: str) -> bool:
+    """Whether cdexp lists the disk's volumes, and this label is not one of them; False where that is not known."""
+    try:
+        info, _ = await client.get("disks", disk)
+        listed = [v["label"] for v in info["volumes"]]
+    except Exception:  # noqa: BLE001 - not known: the refusal says the rest
+        return False
+    return bool(listed) and not info.get("layout_skipped") and volume not in listed
+
+
 async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None,
                         sides: list[tuple[Any, Any]], sizes: list[Any]) -> str | None:
     """_diff_hash_refusal's answer where a side's size is not known, so that nothing bounds what the diff would read (acf_920e6326):
@@ -21078,6 +21089,9 @@ async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds:
     # Review of 30f9016 (D4): cdexp may be waiting out an outage of that side's source (layout_skipped).
     waits = any([size is None and await _source_waits(d) for (d, _), size in zip(sides, sizes)])
     if unbound:
+        for d, v in sides:
+            if not v.startswith("at:") and await _no_such_volume(d, v):
+                raise ToolError(DIFF_NO_VOLUME.format(volume=json.dumps(v), disk=json.dumps(d)))
         raise ToolError(DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS) + DIFF_HASH_SUGGEST)
     if waits:
         return DIFF_HASH_WAITING

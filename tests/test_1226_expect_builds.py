@@ -227,6 +227,29 @@ async def test_no_size_and_no_known_index_start_nothing_and_no_token_does(diff, 
     assert posts == []
 
 
+@pytest.mark.parametrize("listed, said", [
+    ({"volumes": [{"label": "0"}, {"label": "1@vss2"}]}, 'there is no volume "1" on disk "old"'),
+    ({"volumes": [{"label": "0"}], "layout_skipped": True}, "gives no size"),  # not all of them
+    ({"volumes": []}, "gives no size"), ({}, "gives no size"), ({"volumes": [{"label": "1"}]}, "gives no size"),
+    ({"volumes": [{"label": "0"}], "at": "at:512"}, "gives no size")])  # cdexp never lists an at: volume
+async def test_a_label_that_the_disk_does_not_have_is_named_as_that(diff, monkeypatch, listed, said):
+    run, posts, _, _, options = diff
+    options["other_volume"] = listed.pop("at", "1")
+    get = srv.client.get
+
+    async def answer(*segments, params=None):
+        return (listed, {}) if segments == ("disks", "old") else await get(*segments, params=params)
+
+    async def size(disk, _volume):
+        return None if disk == "old" else 10 * GIB
+
+    monkeypatch.setattr(srv.client, "get", answer)
+    monkeypatch.setattr(srv, "_volume_size", size)
+    with pytest.raises(Exception, match=re.escape(said)) as refused:
+        await run()
+    assert posts == [] and ("index of both volumes" in str(refused.value)) is ("gives no size" in said)
+
+
 async def test_no_size_but_known_indexes_start_by_a_small_estimate_or_a_token(diff, unsized):
     run, posts, _, rows, options = diff
     held = {**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}
