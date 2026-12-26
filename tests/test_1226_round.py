@@ -118,6 +118,23 @@ def test_the_recovery_note_says_what_unknown_can_be():
     assert "another deleted file" in srv.RECOVERY_NOTE and "clusters_shared_with" in srv.RECOVERY_NOTE
 
 
+@pytest.mark.parametrize("key", ["fat_recovery", "exfat_recovery"])
+async def test_that_not_all_deleted_entries_were_compared_is_said(call, monkeypatch, key):
+    """cdexp cddec2ca: past 2,000,000 deleted entries, a missing shared_with says nothing."""
+    assert "shared_unchecked true" in srv.RECOVERY_NOTE and "no sign that there is none" in srv.RECOVERY_NOTE
+    state = {"cluster": 5, "contents": "contiguous and free", "shared_unchecked": True}
+    entry = {"path": "/a", "name": "a", "kind": "file", "deleted": True, "size": 3, "ref": 9, key: state}
+    get = srv.client.get
+
+    async def answer(*segments, params=None):
+        return (dict(entry), {}) if segments[-1:] == ("entry",) else await get(*segments, params=params)
+
+    monkeypatch.setattr(srv.client, "get", answer)
+    out = await call("cdexp_stat", disk="pc", volume="0", path="/a")
+    assert out["entry"][key]["shared_unchecked"] is True
+    assert srv._brief(entry)[key]["shared_unchecked"] is True
+
+
 async def test_stat_gives_the_other_file(call, monkeypatch):
     entry = {"path": "/a", "deleted": True, "clusters_shared_with": {"": "/b"}, "ntfs_recovery": {"contents": "free now"}}
     get = srv.client.get
