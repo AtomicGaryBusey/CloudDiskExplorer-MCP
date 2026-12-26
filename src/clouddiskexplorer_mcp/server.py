@@ -14870,12 +14870,32 @@ def _cut_text(value: Any, limit: int) -> Any:
     return value
 
 
+TRIM_REFILL_ROOM = 2000  # left free by a refill: what the callers add after the trim (rest_calls, volume notes)
+
+
+def _refill_lists(data: dict[str, Any], cut: list[tuple[dict[str, Any], str, list[Any]]], budget: int) -> None:
+    """Give the lists that halving cut (each with its whole list) as many of their items back as fit `budget`, the one
+    with the fewest bytes left out first, so that a short list comes whole. Round r1229 (Linux, 3 of 3 runs): halving
+    left the accounts page at 31 KB of 40, with 29 groups of 3 KB read by a call of their own."""
+    for finding, key, whole in sorted(cut, key=lambda c: _size(c[2][len(c[0][c[1]]):])):
+        low, high = len(finding[key]), len(whole)  # low items fit, or are what halving left
+        while low < high:
+            middle = (low + high + 1) // 2
+            finding[key] = whole[:middle]
+            if _size(data) <= budget:
+                low = middle
+            else:
+                high = middle - 1
+        finding[key] = whole[:low]
+
+
 def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_BUDGET,
                 oversized: dict[str, str] | None = None) -> None:
     """Fit the result to `budget`: halve the longest of the findings' `keys` lists (and of a finding's `queue`, a
-    FileZilla profile's waiting transfers), saying so in KEY_total; then cut
+    FileZilla profile's waiting transfers), saying so in KEY_total, and give back the items that still fit; then cut
     long text, marked; then, largest first, put a note in place of a finding still too large: oversized's note for
     the finding's system (its `system` kept beside it), else the registry's."""
+    cut: dict[tuple[int, str], tuple[dict[str, Any], str, list[Any]]] = {}
     while _size(data) > budget:
         lists = [(f, k) for finding in data.get("found", []) for f in (finding, finding.get("queue"))
                  if isinstance(f, dict) for k in keys if isinstance(f.get(k), list) and len(f[k]) > 1]
@@ -14883,8 +14903,10 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_
             break
         finding, key = max(lists, key=lambda fk: len(fk[0][fk[1]]))
         finding.setdefault(f"{key}_total", len(finding[key]))
+        cut.setdefault((id(finding), key), (finding, key, finding[key]))
         finding[key] = finding[key][:len(finding[key]) // 2]
         data["trimmed"] = TRIM_NOTES["lists"]
+    _refill_lists(data, list(cut.values()), budget - TRIM_REFILL_ROOM)
     limit = 4096
     while _size(data) > budget and limit >= 64:
         data.update(_cut_text({k: v for k, v in data.items() if k not in ("caution", "trimmed", "text_cut")}, limit))
