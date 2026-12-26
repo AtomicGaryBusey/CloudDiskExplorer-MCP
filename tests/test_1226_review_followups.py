@@ -145,7 +145,7 @@ async def test_an_estimate_stands_for_the_builds_it_read_only(monkeypatch, read,
 
 
 @pytest.mark.parametrize("again", ["old", "new"])
-async def test_an_index_built_again_by_the_command_line_is_seen(call, cdexp_env, tmp_path, again):
+async def test_an_index_built_again_by_the_command_line_is_seen(call, cdexp_env, tmp_path, monkeypatch, again):
     if "expect-builds" not in (await srv._features() or []):
         pytest.skip("this cdexp cannot be told which builds to compare")
     for name in ("old", "new"):
@@ -157,6 +157,8 @@ async def test_an_index_built_again_by_the_command_line_is_seen(call, cdexp_env,
     options = {"other_disk": f"{again}-new", "other_volume": "0"}
     job = await call("cdexp_run_analysis", disk=f"{again}-old", volume="0", kind="diff", options={**options, "hash_estimate": True}, wait_seconds=60)
     hashed = (f"{again}-old", "0", {**options, "hash": True})
+    read = srv._estimate_read  # local disks here, for which cdexp gives no fetch
+    monkeypatch.setattr(srv, "_estimate_read", lambda rows, *more: read([{**row, "fetch_both": 0, "fetch_unknown_files": 0} for row in rows], *more))
     assert (await srv._diff_estimated(*hashed))[0] == job["job"]["id"]
     subprocess.run([str(CDEXP), "index", f"{again}-{again}", "-v", "0"], env=cdexp_env, check=True, capture_output=True)
     assert await srv._diff_estimated(*hashed) is None

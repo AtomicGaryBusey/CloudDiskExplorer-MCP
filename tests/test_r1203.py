@@ -1270,10 +1270,11 @@ async def test_the_refusal_names_a_size_cap_where_declared(monkeypatch):
     assert "hash_max_size" not in await srv._diff_hash_refusal("a", "1", OPTS)
 
 
-async def test_a_cap_under_the_large_files_lets_the_diff_start(monkeypatch):
+async def test_a_cap_under_the_large_files_takes_them_off(monkeypatch):
     _cap_gate(monkeypatch)
-    assert await srv._diff_hash_refusal("a", "1", {**OPTS, "hash_max_size": (8 << 30) - 1}) is None
-    assert await srv._diff_hash_refusal("a", "1", {**OPTS, "hash_max_size": 8 << 30}) is not None  # not over it
+    assert f"come to {1 << 30} and {1 << 30} bytes" in await srv._diff_hash_refusal("a", "1", {**OPTS, "hash_max_size": (8 << 30) - 1})
+    not_over = await srv._diff_hash_refusal("a", "1", {**OPTS, "hash_max_size": 8 << 30})
+    assert f"come to {9 << 30} and {9 << 30} bytes" in not_over
 
 
 @pytest.mark.parametrize("value", [0, -1, True, "5", 1.5])

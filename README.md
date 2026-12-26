@@ -544,7 +544,7 @@ It was last checked against cdexp `8302027`.
 | a file whose archive ends inside it: `cut_short` on its row and on every read, search and type of it; not hashed, with the reason | `6d515341`, `62e50bb0` (feature `archive-cut-short`) |
 | `entry_note` on a live entry's row (what is damaged or odd in it; on ext and XFS, a link whose target could not be read) | `ab01012d` (ext and XFS; no feature) |
 | A `hash_estimate` diff decides whether the hashed diff may start, and that diff is of the index builds its cost was judged by or reads no file | `fd0a8787` (feature `expect-builds`; with older builds the whole volumes are judged, never an estimate or an index's sizes, and the agent is told so) |
-| a hashed diff with a remote side starts without a `confirm_cost` where its files, or an estimate, come to little (before it, each asks: a file can hold more than its size in the index); archives always ask | `1ce2b3de` (feature `diff-held-sizes`) |
+| a hashed diff with a remote side starts without a `confirm_cost` where a finished `hash_estimate` knows all that would be fetched, and that is little (before it, each asks: a file can hold more than its size in the index); archives always ask | `1ce2b3de` (feature `diff-held-sizes`) |
 | A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | `a089a371` (feature `pattern-timeout`; with an older build no regular expression is sent: `grep` with `regex`, and `grep` of `text-logs`, `systemd-journal`, `search-index` and `unified-log`, are refused) |
 
 ## Changes that break older callers

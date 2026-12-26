@@ -122,9 +122,10 @@ async def _const(value):
     return value
 
 
-async def test_a_total_under_the_limit_starts(monkeypatch):
-    _bytes_gate(monkeypatch, {"a": {"root": BACKUP, "bytes": 3 * GIB}, "b": {"root": BACKUP, "bytes": 4 * GIB - srv.DIFF_ESTIMATE_FILE}})
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}) is None
+async def test_a_small_total_alone_starts_nothing(monkeypatch):
+    _bytes_gate(monkeypatch, {"a": {"root": BACKUP, "bytes": 3}, "b": {"root": BACKUP, "bytes": 4}})
+    refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
+    assert "come to 3 and 4 bytes" in refused and srv.DIFF_FETCH_MORE in refused
 
 
 @pytest.mark.parametrize("answer", [

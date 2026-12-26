@@ -373,9 +373,9 @@ async def test_an_older_cdexp_is_not_asked_to_estimate(call, monkeypatch):
 
 
 def _limit(size, a=0, b=0, possible=0, where="(volumes)", **fetch):
-    return {"where": where, "max_size": size, "files_a": 1, "bytes_a": a, "files_b": 1, "bytes_b": b, "possible_files": 0,
-            "possible_bytes": possible, "fetch_a": None, "fetch_b": None, "fetch_both": 0, "fetch_unknown_files": None,
-            "fetch_unknown_bytes": None, **fetch}
+    return {"where": where, "max_size": size, "files_a": 0, "bytes_a": a, "files_b": 0, "bytes_b": b, "possible_files": 0,
+            "possible_bytes": possible, "fetch_a": None, "fetch_b": None, "fetch_both": 0, "fetch_unknown_files": 0,
+            "fetch_unknown_bytes": 0, **fetch}
 
 
 ROWS = [_limit(100, 1, 2, 4), _limit(1000, 10, 20, 40), _limit(None, 100, 200, 400)]
@@ -390,13 +390,10 @@ def test_an_estimates_figure_is_the_first_limit_that_takes_the_cap(cap, size):
 def test_an_estimates_figure_counts_every_image_and_the_pages_fetched():
     rows = [_limit(None, 1, where="(volumes)"), _limit(None, 2, where="/vm.vhd"), _limit(None, 3, where="(all)")]
     assert srv._estimate_read(rows, SAID, None, True) == 3
-    fetched = {"fetch_both": 5000, "fetch_unknown_files": 2, "fetch_unknown_bytes": 30}
-    assert srv._estimate_read([_limit(None, 1, **fetched)], SAID, None, False) == 5030 + 2 * srv.DIFF_ESTIMATE_FILE
+    # the security review's case: 80 KiB in 20 pieces costs 20 pages of 64 KiB; and an allowance of 1 MiB for each file
+    pieces = _limit(None, 80 << 10, 0, 7, fetch_both=20 << 16, files_a=1, files_b=2, possible_files=4)
+    assert srv._estimate_read([pieces], SAID, None, False) == (20 << 16) + 7 * srv.DIFF_ESTIMATE_FILE
     assert srv._estimate_read([_limit(None, 9000, fetch_both=5000)], SAID, None, False) == 9000
-    # what is fetched not known: a page beside each file's bytes
-    unknown = _limit(None, 9000, 1, 2, fetch_both=None, files_a=3, files_b=4, possible_files=5)
-    assert srv._estimate_read([unknown], SAID, None, False) == 9003 + 12 * srv.DIFF_ESTIMATE_FILE
-    assert srv._estimate_read([{**unknown, "possible_files": None}], SAID, None, False) is None
     assert srv._estimate_read([_limit(None, str(1 << 60))], SAID, None, False) == 1 << 60
 
 
@@ -409,7 +406,11 @@ def test_an_estimates_figure_counts_every_image_and_the_pages_fetched():
     (ROWS, {**SAID, "notes": [None, "another"]}, False, True),
     (ROWS, {}, False, False), (ROWS, None, False, False), ([], SAID, False, False), (["?"], SAID, False, False), ([*ROWS, "?"], SAID, False, False),
     ([_limit(None, a=True)], SAID, False, False), ([_limit(None, possible=None)], SAID, False, False),
-    ([_limit("?", 1)], SAID, False, False), (["?", *ROWS], SAID, False, True)])
+    ([_limit("?", 1)], SAID, False, False), (["?", *ROWS], SAID, False, True),
+    # what would be fetched is not known, for all of the files or for some
+    ([_limit(None, 1, fetch_both=None)], SAID, False, False), ([_limit(None, 1, fetch_unknown_files=1)], SAID, False, False),
+    ([_limit(None, 1, fetch_unknown_files=None)], SAID, False, False), ([_limit(None, 1, files_a=None)], SAID, False, False),
+    ([_limit(None, 1, files_b=None)], SAID, False, False), ([_limit(None, 1, possible_files=None)], SAID, False, False)])
 def test_an_estimate_that_does_not_bound_the_run_gives_no_figure(rows, summary, into, bounds):
     assert (srv._estimate_read(rows, summary, None, into) is not None) is bounds
 
@@ -471,7 +472,7 @@ async def test_a_finished_estimate_decides_the_hashed_diff(monkeypatch):
     assert await srv._diff_hash_refusal("pc", "2", HASHED) is None
     _gate(monkeypatch, [_run()], {"9": ([_limit(GIB, 1), _limit(None, 3 * GIB, 3 * GIB)], SAID)})
     text = await srv._diff_hash_refusal("pc", "2", HASHED)
-    assert text.startswith("not started: by cdexp's own estimate (job 1-9)") and f"reads {6 * GIB} bytes (6.0 GiB)" in text
+    assert text.startswith("not started: by cdexp's own estimate (job 1-9)") and f"fetches about {6 * GIB} bytes (6.0 GiB," in text
     assert text.endswith("To hash them anyway")
     assert await srv._diff_hash_refusal("pc", "2", {**HASHED, "hash_max_size": GIB}) is None
 
@@ -519,7 +520,9 @@ async def test_an_estimate_run_by_cdexp_reads_as_a_table_of_limits(call, indexed
     assert page["rows"][-1]["max_size"] is None and page["summary"]["estimate"] is True
     assert {"max_size", "bytes_a", "bytes_b", "possible_bytes"} <= set(page["rows"][0])
     assert "sides_order" not in page
-    assert srv._estimate_read(page["rows"], page["summary"], None, False) is not None
+    assert srv._estimate_read(page["rows"], page["summary"], None, False) is None  # local disks: nothing is said of a fetch
+    fetched = [{**row, "fetch_both": 1, "fetch_unknown_files": 0} for row in page["rows"]]
+    assert srv._estimate_read(fetched, page["summary"], None, False) >= srv.DIFF_ESTIMATE_FILE
 
 
 def test_a_later_estimate_is_no_later_diff_of_the_same_sides(monkeypatch):

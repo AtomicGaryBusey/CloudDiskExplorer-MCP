@@ -757,9 +757,10 @@ async def test_small_images_refuse_too_and_none_are_asked_without_into_images(mo
         text = await srv._diff_hash_refusal("a", "1", OPTS_INTO)
         assert "That is no limit: sparse" in text and "together), about " in text and "at most about" not in text
     _into_gate(monkeypatch, {"a": NONE, "b": NONE})
-    assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None
+    said = await srv._diff_hash_refusal("a", "1", OPTS_INTO)
+    assert srv.DIFF_FETCH_MORE in said and "image file" not in said  # no image: only the pages are not known
     asked = _into_gate(monkeypatch, {"a": SIZED, "b": NONE})
-    assert await srv._diff_hash_refusal("a", "1", {**OPTS_INTO, "into_images": False}) is None and asked == []
+    assert "image file" not in await srv._diff_hash_refusal("a", "1", {**OPTS_INTO, "into_images": False}) and asked == []
 
 
 @_pytest.mark.parametrize("b_answer, words", [
@@ -778,7 +779,7 @@ async def test_local_sides_and_an_older_cdexp_keep_the_old_rule(monkeypatch):
     assert await srv._diff_hash_refusal("a", "1", OPTS_INTO) is None  # both local: the gate's own exemption
     asked = _into_gate(monkeypatch, {"a": SIZED, "b": NONE}, features={srv.DIFF_ROOT_BYTES})
     assert (await srv._diff_hash_refusal("a", "1", OPTS_INTO)).count(srv.DIFF_IMAGES_UNBOUND) == 1 and asked == []
-    assert await srv._diff_hash_refusal("a", "1", {**OPTS_INTO, "into_images": False}) is None  # small outer sides
+    assert srv.DIFF_IMAGES_UNBOUND not in await srv._diff_hash_refusal("a", "1", {**OPTS_INTO, "into_images": False})
 
 
 # -- cdexp 04bf731d: a mail job's "PATH: None" notes stand for messages not listed, said first ----------------------

@@ -563,8 +563,8 @@ async def test_a_hashed_diff_with_deleted_counts_a_folders_deleted_bytes(monkeyp
             f"hard link's name counted, an upper bound), and its deleted file entries' {2 * GIB} bytes, as the "
             "entries give their sizes (a diff with deleted hashes those it can read).") in refused
     assert "deleted file entries' 0 bytes" in refused
-    # Without deleted, the live files only: 3 and 1 GiB, which start.
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}) is None
+    # Without deleted, the live files only: 3 and 1 GiB.
+    assert f"come to {3 * GIB} and {1 * GIB} bytes" in await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
 
 
 async def test_without_the_feature_the_live_total_and_its_caveat_stay(monkeypatch):

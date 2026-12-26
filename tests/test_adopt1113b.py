@@ -40,9 +40,9 @@ async def test_a_whole_volume_side_is_sized_by_cdexps_total_for_the_root(monkeyp
     assert ("a", {"root": "/"}) in asked and ("b", {"root": "/"}) in asked and finds == []
 
 
-async def test_a_whole_volume_total_under_the_limit_starts(monkeypatch):
-    _bytes_gate(monkeypatch, {"a": {"root": "/", "bytes": 3 * GIB}, "b": {"root": "/", "bytes": str(4 * GIB - srv.DIFF_ESTIMATE_FILE)}})
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}) is None  # decimal text is a total
+async def test_a_whole_volume_total_in_decimal_text_is_read(monkeypatch):
+    _bytes_gate(monkeypatch, {"a": {"root": "/", "bytes": 3 * GIB}, "b": {"root": "/", "bytes": str(4 * GIB)}})
+    assert f"come to {3 * GIB} and {4 * GIB} bytes" in await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
 
 
 async def test_the_whole_volumes_excludes_are_taken_off_by_logical_size(monkeypatch):

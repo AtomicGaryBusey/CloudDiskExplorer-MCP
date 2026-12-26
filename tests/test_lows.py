@@ -487,7 +487,7 @@ def test_no_side_comes_to_less_than_nothing():
 
 
 @pytest.mark.parametrize("case, refused", [
-    ("as it is", True), ("a total that is small", False), ("both local", False), ("an older cdexp", None), ("no known build", None),
+    ("as it is", True), ("a total that is small", "small"), ("both local", False), ("an older cdexp", None), ("no known build", None),
     ("held to its builds", True)])
 async def test_a_small_volume_whose_files_come_to_more_is_judged_by_them(monkeypatch, case, refused):
     """A sparse file, or many files on the same clusters: 5 GiB of files in a volume of 1 GiB."""
@@ -513,6 +513,8 @@ async def test_a_small_volume_whose_files_come_to_more_is_judged_by_them(monkeyp
     said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}, builds)
     if refused is None:  # nothing limits it: the volumes' sizes, said to be none
         assert f"come to {GIB} and {GIB} bytes" in said and srv.DIFF_NO_LIMIT in said and "at most" not in said
+    elif refused == "small":
+        assert "come to 1 and 1 bytes" in said and srv.DIFF_FETCH_MORE in said
     elif refused:
         assert f"come to {5 * GIB} and 1 bytes" in said and "together), about" in said and srv.DIFF_NO_LIMIT not in said
     else:
@@ -520,22 +522,6 @@ async def test_a_small_volume_whose_files_come_to_more_is_judged_by_them(monkeyp
 
 
 SMALL = {**B1, "bytes": 5}
-
-
-@pytest.mark.parametrize("side", ["a", "b"])
-@pytest.mark.parametrize("answer, options, starts", [
-    ({"files": 4095}, {}, True), ({"files": 4096}, {}, False), ({"files": None}, {}, False),
-    ({"files": 4000, "deleted_files": 200, "deleted_bytes": 1}, {}, True), ({"files": 4000, "deleted_files": 200, "deleted_bytes": 1}, {"deleted": True}, False),
-    ({"deleted_files": None, "deleted_bytes": 1}, {"deleted": True}, False)])
-async def test_many_small_files_ask_for_a_page_each(monkeypatch, side, answer, options, starts):
-    """Each costs a page of the reader at least, which the sum of their sizes does not show."""
-    other = {**SMALL, "deleted_bytes": 7}
-    _bytes_gate(monkeypatch, {"a": other, "b": other, side: {**SMALL, **answer}}, features=[*ROUTE, "diff-root-deleted"])
-    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, **options})
-    assert (said is None) is starts
-    if not starts and None not in answer.values():
-        files = 1 + answer["files"] + (200 if options else 0)
-        assert srv.DIFF_MANY_FILES.format(files=files) in said and srv.DIFF_NO_LIMIT not in said
 
 
 @pytest.mark.parametrize("kind, starts", [("ntfs", True), ("archive", False), (None, False), (RuntimeError("no answer"), False)])
@@ -549,15 +535,22 @@ async def test_an_archive_always_asks(monkeypatch, kind, starts):
 
     monkeypatch.setattr(srv, "_fs_type", fs)
     said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
+    assert (srv.DIFF_ARCHIVE in said) is not starts and (srv.DIFF_FETCH_MORE in said) is starts
+
+    async def estimated(*_a):
+        return "4", 9, {"a": "1", "b": "2"}
+
+    monkeypatch.setattr(srv, "_diff_estimated", estimated)
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
     assert said is None if starts else srv.DIFF_ARCHIVE in said
 
 
 @pytest.mark.parametrize("side", ["a", "b"])
-@pytest.mark.parametrize("answer, options, limited", [
+@pytest.mark.parametrize("answer, options, total", [
     (SMALL, {}, True), ({**SMALL, "root": "/"}, {"deleted": False}, True), ({"root": "/"}, {}, False), ({**SMALL, "bytes": None}, {}, False),
     ({**SMALL, "unread_dirs": 1}, {}, False), (RuntimeError("down"), {}, False), ({**SMALL, "deleted_bytes": 7}, {"deleted": True}, True),
     (SMALL, {"deleted": True}, False), ({**SMALL, "deleted_bytes": -1}, {"deleted": True}, False)])
-async def test_only_totals_of_both_sides_files_start_a_hashed_diff(monkeypatch, side, answer, options, limited):
+async def test_a_volumes_size_is_said_to_be_no_limit_and_a_total_to_leave_out_the_fetch(monkeypatch, side, answer, options, total):
     other = {**SMALL, "deleted_bytes": 7}
     _bytes_gate(monkeypatch, {"a": other, "b": other, side: answer}, features=[*ROUTE, "diff-root-deleted"])
 
@@ -566,7 +559,7 @@ async def test_only_totals_of_both_sides_files_start_a_hashed_diff(monkeypatch, 
 
     monkeypatch.setattr(srv, "_volume_size", size)
     said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, **options})
-    assert said is None if limited else srv.DIFF_NO_LIMIT in said and "at most" not in said
+    assert (srv.DIFF_FETCH_MORE in said) is total and (srv.DIFF_NO_LIMIT in said) is not total and "at most" not in said
 
 
 async def test_totals_are_no_limit_with_images_inside(monkeypatch):
@@ -576,9 +569,8 @@ async def test_totals_are_no_limit_with_images_inside(monkeypatch):
 
 
 async def test_without_held_sizes_nothing_starts_a_hashed_diff(monkeypatch):
-    """A file can hold more than its size in the index: until cdexp stops there, neither a total nor an estimate is a limit."""
+    """A file can hold more than its size in the index: until cdexp stops there, an estimate is no limit."""
     _bytes_gate(monkeypatch, {"a": SMALL, "b": SMALL}, features=ROUTE)
-    assert await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}) is None
     declared = srv._declared
 
     async def older(feature):
@@ -593,7 +585,7 @@ async def test_without_held_sizes_nothing_starts_a_hashed_diff(monkeypatch):
 
     monkeypatch.setattr(srv, "_diff_estimated", estimated)
     said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
-    assert "reads 9 bytes" in said and srv.DIFF_SIZES_NOT_HELD in said and "at most" not in said and "up to" not in said
+    assert "fetches about 9 bytes" in said and srv.DIFF_SIZES_NOT_HELD in said and "at most" not in said and "up to" not in said
 
 
 async def test_deleted_files_need_a_cdexp_that_counts_them(monkeypatch):

@@ -152,10 +152,15 @@ def summed(diff, monkeypatch):
     return asked
 
 
-async def test_a_sum_from_an_index_starts_a_diff_that_is_held_to_that_index(diff, summed):
-    run, posts, _, _, options = diff
-    await run()
-    assert summed == ["pc", "old"] and posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+async def test_a_sum_from_an_index_starts_nothing_by_itself(diff, summed):
+    """It did until 2026-12-26: no sum of sizes shows the pages that files in many pieces cost (security review)."""
+    run, posts, builds, _, options = diff
+    with pytest.raises(Exception, match="each costs whole pages") as refused:
+        await run()
+    assert summed == ["pc", "old"] and posts == []
+    builds.update(pc="pc-1", old="old-1")
+    await run(confirm_cost=_token(refused))
+    assert posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
 
 
 @pytest.mark.parametrize("images", [False, True])
@@ -435,8 +440,9 @@ async def test_small_volumes_whose_images_are_not_sized_start_nothing_either(dif
 
     monkeypatch.setattr(srv, "_volume_size", size)
     if bound:
-        await run()
-        assert len(posts) == 1
+        with pytest.raises(Exception, match="each costs whole pages"):
+            await run()
+        assert posts == []
         return
 
     async def unknown(_sides):
@@ -508,6 +514,7 @@ async def test_an_index_built_again_just_before_the_start_ends_the_diff_unread(c
     monkeypatch.setattr(srv, "_volume_size", size)
     monkeypatch.setattr(srv, "_disk_place", place)
     monkeypatch.setattr(srv, "_packed", lambda _sides: _false())  # an archive always asks: this is of the indexes
+    _fetch_known(monkeypatch)
     hashed = {"disk": f"e{again}-old", "volume": "0", "kind": "diff", "options": {**options, "hash": True}, "wait_seconds": 60}
     assert (await call("cdexp_run_analysis", **hashed))["job"]["status"] == "done"
     looked = srv._too_costly
@@ -522,6 +529,9 @@ async def test_an_index_built_again_just_before_the_start_ends_the_diff_unread(c
     assert out["job"]["status"] == "error" and out["job"]["error_code"] == "index_changed" and "index_changed_note" in out["job"], out
     assert "index_changed_note" in await call("cdexp_job_status", job_id=out["job"]["id"])
     monkeypatch.setattr(srv, "_too_costly", looked)
+    with pytest.raises(ToolFailed, match="each costs whole pages"):  # the estimate was of the index before
+        await call("cdexp_run_analysis", **hashed)
+    await call("cdexp_run_analysis", **{**hashed, "options": {**options, "hash_estimate": True}})
     assert (await call("cdexp_run_analysis", **hashed))["job"]["status"] == "done"
 
 
@@ -564,6 +574,7 @@ async def test_an_index_inside_an_image_that_is_gone_is_built_again_with_nothing
 
     monkeypatch.setattr(srv, "_volume_size", size)
     monkeypatch.setattr(srv, "_disk_place", place)
+    _fetch_known(monkeypatch)
     monkeypatch.setattr(srv, "COST_LARGE", 15 << 20)  # between the estimate, about 6 MB, and all of a side
     with pytest.raises(ToolFailed, match="by cdexp's own estimate.*not held to that estimate") as refused:
         await call("cdexp_run_analysis", **where, options={**options, "hash": True})
@@ -576,8 +587,15 @@ async def _false():
     return False
 
 
-async def test_a_small_diff_starts_by_cdexps_total_and_an_archives_does_not(call, cdexp_env, tmp_path, monkeypatch):
-    """Real cdexp: two floppy disks taken for remote ones start without a question; the same files in two archives ask."""
+def _fetch_known(monkeypatch):
+    """The disks here are local, for which cdexp gives no fetch: say that it is as many bytes as are read."""
+    read = srv._estimate_read
+    monkeypatch.setattr(srv, "_estimate_read", lambda rows, *more: read(
+        [{**row, "fetch_both": row["bytes_a"], "fetch_unknown_files": 0} for row in rows], *more))
+
+
+async def test_a_small_diff_starts_by_a_known_fetch_only_and_an_archives_never(call, cdexp_env, tmp_path, monkeypatch):
+    """Real cdexp, two floppy disks taken for remote ones: an estimate starts the diff only where it knows what is fetched."""
     if not {"expect-builds", "diff-held-sizes"} <= set(await srv._features() or []):
         pytest.skip("this cdexp does not stop at a file's size in the index")
     floppy = gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "floppy-1440.img.gz").read_bytes())
@@ -594,10 +612,17 @@ async def test_a_small_diff_starts_by_cdexps_total_and_an_archives_does_not(call
 
     monkeypatch.setattr(srv, "_disk_place", place)
 
-    async def run(kind):
+    async def run(kind, how="hash"):
         return await call("cdexp_run_analysis", disk=f"held-old-{kind}", volume="0", kind="diff",
-                          options={"other_disk": f"held-new-{kind}", "other_volume": "0", "hash": True}, wait_seconds=60)
+                          options={"other_disk": f"held-new-{kind}", "other_volume": "0", how: True}, wait_seconds=60)
 
+    with pytest.raises(ToolFailed, match="each costs whole pages"):
+        await run("img")
+    for kind in ("img", "tar"):
+        assert (await run(kind, "hash_estimate"))["job"]["status"] == "done"
+    with pytest.raises(ToolFailed, match="each costs whole pages"):  # a local disk's estimate says nothing of a fetch
+        await run("img")
+    _fetch_known(monkeypatch)
     assert (await run("img"))["job"]["status"] == "done"
     with pytest.raises(ToolFailed, match="a side is an archive"):
         await run("tar")

@@ -20965,7 +20965,7 @@ DIFF_ESTIMATE_LIMITS = 16  # more than the rows cdexp gives for one place, one f
 DIFF_ESTIMATE_OPTIONS = frozenset({"hash", "hash_max_size", "hash_estimate", "label_a", "label_b"})
 DIFF_NOT_KEPT_MARK = "a source here is not strongly versioned"  # cdexp's note
 DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents "
-                         "and gives what this diff would read under each hash_max_size, which then decides here.")
+                         "and gives what this diff would read under each hash_max_size, which then decides here if it knows all that would be fetched.")
 # Without expect-builds no estimate decides (_diff_estimated), and the agent is not told that one would.
 DIFF_ESTIMATE_ONLY_SHOWS = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and "
                             "gives what this diff would read under each hash_max_size. It does not decide here "
@@ -20982,8 +20982,8 @@ DIFF_SIZES_NOT_HELD = (" That is no limit with this version of cdexp: a file can
                        "hash reads all of it (the feature diff-held-sizes stops there).")
 DIFF_ARCHIVE = (" That is no limit: a side is an archive, or its file system is not known, and a file in an archive can need far more of its "
                 "stored bytes read than its size says.")
-DIFF_MANY_FILES = (" That is what the files hold; there are {files} of them, and each can cost up to 1 MiB more to fetch, so it can come to "
-                   "much more.")
+DIFF_FETCH_MORE = (" That is what the files hold: over a network each costs whole pages for every piece it lies in, so more can be "
+                   "fetched.")
 DIFF_UNSIZED = ("not started: a diff with hash can read every file's data on both sides to hash it. cdexp gives no size for a "
                 "side's volume, so how much that is, and how long it would take, is not known.")
 DIFF_NO_VOLUME = "not started: there is no volume {volume} on disk {disk}: cdexp_disk_info lists the labels"
@@ -20996,8 +20996,8 @@ DIFF_IMAGES_UNBOUND = " What the disk image files hold, which into_images hashes
 INDEX_CHANGED_NOTE = ("index_changed: nothing was compared. A volume's index was built again just after this diff's cost was "
                       "judged by it, so cdexp stopped before it read a file. This is no sign that the sides are alike: run it again "
                       "with the same options, and its cost is judged anew (a refusal then gives a new confirm_cost token)")
-DIFF_ESTIMATED = ("not started: by cdexp's own estimate (job {job}) this diff with hash reads {size} bytes "
-                  "({gib:.1f} GiB), both sides together, about {when} (at {pace}). That job's rows give what each "
+DIFF_ESTIMATED = ("not started: by cdexp's own estimate (job {job}) this diff with hash fetches about {size} bytes "
+                  "({gib:.1f} GiB, with 1 MiB for each file's own records and read-ahead), both sides together, in about {when} (at {pace}). That job's rows give what each "
                   "hash_max_size would read.")
 
 
@@ -21035,15 +21035,13 @@ def _estimate_read(rows: list[Any], summary: Any, cap: Any, into: bool) -> int |
         if row.get("max_size") is not None and (limit is None or cap is None or limit < cap):
             continue
         counts = [_taken_off(row.get(k)) for k in ("bytes_a", "bytes_b", "possible_bytes")]
-        if any(n is None for n in counts):
+        files = [_taken_off(row.get(k)) for k in ("files_a", "files_b", "possible_files")]
+        fetched = _taken_off(row.get("fetch_both"))
+        # Security review, 2026-12-26: a file in many pieces costs a page for each, which no sum of sizes shows. So only the pages
+        # that cdexp counted tell, for all of the files. Its note says that a file's own metadata and read-ahead can add to them.
+        if fetched is None or None in counts or None in files or _taken_off(row.get("fetch_unknown_files")) != 0:
             return None
-        unknown = _taken_off(row.get("fetch_unknown_files")) or 0
-        if row.get("fetch_both") is None:  # not known: a page beside each file's bytes
-            files = [_taken_off(row.get(k)) for k in ("files_a", "files_b", "possible_files")]
-            return None if any(n is None for n in files) else sum(counts) + sum(files) * DIFF_ESTIMATE_FILE  # type: ignore[arg-type]
-        fetched = (_taken_off(row.get("fetch_both")) or 0) + (_taken_off(row.get("fetch_unknown_bytes")) or 0) \
-            + unknown * DIFF_ESTIMATE_FILE
-        return max(sum(counts), fetched)  # type: ignore[arg-type]
+        return max(sum(counts), fetched) + sum(files) * DIFF_ESTIMATE_FILE  # type: ignore[arg-type]
     return None
 
 
@@ -21160,7 +21158,7 @@ async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds:
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None) -> str | None:
     """The refusal of a diff with hash where the files of a side (those its excludes leave out not counted) come to more than
-    COST_LARGE, or nothing limits what they come to, and either side is not known to be local; None otherwise
+    COST_LARGE by a finished estimate, or no such estimate tells, and either side is not known to be local; None otherwise
     (a side's size not known: _diff_unsized). builds is given the index builds that the sizes and the estimate here are of, looked at
     first: the diff is started with them, so that an index built again meanwhile ends it unread (acf_920e6326). Where they
     are not known, or cdexp cannot be told them, nothing that an index says is taken off the volumes: another index could be
@@ -21196,11 +21194,9 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     gones: list[int | None] = []
     shorts: list[bool] = []
     capped: list[bool] = []
-    counts: list[int | None] = []  # how many files a side has, by the same answer
     totals: list[int | None] = []  # cdexp's sum of a side's files' sizes, less those excluded, where that sizes it
     for (d, v), root, g, whole in zip(sides, roots, given, sizes):
         off, gone, short, cap, big, total = 0, None, False, False, [], None
-        count: int | None = None
         if root is None or (root == "/" and not by_route):
             folder = None
         elif by_route:
@@ -21223,8 +21219,6 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
                 gone = _taken_off(answer.get("deleted_bytes"))
                 folder += gone or 0
             total = folder
-            seen = [_taken_off((answer or {}).get(key)) for key in ("files", "deleted_files")[:2 if options.get("deleted") else 1]]
-            count = None if None in seen else sum(seen)  # type: ignore[arg-type]
             # Backlog item 58 counted the volume's size here, as if a volume were read once at most. A diff hashes each name's
             # file by itself, at its full size (cdexp's session, 2026-12-26), so the total is the limit; it is only said.
             cap = folder is not None and folder > whole
@@ -21237,7 +21231,6 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
         shorts.append(short)
         capped.append(cap)
         totals.append(total)
-        counts.append(count)
     no_tables: list[list[bool]] = [[], []]  # backlog item 81 (b): the sides whose finds met extents_not_built
     fat_doubts: list[list[bool]] = [[], []]  # backlog item 88: the sides whose metadata says a stale FAT is read
     left_out = [await _excluded_bytes(d, v, excludes, deleted=bool(options.get("deleted")), no_table=met,
@@ -21280,13 +21273,10 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     # A volume's own size is no limit on what a diff hashes (acf_920e6326, 2026-12-26): only the files' sizes are, deleted ones too
     # where those are compared.
     held = await _declared(DIFF_HELD_SIZES_FEATURE)  # and no file is read past its size there
-    limited = held and all(folder is not None and (gone is not None or not options.get("deleted")) for folder, gone in zip(in_folder, gones))
-    # The held sizes limit what is read of each file, not what is fetched for it (cdexp's session, 2026-12-26): a page at least, and
-    # for an archive's member any number of stored bytes.
+    limited = all(folder is not None and (gone is not None or not options.get("deleted")) for folder, gone in zip(in_folder, gones))
+    # Even they limit what is read, not what is fetched (security review, 2026-12-26): a page for each piece of a file, and for an
+    # archive's member any number of stored bytes. So only an estimate, which counts the pages, starts a diff (below).
     packed = await _packed(sides)
-    if limited and not packed and not inner and None not in counts and all(
-            size + n * DIFF_ESTIMATE_FILE <= COST_LARGE for size, n in zip(sizes, counts)):
-        return None
     places = [await _disk_place(d) for d, _ in sides]
     if all(place == "local" for place in places):
         return None
@@ -21326,7 +21316,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + (DIFF_UNBOUND if unbound else folders) + (
                 DIFF_SIZES_NOT_HELD if not held else DIFF_NO_LIMIT if not limited else DIFF_ARCHIVE if packed else
-                DIFF_MANY_FILES.format(files=sum(counts)) if None not in counts else "")
+                DIFF_FETCH_MORE)
             + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_INNER_ONLY if inner else DIFF_ESTIMATE_SUGGEST
                              if held and not packed and await _declared(EXPECT_BUILDS_FEATURE) else DIFF_ESTIMATE_ONLY_SHOWS) + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
