@@ -74,7 +74,7 @@ async def test_a_saved_file_is_scrubbed_by_the_cell(secret, monkeypatch, tmp_pat
 
     monkeypatch.setattr(srv.client, "chunks", chunks)
     monkeypatch.setattr(srv, "RANGE_BLOCK", 23)
-    fd = os.open(tmp_path / "x.csv", os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(tmp_path / "x.csv", os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
     try:
         await srv._write_results("1", "t", fd, {"bytes": 0, "written": 0}, srv._window_scrubber(), srv.time.monotonic() + 60)
     finally:
