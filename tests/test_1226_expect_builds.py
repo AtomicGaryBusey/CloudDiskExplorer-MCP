@@ -590,8 +590,8 @@ async def _false():
 def _fetch_known(monkeypatch):
     """The disks here are local, for which cdexp gives no fetch: say that it is as many bytes as are read."""
     read = srv._estimate_read
-    monkeypatch.setattr(srv, "_estimate_read", lambda rows, *more: read(
-        [{**row, "fetch_both": row["bytes_a"], "fetch_unknown_files": 0} for row in rows], *more))
+    monkeypatch.setattr(srv, "_estimate_read", lambda rows, summary, *more: read(
+        [{**row, "fetch_both": row["bytes_a"], "fetch_unknown_files": 0} for row in rows], {**summary, "fetch_pages_kept": True}, *more))
 
 
 async def test_a_small_diff_starts_by_a_known_fetch_only_and_an_archives_never(call, cdexp_env, tmp_path, monkeypatch):

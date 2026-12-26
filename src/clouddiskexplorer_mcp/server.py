@@ -20963,7 +20963,7 @@ async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) ->
 DIFF_ESTIMATE_FILE = 1 << 20  # cdexp's page and read-ahead: at most this beside a file's own bytes
 DIFF_ESTIMATE_LIMITS = 16  # more than the rows cdexp gives for one place, one for each limit
 DIFF_ESTIMATE_OPTIONS = frozenset({"hash", "hash_max_size", "hash_estimate", "label_a", "label_b"})
-DIFF_NOT_KEPT_MARK = "a source here is not strongly versioned"  # cdexp's note
+DIFF_NOT_KEPT_MARK = "a source here is not strongly versioned"  # cdexp's note, before the field fetch_pages_kept
 DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents "
                          "and gives what this diff would read under each hash_max_size, which then decides here if it knows all that would be fetched.")
 # Without expect-builds no estimate decides (_diff_estimated), and the agent is not told that one would.
@@ -21025,6 +21025,8 @@ def _estimate_read(rows: list[Any], summary: Any, cap: Any, into: bool) -> int |
     inside, notes = summary.get("inside_images"), summary.get("notes")
     if into and (summary.get("images_if_changed") or any(
             not isinstance(said, dict) or "error" in said for said in (inside.values() if isinstance(inside, dict) else ()))):
+        return None
+    if summary.get("fetch_pages_kept", True) is not True:  # cdexp 2a0ff168: a page can be fetched more than once (null: no remote source)
         return None
     if any(isinstance(n, str) and n.startswith(DIFF_NOT_KEPT_MARK) for n in (notes if isinstance(notes, list) else ())):
         return None

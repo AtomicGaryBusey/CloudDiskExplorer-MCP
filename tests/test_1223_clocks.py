@@ -404,6 +404,8 @@ def test_an_estimates_figure_counts_every_image_and_the_pages_fetched():
     (ROWS, {**SAID, "inside_images": {"/a": "?"}}, True, False),
     (ROWS, {**SAID, "notes": [srv.DIFF_NOT_KEPT_MARK + ", so what is read is not kept"]}, False, False),
     (ROWS, {**SAID, "notes": [None, "another"]}, False, True),
+    (ROWS, {**SAID, "fetch_pages_kept": True}, False, True), (ROWS, {**SAID, "fetch_pages_kept": False}, False, False),
+    (ROWS, {**SAID, "fetch_pages_kept": None}, False, False), (ROWS, {**SAID, "fetch_pages_kept": 1}, False, False),
     (ROWS, {}, False, False), (ROWS, None, False, False), ([], SAID, False, False), (["?"], SAID, False, False), ([*ROWS, "?"], SAID, False, False),
     ([_limit(None, a=True)], SAID, False, False), ([_limit(None, possible=None)], SAID, False, False),
     ([_limit("?", 1)], SAID, False, False), (["?", *ROWS], SAID, False, True),
@@ -521,6 +523,8 @@ async def test_an_estimate_run_by_cdexp_reads_as_a_table_of_limits(call, indexed
     assert {"max_size", "bytes_a", "bytes_b", "possible_bytes"} <= set(page["rows"][0])
     assert "sides_order" not in page
     assert srv._estimate_read(page["rows"], page["summary"], None, False) is None  # local disks: nothing is said of a fetch
+    assert page["summary"].get("fetch_pages_kept") is None
+    page["summary"].pop("fetch_pages_kept", None)
     fetched = [{**row, "fetch_both": 1, "fetch_unknown_files": 0} for row in page["rows"]]
     assert srv._estimate_read(fetched, page["summary"], None, False) >= srv.DIFF_ESTIMATE_FILE
 
