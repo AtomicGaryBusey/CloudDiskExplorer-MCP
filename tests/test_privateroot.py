@@ -3,6 +3,7 @@ check. Windows' is winfs.check_private, tested in test_winfs.py on Windows."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -449,3 +450,72 @@ def test_what_was_changed_before_a_failure_is_said_by_the_next_export(root, monk
         export.root_log(root)
     export.root_log(root)
     assert changed == [export.PRIVATE, log.name] * 2 and export.log_was_shared(root) and not export.log_was_shared(root)
+
+
+# -- Linux's access lists (POSIX ACLs) ---------------------------------------------------------------------------------
+# A named account's entry is bounded by the list's mask, which st_mode's group bits then are: an entry that lets another
+# account read is made to give nothing by them, and stays listed.
+
+LINUX_ONLY = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux POSIX ACLs")
+
+
+def _setfacl(*args):
+    if not shutil.which("setfacl") or not shutil.which("getfacl"):
+        pytest.skip("setfacl is not installed")
+    done = subprocess.run(["setfacl", *map(str, args)], capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"})
+    if "Operation not supported" in done.stderr:
+        pytest.skip("this filesystem takes no POSIX ACL")
+    assert not done.returncode, done.stderr
+
+
+def _entry(path):
+    """What the entry for account 65534 is and, where the mask takes from it, what it gives: "r--" or "r-- ---"."""
+    listed = subprocess.run(["getfacl", "-cnp", str(path)], capture_output=True, text=True, check=True).stdout
+    line = next(line for line in listed.splitlines() if line.startswith("user:65534:"))
+    return line.removeprefix("user:65534:").replace("#effective:", "").split()
+
+
+@LINUX_ONLY
+@pytest.mark.parametrize("name, gives", [(".", "r-x"), ("log", "r--")])
+def test_a_linux_read_entry_on_the_log_or_its_folder_gives_nothing_afterwards(root, name, gives):
+    log = export.root_log(root)
+    export.append([log], [{"record": "one"}])
+    path = log.parent if name == "." else log
+    _setfacl("-m", f"u:65534:{gives}", path)
+    assert _entry(path) == [gives]
+    assert export.root_log(root) == log
+    assert _entry(path) == [gives, "---"] and _mode(log.parent) == 0o700 and _mode(log) == 0o600
+    assert export.log_was_shared(root) and log.read_text() == '{"record": "one"}\n'
+    export.root_log(root)
+    assert not export.log_was_shared(root)
+
+
+@LINUX_ONLY
+@pytest.mark.parametrize("on", ["root", "folder"])
+def test_a_log_made_under_linux_default_entries_is_private_and_nothing_is_said(root, on):
+    """Default entries are taken by what is made inside, in place of the umask: the mode that it is made with bounds them."""
+    if on == "folder":
+        (root / export.PRIVATE).mkdir(mode=0o700)
+    _setfacl("-d", "-m", "u:65534:rwx", root if on == "root" else root / export.PRIVATE)
+    log = export.root_log(root)
+    export.append([log], [{"record": "one"}])
+    assert _entry(log) == ["rwx", "---"] and _mode(log) == 0o600 and _mode(log.parent) == 0o700
+    if on == "root":
+        assert _entry(log.parent) == ["rwx", "---"]
+    export.root_log(root)
+    assert not export.log_was_shared(root)
+
+
+@LINUX_ONLY
+@pytest.mark.parametrize("name", [".", "log"])
+def test_a_linux_write_entry_on_the_log_or_its_folder_refuses_the_export(root, name):
+    log = export.root_log(root)
+    export.append([log], [{"record": "one"}])
+    path = log.parent if name == "." else log
+    _setfacl("-m", "u:65534:rwx", path)
+    with pytest.raises(export.ExportError, match="writable by its group or by others"):
+        export.root_log(root)
+    assert _entry(path) == ["rwx"] and not export.log_was_shared(root)  # refused, not mended
+    with pytest.raises(export.AppendError):
+        export.append([log], [{"record": "two"}])
+    assert log.read_text() == '{"record": "one"}\n'
