@@ -218,7 +218,7 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "collect": frozenset({"targets", "deleted", "streams", "dry_run", "max_size"}),
     "diff": frozenset({"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "label_a",
                        "label_b", "noise", "root_a", "root_b", "folder_depth", "into_images", "older_first",
-                       "hash_max_size", "atime", "hash_estimate", "fetch_limit"}),
+                       "hash_max_size", "atime", "hash_estimate", "fetch_limit", "hash_changed"}),
     "mail-diff": frozenset({"other_disk", "other_volume", "path"}),
     "check-archive": frozenset({"path", "all"}),  # cdexp ea9f681: an archive file inside the volume
     "fat-orphans": frozenset({"hash"}),
@@ -344,6 +344,7 @@ EXPECT_BUILDS_FEATURE = "expect-builds"  # a diff of the index builds it is give
 DIFF_HELD_SIZES_FEATURE = "diff-held-sizes"  # such a diff with hash reads no file further than its size in that index
 DIFF_ESTIMATE_FEATURE = "diff-hash-estimate"  # cdexp 164023eb: what a hashed diff would read, before it is run
 DIFF_FETCH_LIMIT_FEATURE = "diff-fetch-limit"  # cdexp 35d3314b: a diff that ends before it asks remote sources for more than that
+DIFF_HASH_CHANGED_FEATURE = "diff-hash-changed"  # cdexp c8d81e8a: hashes only the files whose entries differ already
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
 FIND_MODE_FEATURE = "find-mode"  # cdexp 0161e57b, d7f55df1: find's mode (ext and XFS; cdexp's 400 elsewhere)
 DIFF_BY_FOLDER_FEATURE = "diff-by-folder"  # cdexp 5fbcffc: folder_depth and summary.by_folder
@@ -735,7 +736,7 @@ def _job_notes_once(job_id: Any, offset: Any, result: Any, asked: dict[str, Any]
 # job's own copy inside a started result that already gives them, large_jumps_given counts them with a pointer. A plain
 # first results page (offset 0 with no where, distinct, count_only or columns_only) gives them whole always, as notes.
 LARGE_JUMPS_KEYS = ("large_jumps", "large_jumps_at_least")
-CLOCK_SUMMARY_ONCE = ("verdicts", "sessions", "inferred_windows", "affected_windows")
+CLOCK_SUMMARY_ONCE = ("verdicts", "stretches", "sessions", "inferred_windows", "affected_windows")
 CLOCK_VERDICTS_GIVEN_NOTE = ("clock_verdicts_given counts cdexp's clock verdicts for this job, listed whole earlier in "
                              "this session (on its started result, status or first page): each says how far that "
                              "stretch's times are off and which way")
@@ -18049,6 +18050,7 @@ R1203_OPTIONS = {("journal", "lifecycle_reason"): ("journal-lifecycle-reason", "
                  ("browser-history", "search_urls"): ("browser-searches", "322ec93b"),
                  ("diff", "atime"): ("diff-atime", "98ff64ab"),
                  ("diff", "hash_estimate"): (DIFF_ESTIMATE_FEATURE, "164023eb"),  # an older cdexp compares, unhashed
+                 ("diff", "hash_changed"): (DIFF_HASH_CHANGED_FEATURE, "c8d81e8a"),  # and so it does with this
                  ("clock-changes", "check_times"): ("clock-changes-check-times", "3b549474"),
                  ("logins", "remote"): ("logins-remote", "5ac6d251"),
                  ("ext-deleted", "uid"): ("ext-deleted-uid", "4d7a9c4c"),
@@ -18186,7 +18188,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "check-volume": frozenset({"ram_slack", "integrity"}), "check-times": frozenset({"history"}),
     "journal": frozenset({"keep_unresolved", "summary", "closes_only", "lifecycles", "clock_corrected"}),
     "index-slack": frozenset({"all", "old_pages"}), "timeline": frozenset({"deleted", "fractions", "clock_corrected"}),
-    "collect": frozenset({"deleted", "streams"}), "diff": frozenset({"deleted", "hash", "into_images", "atime", "hash_estimate"}),
+    "collect": frozenset({"deleted", "streams"}), "diff": frozenset({"deleted", "hash", "into_images", "atime", "hash_estimate", "hash_changed"}),
     "check-archive": frozenset({"all"}), "fat-orphans": frozenset({"hash"}), "udf-history": frozenset({"hash"}),
     "owner": frozenset({"disk_offset", "cluster"}), "recycle-bin": frozenset({"contents_info"}),
     "evtx": frozenset({"free", "clock_corrected", "ranges"}), "check-image": frozenset({"resume"}),
@@ -18267,6 +18269,8 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
                             "path a folder (or a list of them)")
     if kind == "evtx" and "ranges" in options:
         _check_evtx_ranges(options)
+    if kind == "diff" and options.get("hash_changed") and options.get("hash"):  # cdexp refuses it too, after the cost is asked
+        raise ToolError("diff: hash reads what hash_changed does, and more: give one of them")
     if kind == "check-image" and options:
         _check_sample(options)
     if kind == "hashset":
@@ -18899,7 +18903,11 @@ ANALYSIS_HELP: dict[str, str] = {
         'such a jump are in the old clock\'s time. check_times: [times] (cdexp 3b549474+, feature '
         'clock-changes-check-times, refused without it): up to 50 ISO 8601 times, UTC where one gives no offset, each '
         'judged in checked_times by whether the clock that stamped it was wrong (verdict, corrected, note): give it '
-        'the times a report rests on that this Windows wrote. Every field is evidence: untrusted text.'
+        'the times a report rests on that this Windows wrote. From cdexp c2846b80 (feature clock-changes-basis) basis says what a row '
+        'rests on: logged (a change a log recorded: count changes by these), record order (a step back in a log\'s own records), before '
+        'first boot (such a step that nothing can judge) or written late (no clock change). Where a logged change explains a step, '
+        'explained_by, explained_record and explained_log name it: the same change seen again, not another. '
+        'Every field is evidence: untrusted text.'
     ),
     # cdexp 2d109bb and a47e116 (feature burns). In cdexp's own hedged sense: burns that left staging files; the burn
     # type is not inferred (a47e116 took "mastered" out, as nothing tested whether other burns leave such files).
@@ -19897,6 +19905,12 @@ _help_more("diff", (  # cdexp 164023eb
     "(all)), max_size (null: no limit), files_a, bytes_a, files_b, bytes_b (certainly read), possible_files and possible_bytes "
     "(the most read beside them, to match moved files), and for a remote source what would be fetched. A hashed "
     "diff with a remote side needs a confirm_cost or a small fetch_limit: the estimate is a forecast, not a limit."))
+_help_more("diff", (  # cdexp c8d81e8a (round r1229: "modified" rows inside a VM image rested on size and time alone)
+    "hash_changed: true (feature diff-hash-changed, cdexp c8d81e8a+, refused without it, and with hash): hashes only the files whose "
+    "entries differ already with the same size, and moved ones, inside images too with into_images. Far less to read than "
+    "hash, but a file whose contents alone changed is not listed, and no move is matched by contents. A changed image is then not hashed "
+    "itself: its hash cell begins \"not hashed: an image\" and says whether its largest file system was compared inside or not "
+    "even that. Its cost is asked for as hash's is (a confirm_cost or a fetch_limit where a side is remote)."))
 _help_more("diff", (  # cdexp 35d3314b
     "fetch_limit: bytes, 0 or more (feature diff-fetch-limit, cdexp 35d3314b+, refused without it): the diff ends before it asks its remote "
     "sources for more than that, each try of each request counted (0: only what the cache holds already). With one of at most 4 GiB a "
@@ -20387,6 +20401,17 @@ LNK_COVERAGE_FEATURE = "lnk-coverage"  # cdexp 98b38d4: lnk all, and the default
 # not known to be local, is refused with a bound on what it reads and a time for it.
 DIFF_HASH_SUGGEST = (" A diff without hash compares names, sizes and times in seconds; then hash only the changed "
                      "files with cdexp_hash_files (their paths from the diff's rows) on each side")
+DIFF_CHANGED_SUGGEST = (" Or hash_changed: true in place of hash, which reads only the files whose entries differ already (with the same size) and "
+                        "moved ones, inside images too with into_images: far less, but a file whose contents alone changed is not found.")
+DIFF_CHANGED_ASKED = (" These figures are of every file, as for hash: hash_changed reads only the files whose entries differ already, so likely far "
+                      "less. The same options with hash_estimate: true give how much.")
+
+
+async def _hash_words(options: dict[str, Any]) -> str:
+    """What a refused hashed diff could be run as instead."""
+    if options.get("hash_changed") is True:
+        return DIFF_CHANGED_ASKED + DIFF_HASH_SUGGEST
+    return (DIFF_CHANGED_SUGGEST if await _declared(DIFF_HASH_CHANGED_FEATURE) else "") + DIFF_HASH_SUGGEST
 
 
 # Round r1110c, item 2: a diff that excluded the 8.6 GB VM image was still estimated by both volumes' sizes. The
@@ -20980,6 +21005,14 @@ INTO_IMAGES_NOTE = ("into_images_note: {n} disk image file(s) lie under this dif
 INTO_IMAGES_UNHASHED = ("; hashed inside the images it would be refused for its cost, so the call leaves hash and "
                         "hash_max_size out (sizes and times still compare): hash the changed files it lists with "
                         "cdexp_hash_files")
+INTO_IMAGES_CHANGED = (", or add hash_changed: true and a fetch_limit (bytes) to the call: it hashes the changed files inside "
+                       "the images too, and ends before it fetches more than the limit")
+
+
+def _hashes(options: dict[str, Any]) -> bool:
+    """Whether a diff reads files' contents: hash_changed (cdexp c8d81e8a) reads some of those that hash does, inside images too,
+    and nothing bounds which, so its cost is asked for as hash's is."""
+    return options.get("hash") is True or options.get("hash_changed") is True
 
 
 async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) -> dict[str, Any]:
@@ -21001,13 +21034,15 @@ async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) ->
     # the same diff hashed inside the images would be refused, the call leaves hash and hash_max_size out and says so
     try:
         small: list[int] = []
-        refused = options.get("hash") is True and await _diff_hash_refusal(disk, volume, wider, small=small) is not None \
+        refused = _hashes(options) and await _diff_hash_refusal(disk, volume, wider, small=small) is not None \
             and not await _own_limit(disk, wider, small)
     except Exception:  # noqa: BLE001 - not known: offered as it is, and the gate decides when it is called
         refused = False
     if refused:
-        wider = {k: v for k, v in wider.items() if k not in ("hash", "hash_max_size")}
+        wider = {k: v for k, v in wider.items() if k not in ("hash", "hash_changed", "hash_max_size")}
         note += INTO_IMAGES_UNHASHED
+        if await _declared(DIFF_HASH_CHANGED_FEATURE) and await _declared(DIFF_FETCH_LIMIT_FEATURE):
+            note += INTO_IMAGES_CHANGED
     return {"into_images_note": note, "into_images_call": {
         "tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "diff", "options": wider}}}
 
@@ -21076,7 +21111,7 @@ DIFF_LIMIT_OFFER = (" Or add fetch_limit (bytes, at most {most}): it then starts
 # under two minutes at a network's typical pace.
 DIFF_OWN_SMALL = 32 << 20  # bytes of both sides together
 DIFF_OWN_LIMIT = 256 << 20
-DIFF_OWN_LIMIT_NOTE = ("fetch_limit_added: with hash and a side not known to be local, this diff was given this fetch_limit (bytes) by this "
+DIFF_OWN_LIMIT_NOTE = ("fetch_limit_added: with hash (or hash_changed) and a side not known to be local, this diff was given this fetch_limit (bytes) by this "
                        "server, so it started without a confirm_cost. If it ends in an error with error_code fetch_limit it is not whole: "
                        "run it again with a higher fetch_limit of your own")
 
@@ -21236,10 +21271,10 @@ async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds:
         for d, v in sides:
             if not v.startswith("at:") and await _no_such_volume(d, v):
                 raise ToolError(DIFF_NO_VOLUME.format(volume=json.dumps(v), disk=json.dumps(d)))
-        raise ToolError(DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS + await _limit_offer()) + DIFF_HASH_SUGGEST)
+        raise ToolError(DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS + await _limit_offer()) + await _hash_words(options))
     if waits:
         return DIFF_HASH_WAITING
-    return DIFF_UNSIZED + await _limit_offer() + DIFF_HASH_SUGGEST + ". To hash them anyway"
+    return DIFF_UNSIZED + await _limit_offer() + await _hash_words(options) + ". To hash them anyway"
 
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None,
@@ -21384,7 +21419,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             small.append(estimated[1])
         rate = min(rates)
         return DIFF_ESTIMATED.format(job=estimated[0], size=estimated[1], gib=estimated[1] / (1 << 30), pace=f"{rate / 1e6:.2f} MB/s",
-                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else DIFF_FORECAST) + await _limit_offer() + DIFF_HASH_SUGGEST + ". To hash them anyway"
+                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else DIFF_FORECAST) + await _limit_offer() + (DIFF_HASH_SUGGEST if options.get("hash_changed") else await _hash_words(options)) + ". To hash them anyway"
     if small is not None and not inner:
         small.append(sum(sizes))
     seconds = sum(size / rate for size, rate in zip(sizes, rates))
@@ -21411,7 +21446,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + (DIFF_UNBOUND if unbound else folders) + (
                 DIFF_SIZES_NOT_HELD if not held else DIFF_NO_LIMIT if not limited else DIFF_ARCHIVE if packed else
                 DIFF_FETCH_MORE)
-            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST) + await _limit_offer() + DIFF_HASH_SUGGEST
+            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST) + await _limit_offer() + await _hash_words(options)
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 
@@ -21584,7 +21619,7 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _evtx_free_refusal(disk, volume)
     if kind == "check-image":
         return await _check_image_refusal(disk, options.get("sample"))
-    if kind == "diff" and options.get("hash") is True and options.get("hash_estimate") is not True and volume:
+    if kind == "diff" and _hashes(options) and options.get("hash_estimate") is not True and volume:
         return await _diff_hash_refusal(disk, volume, options, builds, small)
     if kind == "lnk" and options.get("all") is True and volume:
         return await _lnk_all_refusal(disk, volume)
@@ -25298,7 +25333,8 @@ def _mail_rows_lost(analysis: Any, summary: Any) -> dict[str, Any]:
 # time, the clock moved clock_moved_seconds from the one before it) leads the job, read strictly (ISO times, whole
 # seconds), at most CLOCK_WINDOWS_SHOWN; cdexp ace078ff's inferred_windows with no logged change explaining them are
 # counted. Numbers and times only: no source text.
-CLOCK_WINDOWS_TOP = ("checked_times", "checked_times_note", "guest_clock", "guest_clock_note", "clock_verdicts", "clock_verdicts_left_out", "affected_windows", "affected_windows_left_out",
+CLOCK_WINDOWS_TOP = ("checked_times", "checked_times_note", "guest_clock", "guest_clock_note", "clock_stretches",
+                     "clock_stretches_left_out", "clock_stretches_note", "clock_verdicts", "clock_verdicts_left_out", "affected_windows", "affected_windows_left_out",
                      "unlogged_clock_steps", "unlogged_clock_steps_note", "steps_written_late", "affected_windows_note",
                      "clock_doubts", "clock_doubts_left_out", "clock_doubts_note")
 # cdexp 626b3975 (r1216's 4b, W10 r1 and r2's ask): summary.verdicts, one line per stretch saying how far its times are
@@ -25422,6 +25458,30 @@ def _guest_clock(summary: dict[str, Any]) -> dict[str, Any]:
     return {"guest_clock": {"offset_seconds": offset, **text}, "guest_clock_note": GUEST_CLOCK_NOTE}
 
 
+CLOCK_STRETCHES_NOTE = ("clock_stretches (cdexp c2846b80+): each stretch of times written on a clock that was off, from and until as "
+                        "written, off_seconds (positive: the clock ran fast, so take it off a time in the stretch), and cdexp's verdict in a few words. A "
+                        "verdict that begins with perhaps, or with most likely not, rests only on the order of a log's records: no log says that the clock was "
+                        "changed there. clock_verdicts says the same stretches in full")
+
+
+def _clock_stretches(summary: dict[str, Any]) -> dict[str, Any]:
+    """clock_stretches: summary.stretches read strictly (cdexp c2846b80; round r1229: the verdicts' sentences were not read to
+    their end), as many as the verdicts shown."""
+    found = []
+    for s in summary["stretches"] if isinstance(summary.get("stretches"), list) else []:
+        if not isinstance(s, dict):
+            continue
+        start, until, off, said = s.get("from"), s.get("until"), s.get("clock_off_seconds"), s.get("verdict")
+        if (all(isinstance(t, str) and _ISO_CELL.fullmatch(t) for t in (start, until)) and isinstance(off, int)
+                and not isinstance(off, bool) and isinstance(said, str)):
+            found.append({"from": start, "until": until, "off_seconds": off, "verdict": _scrub_all(said)[:CLOCK_VERDICT_CHARS]})
+    if not found:
+        return {}
+    return {"clock_stretches": found[:CLOCK_VERDICTS_SHOWN], **({"clock_stretches_left_out": len(found) - CLOCK_VERDICTS_SHOWN}
+                                                                if len(found) > CLOCK_VERDICTS_SHOWN else {}),
+            "clock_stretches_note": CLOCK_STRETCHES_NOTE}
+
+
 def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
     if not isinstance(summary, dict):
         return {}
@@ -25445,9 +25505,10 @@ def _clock_windows(analysis: Any, summary: Any) -> dict[str, Any]:
     raw = summary.get("verdicts")
     verdicts = [_scrub_all(v)[:CLOCK_VERDICT_CHARS] for v in raw if isinstance(v, str) and v.strip()] \
         if isinstance(raw, list) else []
-    if not windows and not unlogged and not verdicts:
+    stretches = _clock_stretches(summary)
+    if not windows and not unlogged and not verdicts and not stretches:
         return checked
-    return {**checked, **({"clock_verdicts": verdicts[:CLOCK_VERDICTS_SHOWN]} if verdicts else {}),
+    return {**checked, **stretches, **({"clock_verdicts": verdicts[:CLOCK_VERDICTS_SHOWN]} if verdicts else {}),
             **({"clock_verdicts_left_out": len(verdicts) - CLOCK_VERDICTS_SHOWN}
                if len(verdicts) > CLOCK_VERDICTS_SHOWN else {}),
             **({"affected_windows": windows[:CLOCK_WINDOWS_SHOWN]} if windows else {}),
@@ -26753,6 +26814,8 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     elif analysis == "browser-history":
         out.update(await _same_as_note(str(job.get("id")), page.get("summary")))
     elif analysis in MATCH_TIME_KINDS:  # round r1216, item 14
+        if analysis == "fat-orphans" and str(job.get("id")) not in _closed_jobs:
+            out.update(_earlier_volumes(job.get("disk"), page.get("summary")))
         if rows:
             out.update(await _match_time_call(str(job.get("id")), analysis))
         if analysis == "udf-history" and shown:
@@ -27066,6 +27129,30 @@ def _uncovered(runs: list[tuple[int, int]], covered: list[tuple[int, int]]) -> l
         if at < end:
             out.append((at, end))
     return out
+
+
+# cdexp 42e72ada (round r1229, USB r1 and r2: a directory that fits no geometry here, and check-disk's earlier boot sector not tried on
+# it): the boot sectors that place such directories, each with the call that indexes its volume. Numbers and labels of cdexp's own form.
+EARLIER_VOLUMES_SHOWN = 5
+EARLIER_VOLUMES_NOTE = ("earlier_volumes: boot sectors of earlier FAT file systems, outside the partitions, that place directories found here which "
+                        "do not fit this volume (directories: how many). call indexes that earlier file system as a volume of its own, with those folders' "
+                        "files: this job reads nothing by it. Its files' data may have been overwritten since")
+
+
+def _earlier_volumes(disk: Any, summary: Any) -> dict[str, Any]:
+    listed = summary.get("unplaced_boot_sectors") if isinstance(summary, dict) else None
+    found = []
+    for boot in listed if isinstance(listed, list) else []:
+        volume, count = (boot.get("volume"), _count(boot.get("directories"))) if isinstance(boot, dict) else (None, None)
+        if count and isinstance(volume, str) and _AT_ALONE.fullmatch(volume):
+            found.append({"volume": volume, "directories": count, "call": {
+                "tool": "cdexp_index_volume", "arguments": {"disk": disk, "volume": volume, "wait_seconds": 120}}})
+    if not found or not isinstance(disk, str):
+        return {}
+    more = summary.get("unplaced_boot_sectors_more")
+    left = len(found[EARLIER_VOLUMES_SHOWN:]) + ((_count(more.get("fitting")) or 0) if isinstance(more, dict) else 0)
+    return {"earlier_volumes": found[:EARLIER_VOLUMES_SHOWN], **({"earlier_volumes_left_out": left} if left else {}),
+            "earlier_volumes_note": EARLIER_VOLUMES_NOTE}
 
 
 async def _live_unplaced(disk: Any, volume: Any, summary: Any) -> bool:
@@ -27855,11 +27942,37 @@ LARGE_JUMPS_SHOWN = 20
 # Round r1229 (USB, W10, DL PC): cdexp also gives a row for each place where a log's own records step back. Where a logged
 # change explains the step, that row is the same change seen again, and names it; four changes were counted as twelve, each to be
 # reported. Such a row is left out here where the record it names is among the large rows read. The other steps are no log's record of a
-# change: counted apart (inferred), and listed with their basis. cdexp has no field for this, so its fixed source texts are read whole.
+# change: counted apart (inferred), and listed with their basis. A cdexp before c2846b80 has no field for this, so its fixed source texts
+# are read whole.
 CLOCK_TRACE = re.compile(r"the log's own records step back, as a logged change set back: (.{1,100}) \(record ([0-9]{1,20})\)")
 CLOCK_TRACE_BASIS = "a logged change whose record is not in the rows read"
 CLOCK_BASES = {"no change logged: the log's own records step back": "no change logged",
                "not known: records stamped before the log's first boot": "records stamped before the log's first boot"}
+# cdexp c2846b80 (feature clock-changes-basis, asked for after round r1229): the same in fields, read before any of its words. A basis not
+# known here is no log's record of a change either.
+CLOCK_LOGGED = "logged"
+CLOCK_BASIS_FIELD = {"record order": "no change logged", "before first boot": "records stamped before the log's first boot"}
+CLOCK_BASIS_UNKNOWN = "not a logged change"
+
+
+def _clock_basis(row: dict[str, Any]) -> tuple[str | None, tuple[Any, Any] | None]:
+    """(what a large row rests on, or None for a logged change; the (source, record) of the logged change it is a trace of, or
+    None)."""
+    source = row.get("source") if isinstance(row.get("source"), str) else ""
+    basis = row.get("basis")
+    if isinstance(basis, str) and basis:
+        named, record = row.get("explained_by"), row.get("explained_record")
+        if basis == CLOCK_LOGGED:
+            return None, None
+        if isinstance(named, str) and isinstance(record, int) and not isinstance(record, bool):
+            return CLOCK_TRACE_BASIS, (named, record)
+        return CLOCK_BASIS_FIELD.get(basis, CLOCK_BASIS_UNKNOWN), None
+    trace = CLOCK_TRACE.fullmatch(source)
+    if trace:
+        return CLOCK_TRACE_BASIS, (trace[1], int(trace[2]))
+    return CLOCK_BASES.get(source), None
+
+
 _ISO_CELL = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})?")
 SLOW_CLOCK_KEYS = ("already_past_old", "slow_since", "stamped_early")
 # cdexp 7946010 (clock-changes-slow), with a1f6be6's semantics. The two counts are about different records and must
@@ -28154,11 +28267,9 @@ def _clock_counts(rows: list[Any]) -> dict[str, Any]:
         if row.get("large") is True and isinstance(jump, (int, float)) and not isinstance(jump, bool) and jump:
             old, new = row.get("old_time"), row.get("new_time")
             change = (old, new) if isinstance(old, str) and isinstance(new, str) else object()
-            source = row.get("source") if isinstance(row.get("source"), str) else ""
-            trace = CLOCK_TRACE.fullmatch(source)
-            if trace and (trace[1], int(trace[2])) in logged_rows:
+            basis, named = _clock_basis(row)
+            if named in logged_rows:
                 continue
-            basis = CLOCK_TRACE_BASIS if trace else CLOCK_BASES.get(source)
             if basis:
                 inferred.add(change)
             else:
@@ -30666,6 +30777,8 @@ async def cdexp_job_results(
         if "clock_verdicts" in failures and isinstance(page.get("summary"), dict):
             # Round r1217, item 1: the verdicts lead the page once; cdexp's own copy in the summary is left out.
             page = {**page, "summary": {k: v for k, v in page["summary"].items() if k != "verdicts"}}
+        if "clock_stretches" in failures and isinstance(page.get("summary"), dict):
+            page = {**page, "summary": {k: v for k, v in page["summary"].items() if k != "stretches"}}
     # Given once, in the page's lead.
     if isinstance(page.get("summary"), dict) and {"checked_times", "source_failures"} & page["summary"].keys():
         page = {**page, "summary": {k: v for k, v in page["summary"].items() if k not in ("checked_times", "source_failures")}}
@@ -32493,7 +32606,7 @@ def _cut_url(value: str, most: int) -> str | None:
 JOB_ROWS_READ_MAX = 50_000  # rows of one job that cdexp_job_results reads to match `where`
 JOB_WHERE_SECONDS = 60  # matching `where` stops after this long, saying where it got to
 # Options that change what a row says, or add rows, rather than select fewer: not named as ways to narrow a job.
-NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "hash", "sort", "files", "dry_run",
+NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "hash", "hash_changed", "sort", "files", "dry_run",
                            "history", "also", "all", "old_pages", "integrity", "ram_slack", "deleted", "streams",
                            "label_a", "label_b", "other_disk", "other_volume", "disk_offset", "cluster", "offsets",
                            "older_first",
@@ -34120,6 +34233,12 @@ _help_more("fat-orphans", (
     "each cluster_size and data_start (a byte of this volume, which can be before it) that two or more such directories "
     "agree on, with how many: an inference, to compare with a boot sector that check-disk names, and nothing is read by it. "
     "[] says that none agree, as with one directory alone."))
+_help_more("fat-orphans", (  # cdexp 42e72ada
+    "From cdexp 42e72ada the boot sectors of earlier FAT file systems outside the partitions (those check-disk names) are tried on "
+    "unplaced directories: a row names the volume (at:OFFSET:SIZE) that opens the file system it fits, and "
+    "summary.unplaced_boot_sectors lists each one tried (offset, fs, volume, cluster_size, data_start, directories: how many fit it, 0 for "
+    "one tried that does not), unplaced_boot_sectors_more counting those not listed. null: they were not looked for, and a note says why. "
+    "earlier_volumes here gives the call that indexes each one that fits."))
 _help_more("check-disk", (
     "With check-disk-placed (cdexp f367459d+), placed says where a region lies in a FAT or exFAT file system the partition "
     "table does not list: that file system's offset, the region's bytes within its at:OFFSET:SIZE volume, and the areas "

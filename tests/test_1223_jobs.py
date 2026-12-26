@@ -52,7 +52,7 @@ NOT_COVERING = {
     "timeline": {"deleted", "clock_corrected"}, "collect": {"targets", "deleted", "streams", "dry_run", "max_size"},
     "diff": {"other_disk", "other_volume", "only", "under", "exclude", "deleted", "hash", "noise", "root_a", "root_b",
              "folder_depth", "into_images", "hash_max_size",
-             "hash_estimate"},
+             "hash_estimate", "hash_changed"},
     "mail-diff": {"other_disk", "other_volume", "path"}, "check-archive": {"path", "all"}, "fat-orphans": {"hash"},
     "udf-history": {"hash"}, "owner": {"offsets", "disk_offset", "cluster"}, "recycle-bin": {"path"},
     "evtx": {"path", "ids", "providers", "after", "before", "events", "ranges"},

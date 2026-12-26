@@ -1000,7 +1000,7 @@ async def test_into_images_leaves_hash_out_where_the_hashed_form_is_refused(monk
     out = await srv._into_images_offer("a", "1", options)
     assert out["into_images_call"]["arguments"]["options"] == {"other_disk": "b", "other_volume": "2",
                                                               "into_images": True}
-    assert out["into_images_note"].endswith(srv.INTO_IMAGES_UNHASHED)
+    assert out["into_images_note"].endswith(srv.INTO_IMAGES_UNHASHED + srv.INTO_IMAGES_CHANGED)  # hash_changed: cdexp c8d81e8a
     assert asked == [{**options, "into_images": True}]  # the hashed form is the one sized
 
     async def starts(disk, volume, options, small=None):

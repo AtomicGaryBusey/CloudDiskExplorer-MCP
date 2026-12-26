@@ -547,6 +547,9 @@ It was last checked against cdexp `8302027`.
 | A hashed diff is of the index builds its cost was told by, or reads no file | `fd0a8787` (feature `expect-builds`; with older builds the cost told is the whole volumes', never an estimate's) |
 | A hashed diff reads no file past its size in the index (its cost is still a forecast: with a remote side it needs a `confirm_cost`, or a small `fetch_limit`) | `1ce2b3de` (feature `diff-held-sizes`) |
 | diff's `fetch_limit`: a run that `cdexp` ends before it asks remote sources for more; with one of at most 4 GiB a hashed diff needs no `confirm_cost`, and the server adds one of 256 MiB itself where the figures are small (`fetch_limit_added`) | `35d3314b` (feature `diff-fetch-limit`) |
+| diff's `hash_changed`: only the files whose entries differ already are hashed, inside images too with `into_images` | `c8d81e8a` (feature `diff-hash-changed`) |
+| `clock_stretches`: each stretch of times on a wrong clock in fields, with a verdict of a few words; `basis` and `explained_by` on `clock-changes` rows | `c2846b80` (feature `clock-changes-basis`) |
+| `earlier_volumes`: the boot sectors of earlier FAT file systems that place directories `fat-orphans` could not, each with the call that indexes its volume | `42e72ada` (no feature) |
 | A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | `a089a371` (feature `pattern-timeout`; with an older build no regular expression is sent: `grep` with `regex`, and `grep` of `text-logs`, `systemd-journal`, `search-index` and `unified-log`, are refused) |
 
 ## Changes that break older callers

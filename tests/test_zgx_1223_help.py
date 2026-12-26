@@ -33,7 +33,7 @@ OFFERED_SINCE = {("check-image", k): "a994f1fc" for k in ("sample", "seed", "res
 OFFERED_SINCE["browser-history", "no_ad_hosts"] = "3093ff64"
 OFFERED_SINCE["browser-history", "search_urls"] = "322ec93b"
 CLOCK_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
-OFFERED_SINCE |= {(kind, "clock_corrected"): "f4384b0b" for kind in CLOCK_KINDS} | {("diff", "hash_estimate"): "164023eb", ("diff", "fetch_limit"): "35d3314b", ("srum", "clock_corrected"): "ffa1f4b8"}
+OFFERED_SINCE |= {(kind, "clock_corrected"): "f4384b0b" for kind in CLOCK_KINDS} | {("diff", "hash_estimate"): "164023eb", ("diff", "fetch_limit"): "35d3314b", ("diff", "hash_changed"): "c8d81e8a", ("srum", "clock_corrected"): "ffa1f4b8"}
 # Whole kinds only a cdexp with this commit has.
 NEWER_KIND = {"mft-search": "d47f30c2"}
 # Names and features a kind's help gives that only a cdexp with this commit has.
@@ -63,6 +63,10 @@ NEWER_FEATURES.update({
 NEWER_FEATURES.update({(kind, "registry-clock-corrected"): "f4384b0b" for kind in CLOCK_KINDS})
 NEWER_FEATURES["srum", "srum-clock-corrected"] = "ffa1f4b8"
 NEWER_FEATURES["diff", "diff-hash-estimate"] = "164023eb"
+NEWER_FEATURES["diff", "diff-hash-changed"] = "c8d81e8a"
+NEWER_FEATURES["clock-changes", "clock-changes-basis"] = "c2846b80"
+NEWER_NAMES.update({("clock-changes", n): "c2846b80" for n in ("basis", "explained_by", "explained_record", "explained_log")})
+NEWER_NAMES.update({("fat-orphans", n): "42e72ada" for n in ("unplaced_boot_sectors", "unplaced_boot_sectors_more")})
 NEWER_FEATURES["diff", "diff-fetch-limit"] = "35d3314b"
 NEWER_FEATURES.update({(kind, kind): commit for kind, commit in NEWER_KIND.items()})
 NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"
