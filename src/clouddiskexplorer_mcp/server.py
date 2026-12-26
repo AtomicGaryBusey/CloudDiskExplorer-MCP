@@ -19848,7 +19848,8 @@ _help_more("diff", (  # cdexp 164023eb
     "hash_estimate: true (feature diff-hash-estimate, cdexp 164023eb+, refused without it), with the options the hashed run will "
     "have: reads no file's contents and compares nothing. Its rows, one for each maximum size, give where ((volumes), an image's path, or "
     "(all)), max_size (null: no limit), files_a, bytes_a, files_b, bytes_b (certainly read), possible_files and possible_bytes "
-    "(the most read beside them, to match moved files), and for a remote source what would be fetched."))
+    "(the most read beside them, to match moved files), and for a remote source what would be fetched. With disk images inside "
+    "(into_images) a large hashed diff still needs a confirm_cost: the estimate does not hold what is inside them."))
 _help_more("udf-history", (  # cdexp 23c998e0
     "From cdexp 23c998e0 removed is when an entry left the tree (the modified time of the first version of its parent "
     "that no longer names it, on a disc written as a VAT partition) and last_named the version before it; a rename "
@@ -20988,6 +20989,16 @@ DIFF_ESTIMATED = ("not started: by cdexp's own estimate (job {job}) this diff wi
                   "hash_max_size would read.")
 
 
+# The review's follow-up on acf_920e6326 (2026-12-26): cdexp holds a diff to the index builds of its two volumes, not to those of the
+# disk images inside them (casework._diff_into_images), and builds an inner index that is missing or old again. So what an estimate
+# counted inside an image is no bound on the run. The images' own logical sizes, which their headers give without any index, are.
+DIFF_ESTIMATE_INNER = (" What it counted inside disk images is not held to that estimate: the diff can build an index inside an image again "
+                       "and find more files there. So the estimate alone does not start it, however small.")
+DIFF_ESTIMATE_INNER_ONLY = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and gives what "
+                            "this diff would read under each hash_max_size. With disk images inside, it does not start the diff by itself: "
+                            "it helps to choose the limit.")
+
+
 def _diff_asks(options: dict[str, Any]) -> dict[str, Any]:
     """A diff's options that decide which files a hashed run reads, without those left at nothing."""
     return {k: v for k, v in options.items() if k not in DIFF_ESTIMATE_OPTIONS and v not in (None, False, "", [])}
@@ -21116,7 +21127,8 @@ async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds:
     if waits:
         return DIFF_HASH_WAITING
     estimated = await _diff_estimated(disk, volume, options)
-    if estimated is not None and estimated[1] <= COST_LARGE:
+    if estimated is not None and estimated[1] <= COST_LARGE and not (options.get("into_images") is True and any(
+            [await _images_sized(d, v, options.get(key)) != (0, 0, 0) for (d, v), key in zip(sides, ("root_a", "root_b"))])):
         return None
     return DIFF_UNSIZED + DIFF_HASH_SUGGEST + ". To hash them anyway"
 
@@ -21217,6 +21229,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
         capped = [was and size == whole for was, size, whole in zip(capped, sizes, wholes)]  # (what _side_sized says)
         largest = [[item for item in side if item["size"] <= cap] for side in largest]
     image_words, blind = "", False
+    inner = options.get("into_images") is True and not into  # whether an estimate counts what is inside images
     if into:  # round r1212, item 17: each side's images' contents, which into_images hashes too
         for i, ((d, v), root, g) in enumerate(zip(sides, roots, given)):
             if unbound:
@@ -21224,6 +21237,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
                 continue
             sized = await _images_sized(d, v, "/" if root == "/" else g)
             side = "AB"[i]
+            inner = inner or sized != (0, 0, 0)
             if sized is None:
                 image_words, blind = image_words + DIFF_IMAGES_UNKNOWN.format(side=side), True
                 continue
@@ -21249,11 +21263,11 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     if estimated is not None:
         if builds is not None:
             builds.update(estimated[2])
-        if estimated[1] <= COST_LARGE:
+        if estimated[1] <= COST_LARGE and not inner:
             return None
         rate = min(rates)
         return DIFF_ESTIMATED.format(job=estimated[0], size=estimated[1], gib=estimated[1] / (1 << 30), pace=f"{rate / 1e6:.2f} MB/s",
-                                     when=_minutes(estimated[1] / rate / 60)) + DIFF_HASH_SUGGEST + ". To hash them anyway"
+                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else "") + DIFF_HASH_SUGGEST + ". To hash them anyway"
     seconds = sum(size / rate for size, rate in zip(sizes, rates))
     words = [f"{rate / 1e6:.2f} MB/s " + ("measured on it here" if _pace(d, v) else
                                           "for a local disk" if place == "local" else "typical over a network")
@@ -21276,7 +21290,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             f"({sum(sizes) / (1 << 30):.1f} GiB together), at most about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + (DIFF_UNBOUND if unbound else folders)
-            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST
+            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_INNER_ONLY if inner else DIFF_ESTIMATE_SUGGEST
                              if await _declared(EXPECT_BUILDS_FEATURE) else DIFF_ESTIMATE_ONLY_SHOWS) + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 

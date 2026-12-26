@@ -3,12 +3,15 @@ security review, acf_920e6326: an index could be built again between this server
 
 from __future__ import annotations
 
+import gzip
+import os
 import re
 import subprocess
 import tarfile
+from pathlib import Path
 
 import pytest
-from conftest import CDEXP, ToolFailed
+from conftest import CDEXP, CDEXP_SRC, ToolFailed
 
 import clouddiskexplorer_mcp.server as srv
 from test_1223_clocks import GIB, HASHED, SAID, _gate, _limit, _run
@@ -180,6 +183,86 @@ async def test_no_sum_from_an_index_that_the_diff_cannot_be_held_to_starts_one(d
     assert "compared from" not in said and (srv.DIFF_IMAGES_UNBOUND in said) is images
     await run(confirm_cost=_token(refused))
     assert posts == [options]
+
+
+@pytest.fixture
+def inside(diff, monkeypatch):
+    """The same diff with into_images, its estimate small, and what cdexp's diff-root says of the images under each side."""
+    _, _, _, rows, options = diff
+    options["into_images"] = True
+    monkeypatch.setattr(srv, "_diff_asks", lambda asked: {k: v for k, v in asked.items() if k in ("other_disk", "other_volume")})
+    images, declared = {"pc": (1, GIB, 0), "old": (0, 0, 0)}, srv._declared
+
+    async def sized(disk, _volume, _root):
+        return images[disk]
+
+    async def says(feature):
+        return feature == srv.DIFF_ROOT_IMAGES or await declared(feature)
+
+    monkeypatch.setattr(srv, "_images_sized", sized)
+    monkeypatch.setattr(srv, "_declared", says)
+    return images
+
+
+@pytest.mark.parametrize("no_size", [False, True])
+@pytest.mark.parametrize("images", [(1, GIB, 0), (1, 0, 0), (1, 0, 1), None])
+async def test_no_estimate_starts_a_diff_that_hashes_inside_images(diff, inside, monkeypatch, images, no_size):
+    """cdexp builds an inner index that is missing or old again between the estimate and the run, and nothing tells: the
+    two volumes' own builds are the same."""
+    run, posts, builds, _, options = diff
+    if no_size:
+        async def size(*_a):
+            return None
+        monkeypatch.setattr(srv, "_volume_size", size)
+    for one, other in (("pc", "old"), ("old", "pc")):
+        inside.update({one: images, other: (0, 0, 0)})
+        with pytest.raises(Exception, match="not started") as refused:
+            await run()
+        assert posts == [] and (srv.DIFF_ESTIMATE_INNER in str(refused.value)) is not no_size
+    assert builds == {"pc": "pc-1", "old": "old-1"}
+    await run(confirm_cost=_token(refused))
+    assert posts == [{**options, "expect_builds": {"a": "pc-1", "b": "old-1"}}]
+
+
+@pytest.mark.parametrize("no_size", [False, True])
+async def test_an_estimate_decides_where_no_side_holds_an_image(diff, inside, monkeypatch, no_size):
+    run, posts, *_ = diff
+    inside["pc"] = (0, 0, 0)
+    if no_size:
+        async def size(*_a):
+            return None
+        monkeypatch.setattr(srv, "_volume_size", size)
+    await run()
+    assert len(posts) == 1
+
+
+async def test_images_whose_own_sizes_are_small_start_without_any_estimate(diff, inside, monkeypatch):
+    """That bound is of the images' headers, so no index inside one can change it."""
+    run, posts, _, rows, _ = diff
+    rows[0] = "no estimate"
+    with pytest.raises(Exception) as refused:
+        await run()
+    assert srv.DIFF_ESTIMATE_INNER_ONLY in str(refused.value) and srv.DIFF_ESTIMATE_SUGGEST not in str(refused.value)
+
+    async def size(*_a):
+        return GIB
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    await run()
+    assert len(posts) == 1
+
+
+async def test_a_cdexp_that_does_not_say_which_images_there_are_has_no_estimate_decide(diff, inside, monkeypatch):
+    run, posts, *_ = diff
+    says = srv._declared
+
+    async def silent(feature):
+        return feature != srv.DIFF_ROOT_IMAGES and await says(feature)
+
+    monkeypatch.setattr(srv, "_declared", silent)
+    with pytest.raises(Exception, match="not held to that estimate"):
+        await run()
+    assert posts == []
 
 
 @pytest.fixture
@@ -394,3 +477,50 @@ async def test_an_index_built_again_just_before_the_start_ends_the_diff_unread(c
     assert "index_changed_note" in await call("cdexp_job_status", job_id=out["job"]["id"])
     monkeypatch.setattr(srv, "_too_costly", looked)
     assert (await call("cdexp_run_analysis", **hashed))["job"]["status"] == "done"
+
+
+async def test_an_index_inside_an_image_that_is_gone_is_built_again_with_nothing_said(call, cdexp_env, tmp_path, monkeypatch):
+    """Real cdexp: the outer builds stay the same, and the run makes the inner indexes anew. So the estimate starts nothing."""
+    if not {"expect-builds", "diff-into-images", "diff-root-images"} <= set(await srv._features() or []):
+        pytest.skip("this cdexp cannot be told which builds to compare, or does not look inside images")
+    floppy = gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "floppy-1440.img.gz").read_bytes())
+    sides = {"old": floppy, "new": floppy[:-1] + bytes([floppy[-1] ^ 1])}
+    for name, data in sides.items():
+        (tmp_path / "vm.img").write_bytes(data)
+        os.utime(tmp_path / "vm.img", (1_700_000_000, 1_700_000_000 + (name == "new")))
+        (tmp_path / "one.bin").write_bytes(b"1" * ((20 << 20) + len(name) + (name == "new")))  # of a size of its own: never hashed
+        with tarfile.open(tmp_path / f"{name}.tar", "w") as tar:
+            tar.add(tmp_path / "vm.img", "vm.img")
+            tar.add(tmp_path / "one.bin", f"{name}.bin")
+        subprocess.run([str(CDEXP), "add", f"inside-{name}", str(tmp_path / f"{name}.tar")], env=cdexp_env, check=True, capture_output=True)
+        await call("cdexp_index_volume", disk=f"inside-{name}", volume="0", wait_seconds=60)
+
+    def indexes():
+        return {p for p in Path(cdexp_env["CDEXP_CACHE"]).rglob("*") if p.is_file() and p.read_bytes()[:15] == b"SQLite format 3"}
+
+    outer = indexes()
+    options = {"other_disk": "inside-new", "other_volume": "0", "into_images": True}
+    where = {"disk": "inside-old", "volume": "0", "kind": "diff", "wait_seconds": 60}
+    estimate = await call("cdexp_run_analysis", **where, options={**options, "hash_estimate": True})
+    assert estimate["job"]["status"] == "done"
+    inner = indexes() - outer
+    assert len(inner) == 2, inner
+    pair = [("inside-old", "0"), ("inside-new", "0")]
+    builds = await srv._builds_now(pair)
+    for path in inner:
+        path.unlink()
+
+    async def size(*_a):
+        return 90 * GIB
+
+    async def place(*_a):
+        return "remote"
+
+    monkeypatch.setattr(srv, "_volume_size", size)
+    monkeypatch.setattr(srv, "_disk_place", place)
+    monkeypatch.setattr(srv, "COST_LARGE", 15 << 20)  # between the estimate, about 6 MB, and all of a side
+    with pytest.raises(ToolFailed, match="by cdexp's own estimate.*not held to that estimate") as refused:
+        await call("cdexp_run_analysis", **where, options={**options, "hash": True})
+    assert not indexes() & inner
+    ran = await call("cdexp_run_analysis", **where, options={**options, "hash": True}, confirm_cost=_token(refused))
+    assert ran["job"]["status"] == "done" and await srv._builds_now(pair) == builds and inner <= indexes()
