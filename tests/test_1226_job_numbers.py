@@ -126,5 +126,12 @@ def test_a_folder_it_makes_is_the_accounts_alone(state):
 def test_a_folder_it_makes_on_windows_is_the_accounts_alone(state):
     from clouddiskexplorer_mcp import winfs
     from clouddiskexplorer_mcp.privateroot import NotPrivate
+    state.parent.mkdir()
+    subprocess.run(["icacls", str(state.parent), "/grant", "*S-1-5-32-545:(OI)(CI)(M)"], check=True, capture_output=True)  # Users
+    (plain := state.parent / "plain").mkdir()
     jobnumbers.reserve(lambda: 1, 1)
+    with pytest.raises(NotPrivate):  # what a folder there gets from its parent
+        winfs._private_component(str(plain), inside=True, me=winfs.user_sid(), error=NotPrivate)
     winfs._private_component(str(state), inside=True, me=winfs.user_sid(), error=NotPrivate)
+    # False: nobody else had anything in the list, reading included
+    assert not winfs.make_private(str(state), True) and not winfs.make_private(str(state / jobnumbers.RECORD), False)
