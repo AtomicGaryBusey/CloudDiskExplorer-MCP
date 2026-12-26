@@ -25110,7 +25110,13 @@ FETCH_LIMIT_NOTE = ("partial_rows: INCOMPLETE. The comparison did not end: it re
                     "remote sources for. These are the rows it had found before that, which can be none; a file that it does not list may "
                     "have changed all the same, so report nothing as unchanged or absent. Run it again with a higher fetch_limit, or on "
                     "less (under, exclude, hash_max_size)")
-STOPPED_NOTES = {PATTERN_TIMEOUT: PATTERN_NOTE, FETCH_LIMIT: FETCH_LIMIT_NOTE}  # by error_code, and the summary's key of that name
+# cdexp 5fef5918: a source that does not tell of each request it sends, so that no limit, however high, would be kept.
+LIMIT_NOT_KEPT = "fetch_limit_not_kept"
+LIMIT_NOT_KEPT_NOTE = ("partial_rows: INCOMPLETE. The comparison did not end: what it asks a remote source for cannot be counted, so cdexp "
+                       "stopped it, as its fetch_limit could not be kept. These are the rows it had found before that, which can be none; a "
+                       "file that it does not list may have changed all the same, so report nothing as unchanged or absent. A higher "
+                       "fetch_limit would end the same way: run it without one (with hash, confirm_cost is then asked for), or without hash")
+STOPPED_NOTES = {PATTERN_TIMEOUT: PATTERN_NOTE, FETCH_LIMIT: FETCH_LIMIT_NOTE, LIMIT_NOT_KEPT: LIMIT_NOT_KEPT_NOTE}  # by error_code, and the summary's key of that name
 NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
 PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
 READ_FAILURES_TOP = ("source_failures", "source_failures_note", "read_failures", "read_failures_note", "errors_unexpected",
@@ -28572,6 +28578,8 @@ FLAG_NOTES[PATTERN_TIMEOUT] = ("pattern_timeout: count is the rows this analysis
                                "those rows only. " + PATTERN_NOTE.partition(": ")[2])
 FLAG_NOTES[FETCH_LIMIT] = ("fetch_limit: count is the rows this comparison kept, and its other flags, marked partial, count those rows "
                            "only. " + FETCH_LIMIT_NOTE.partition(": ")[2])
+FLAG_NOTES[LIMIT_NOT_KEPT] = ("fetch_limit_not_kept: count is the rows this comparison kept, and its other flags, marked partial, count those "
+                              "rows only. " + LIMIT_NOT_KEPT_NOTE.partition(": ")[2])
 FLAG_NOTES["nothing_read"] = (
     "nothing_read: this analysis finished with 0 rows because what it reads is there and could not be read, or only in part "
     "(or for a reason this server does not know): what it would have shown is not known, so do not report it as absent. "
@@ -29020,6 +29028,8 @@ NOT_FINISHED_PATTERN = (". pattern_timeout on one: its search did not end, becau
 
 NOT_FINISHED_LIMIT = (". fetch_limit on one: it reached the most it was allowed to ask the remote sources for before it listed a change: run it "
                       "again with a higher fetch_limit, or on less")
+NOT_FINISHED_NOT_KEPT = (". fetch_limit_not_kept on one: what it asks a remote source for cannot be counted, so no fetch_limit would be kept: a "
+                         "higher one would end the same way, so run it without one, or without hash")
 
 
 def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
@@ -29202,7 +29212,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             NOT_FINISHED_READS if any("read_failures" in job for job in ended) else "") + (
             NOT_FINISHED_INDEX if any("index_folders" in job for job in ended) else "") + (
             NOT_FINISHED_PATTERN if any(PATTERN_TIMEOUT in job for job in ended) else "") + (
-            NOT_FINISHED_LIMIT if any(FETCH_LIMIT in job for job in ended) else ""))
+            NOT_FINISHED_LIMIT if any(FETCH_LIMIT in job for job in ended) else "") + (
+            NOT_FINISHED_NOT_KEPT if any(LIMIT_NOT_KEPT in job for job in ended) else ""))
     offered = await _offered_not_run()  # round 38, item 1
     if offered:
         out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE + (

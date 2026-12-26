@@ -128,11 +128,11 @@ ROWS = [{"change": "modified", "path": "/a.txt"}, {"change": "added", "path": "/
 WHAT = {"other_disk": "old", "other_volume": "1", "hash": True}
 
 
-def _stopped(monkeypatch, rows, *later, limit=100):
-    _job(monkeypatch, rows, "diff", FEATURES, summary={"fetch_limit": True, "notes": ["stopped"]})
+def _stopped(monkeypatch, rows, *later, limit=100, code="fetch_limit"):
+    _job(monkeypatch, rows, "diff", FEATURES, summary={code: True, "notes": ["stopped"]})
     _generation(monkeypatch)
     srv._remember_run("1-1", "pc", "2", "diff", {**WHAT, "fetch_limit": limit})
-    _jobs_listed(monkeypatch, [{**_analysis(1, "diff", "error"), "error_code": "fetch_limit", "message": "stopped",
+    _jobs_listed(monkeypatch, [{**_analysis(1, "diff", "error"), "error_code": code, "message": "stopped",
                                 "partial_rows": len(rows), "result": {"rows": len(rows), "formats": ["csv", "json"]}}, *later])
 
 
@@ -158,6 +158,34 @@ async def test_flagged_lists_one_that_kept_none_as_not_finished(call, monkeypatc
     out = await call("cdexp_flagged")
     assert out["not_finished"] == [{"job_id": "1-1", "kind": "diff", "status": "error", "fetch_limit": True}]
     assert srv.NOT_FINISHED_LIMIT in out["not_finished_note"] and srv.NOT_FINISHED_PATTERN not in out["not_finished_note"]
+
+
+# cdexp 5fef5918: where a source does not tell of its requests, a higher limit would end the same way.
+@pytest.mark.parametrize("rows", [ROWS, []], ids=["two rows", "none"])
+async def test_a_limit_that_cannot_be_kept_is_not_to_be_raised(call, monkeypatch, rows):
+    _stopped(monkeypatch, rows, code="fetch_limit_not_kept")
+    said = []
+    for tool in ("cdexp_job_results", "cdexp_job_status"):
+        out = await call(tool, job_id="1-1")
+        assert list(out)[1:3] == ["partial_rows", "partial_note"] and out["partial_rows"] == len(rows), tool
+        said.append(out["partial_note"])
+    out = await call("cdexp_flagged")
+    if rows:
+        assert out["flagged"][0]["flag"] == "fetch_limit_not_kept" and out["flagged"][0]["count"] == 2 and "not_finished" not in out
+        assert "fetch_limit" not in out["notes"]
+        said.append(out["notes"]["fetch_limit_not_kept"])
+    else:
+        assert out["not_finished"] == [{"job_id": "1-1", "kind": "diff", "status": "error", "fetch_limit_not_kept": True}]
+        assert srv.NOT_FINISHED_NOT_KEPT in out["not_finished_note"] and srv.NOT_FINISHED_LIMIT not in out["not_finished_note"]
+        said.append(out["not_finished_note"])
+    for note in said:
+        assert "cannot be counted" in note and "run it without one" in note and "with a higher" not in note
+    assert all("report nothing as unchanged" in note for note in said[:2])
+
+
+async def test_a_reached_limit_is_not_called_one_that_cannot_be_kept(call, monkeypatch):
+    _stopped(monkeypatch, [])
+    assert srv.NOT_FINISHED_NOT_KEPT not in (await call("cdexp_flagged"))["not_finished_note"]
 
 
 async def test_a_run_that_only_had_a_limit_is_not_called_stopped(call, monkeypatch):
