@@ -19849,9 +19849,8 @@ _help_more("diff", (  # cdexp 164023eb
     "hash_estimate: true (feature diff-hash-estimate, cdexp 164023eb+, refused without it), with the options the hashed run will "
     "have: reads no file's contents and compares nothing. Its rows, one for each maximum size, give where ((volumes), an image's path, or "
     "(all)), max_size (null: no limit), files_a, bytes_a, files_b, bytes_b (certainly read), possible_files and possible_bytes "
-    "(the most read beside them, to match moved files), and for a remote source what would be fetched. With disk images inside "
-    "(into_images) a hashed diff still needs a confirm_cost: the estimate does not hold what is inside them. So does every hashed "
-    "diff with a remote side that is an archive, or with a cdexp without the feature diff-held-sizes."))
+    "(the most read beside them, to match moved files), and for a remote source what would be fetched. A hashed "
+    "diff with a remote side always needs a confirm_cost: the estimate is a forecast, not a limit."))
 _help_more("udf-history", (  # cdexp 23c998e0
     "From cdexp 23c998e0 removed is when an entry left the tree (the modified time of the first version of its parent "
     "that no longer names it, on a disc written as a VAT partition) and last_named the version before it; a rename "
@@ -20954,22 +20953,16 @@ async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) ->
 
 
 # cdexp 164023eb (diff-hash-estimate): this gate counts every file of both sides, where a hashed diff reads only the files
-# of one size at one path and those that may have moved. A finished hash_estimate job of the same diff says which, so the gate
-# goes by its figure; nothing here starts one (it is a job over both indexes). Its bytes, those only possibly read included, are
-# a bound on what the run reads, but for: images it looks inside only if their contents differ, an image it could not open,
-# and a source whose reads are not kept (a page fetched again for each file). There the gate's own count stands. So it does for a
-# limit the table lacks, and for a source's whole pages, which many small files take more of than their own bytes, the fetch is
-# counted where it is more, with DIFF_ESTIMATE_FILE for each file whose place cdexp did not know.
-DIFF_ESTIMATE_FILE = 1 << 20  # cdexp's page and read-ahead: at most this beside a file's own bytes
+# of one size at one path and those that may have moved. A finished hash_estimate job of the same diff says which, so its figure
+# is shown in place of this server's count; nothing here starts one (it is a job over both indexes), and it starts no diff. It is not
+# taken where it leaves files out: images it looks inside only if their contents differ, an image it could not open, a limit the table
+# lacks, a source whose reads are not kept (a page fetched again for each file), or files whose fetch it does not know.
+DIFF_ESTIMATE_FILE = 1 << 20  # an allowance for a file's own records and read-ahead, not a bound of them
 DIFF_ESTIMATE_LIMITS = 16  # more than the rows cdexp gives for one place, one for each limit
 DIFF_ESTIMATE_OPTIONS = frozenset({"hash", "hash_max_size", "hash_estimate", "label_a", "label_b"})
 DIFF_NOT_KEPT_MARK = "a source here is not strongly versioned"  # cdexp's note, before the field fetch_pages_kept
-DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents "
-                         "and gives what this diff would read under each hash_max_size, which then decides here if it knows all that would be fetched.")
-# Without expect-builds no estimate decides (_diff_estimated), and the agent is not told that one would.
-DIFF_ESTIMATE_ONLY_SHOWS = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and "
-                            "gives what this diff would read under each hash_max_size. It does not decide here "
-                            "(with this version of cdexp, or for an archive): it helps to choose the limit.")
+DIFF_ESTIMATE_SUGGEST = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and gives "
+                         "what this diff would read under each hash_max_size. It starts nothing by itself: it helps to choose the limit.")
 CONFIRM_INDEX_CHANGED = ("that confirm_cost token was not given for the index builds that the volumes have now, so the cost was judged "
                          "anew. ")
 DIFF_UNBOUND = (" These are the whole volumes: which index the diff would read cannot be made sure of here (a volume has none yet, or this "
@@ -21004,12 +20997,12 @@ DIFF_ESTIMATED = ("not started: by cdexp's own estimate (job {job}) this diff wi
 # The review's follow-up on acf_920e6326 (2026-12-26): cdexp holds a diff to the index builds of its two volumes, not to those of the
 # disk images inside them (casework._diff_into_images), and builds an inner index that is missing or old again. So what an estimate
 # counted inside an image is no bound on the run. Nor are the images' own logical sizes: each file inside is hashed at its own size, and
-# sparse, compressed or cluster-sharing files come to more than the image. So nothing starts such a diff but a confirm_cost.
+# sparse, compressed or cluster-sharing files come to more than the image. 
 DIFF_ESTIMATE_INNER = (" That is no limit here: what it counted inside disk images is not held to that estimate: the diff can build an index inside an image again "
-                       "and find more files there. So the estimate alone does not start it, however small.")
-DIFF_ESTIMATE_INNER_ONLY = (" Or run it with hash_estimate: true in place of hash first: a job that reads no file's contents and gives what "
-                            "this diff would read under each hash_max_size. With disk images inside, it does not start the diff by itself: "
-                            "it helps to choose the limit.")
+                       "and find more files there.")
+# Security review of f1381b3 (2026-12-26): cdexp's fetch figure is a plan, and no budget holds the run to it. So no estimate starts a diff.
+DIFF_FORECAST = (" That is a forecast, not a limit: pages that the cache does not keep, or that leave it before the run, are fetched "
+                 "again.")
 
 
 def _diff_asks(options: dict[str, Any]) -> dict[str, Any]:
@@ -21018,8 +21011,8 @@ def _diff_asks(options: dict[str, Any]) -> dict[str, Any]:
 
 
 def _estimate_read(rows: list[Any], summary: Any, cap: Any, into: bool) -> int | None:
-    """The most bytes a hashed diff reads by a finished hash_estimate job's last rows, under hash_max_size cap (None: no
-    limit); None where the job does not bound it."""
+    """About how many bytes a hashed diff fetches by a finished hash_estimate job's last rows, under hash_max_size cap (None: no
+    limit); None where the job does not tell."""
     if not isinstance(summary, dict) or summary.get("estimate") is not True or not rows or not isinstance(rows[-1], dict):
         return None
     inside, notes = summary.get("inside_images"), summary.get("notes")
@@ -21079,7 +21072,7 @@ async def _builds_stand(summary: Any, sides: list[tuple[Any, Any]]) -> dict[str,
 
 
 async def _diff_estimated(disk: str, volume: str, options: dict[str, Any]) -> tuple[str, int, dict[str, str]] | None:
-    """(job, bytes, index builds) of the newest finished hash_estimate job of this same diff that bounds what it reads, or
+    """(job, bytes, index builds) of the newest finished hash_estimate job of this same diff that tells what it fetches, or
     None. None too with a cdexp that cannot be told which builds to diff: one built again just after this would be read."""
     try:
         if not await _declared(DIFF_ESTIMATE_FEATURE) or not await _declared(EXPECT_BUILDS_FEATURE):
@@ -21136,7 +21129,7 @@ async def _no_such_volume(disk: str, volume: str) -> bool:
 async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None,
                         sides: list[tuple[Any, Any]], sizes: list[Any]) -> str | None:
     """_diff_hash_refusal's answer where a side's size is not known, so that nothing bounds what the diff would read (acf_920e6326):
-    None for local disks, or where an estimate of these very index builds is small; a refusal to confirm where the builds are
+    None for local disks; a refusal to confirm where the builds are
     known; and where they are not, one that no token lifts."""
     unbound = await _unbound(builds, sides)
     if all([await _disk_place(d) == "local" for d, _ in sides]):
@@ -21150,17 +21143,12 @@ async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds:
         raise ToolError(DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS) + DIFF_HASH_SUGGEST)
     if waits:
         return DIFF_HASH_WAITING
-    estimated = await _diff_estimated(disk, volume, options)
-    if estimated is not None and estimated[1] <= COST_LARGE and await _declared(DIFF_HELD_SIZES_FEATURE) \
-            and not await _packed(sides) and not (options.get("into_images") is True and any(
-            [await _images_sized(d, v, options.get(key)) != (0, 0, 0) for (d, v), key in zip(sides, ("root_a", "root_b"))])):
-        return None
     return DIFF_UNSIZED + DIFF_HASH_SUGGEST + ". To hash them anyway"
 
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None) -> str | None:
-    """The refusal of a diff with hash where the files of a side (those its excludes leave out not counted) come to more than
-    COST_LARGE by a finished estimate, or no such estimate tells, and either side is not known to be local; None otherwise
+    """The refusal of a diff with hash where either side is not known to be local, however little it seems to read: nothing holds
+    the run to a figure given before it. It says what is known of the cost. None for local disks
     (a side's size not known: _diff_unsized). builds is given the index builds that the sizes and the estimate here are of, looked at
     first: the diff is started with them, so that an index built again meanwhile ends it unread (acf_920e6326). Where they
     are not known, or cdexp cannot be told them, nothing that an index says is taken off the volumes: another index could be
@@ -21277,7 +21265,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     held = await _declared(DIFF_HELD_SIZES_FEATURE)  # and no file is read past its size there
     limited = all(folder is not None and (gone is not None or not options.get("deleted")) for folder, gone in zip(in_folder, gones))
     # Even they limit what is read, not what is fetched (security review, 2026-12-26): a page for each piece of a file, and for an
-    # archive's member any number of stored bytes. So only an estimate, which counts the pages, starts a diff (below).
+    # archive's member any number of stored bytes. So the figures are only shown: such a diff always asks for a confirm_cost.
     packed = await _packed(sides)
     places = [await _disk_place(d) for d, _ in sides]
     if all(place == "local" for place in places):
@@ -21290,11 +21278,9 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     if estimated is not None:
         if builds is not None:
             builds.update(estimated[2])
-        if estimated[1] <= COST_LARGE and not inner and held and not packed:
-            return None
         rate = min(rates)
         return DIFF_ESTIMATED.format(job=estimated[0], size=estimated[1], gib=estimated[1] / (1 << 30), pace=f"{rate / 1e6:.2f} MB/s",
-                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else "") + DIFF_HASH_SUGGEST + ". To hash them anyway"
+                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else DIFF_FORECAST) + DIFF_HASH_SUGGEST + ". To hash them anyway"
     seconds = sum(size / rate for size, rate in zip(sizes, rates))
     words = [f"{rate / 1e6:.2f} MB/s " + ("measured on it here" if _pace(d, v) else
                                           "for a local disk" if place == "local" else "typical over a network")
@@ -21319,8 +21305,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + (DIFF_UNBOUND if unbound else folders) + (
                 DIFF_SIZES_NOT_HELD if not held else DIFF_NO_LIMIT if not limited else DIFF_ARCHIVE if packed else
                 DIFF_FETCH_MORE)
-            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_INNER_ONLY if inner else DIFF_ESTIMATE_SUGGEST
-                             if held and not packed and await _declared(EXPECT_BUILDS_FEATURE) else DIFF_ESTIMATE_ONLY_SHOWS) + DIFF_HASH_SUGGEST
+            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST) + DIFF_HASH_SUGGEST
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 

@@ -74,19 +74,19 @@ async def test_an_estimate_of_an_index_built_again_is_not_taken(monkeypatch, job
     options = {**HASHED, "other_disk": "old", "other_volume": "1"}
     run = _run(options={**{k: v for k, v in options.items() if k != "hash"}, "hash_estimate": True})
     _gate(monkeypatch, [run], {"9": ([_limit(None, 1)], SAID)}, jobs=[job, {"id": "9", "started": 100.0}])
-    assert (await srv._diff_hash_refusal("pc", "2", options) is None) is stands
+    assert ("(job 1-9)" in await srv._diff_hash_refusal("pc", "2", options)) is stands
 
 
 async def test_a_build_whose_job_was_cleared_counts_and_an_unknown_start_does_not_stand(monkeypatch):
     table = {"9": ([_limit(None, 1)], SAID)}
     _gate(monkeypatch, [_run()], table)
     monkeypatch.setattr(srv, "_index_newest", {("pc", "2"): 99.0})
-    assert await srv._diff_hash_refusal("pc", "2", HASHED) is None
+    assert "(job 1-9)" in await srv._diff_hash_refusal("pc", "2", HASHED)
     monkeypatch.setattr(srv, "_index_newest", {("pc", "2"): 100.0})
-    assert await srv._diff_hash_refusal("pc", "2", HASHED)
+    assert "(job 1-9)" not in await srv._diff_hash_refusal("pc", "2", HASHED)
     _gate(monkeypatch, [_run()], table, jobs=[{"id": "9"}])
     monkeypatch.setattr(srv, "_index_newest", {})
-    assert await srv._diff_hash_refusal("pc", "2", HASHED)
+    assert "(job 1-9)" not in await srv._diff_hash_refusal("pc", "2", HASHED)
     assert srv._indexes_stand([{"id": "9"}], "9", []) is False
 
 

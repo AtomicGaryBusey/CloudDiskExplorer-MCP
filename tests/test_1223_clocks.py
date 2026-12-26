@@ -468,21 +468,22 @@ def _run(job_id="1-9", options=None, status="done", place=("pc", "2")):
     return (job_id, *place, "diff", {**ASKED, "hash_estimate": True} if options is None else options, status)
 
 
-async def test_a_finished_estimate_decides_the_hashed_diff(monkeypatch):
+async def test_a_finished_estimate_gives_the_figure_and_starts_nothing(monkeypatch):
     small = [*[_limit(n, where="(volumes)") for n in range(1, 30)], _limit(None, GIB, GIB)]
     _gate(monkeypatch, [_run()], {"9": (small, SAID)})
-    assert await srv._diff_hash_refusal("pc", "2", HASHED) is None
+    text = await srv._diff_hash_refusal("pc", "2", HASHED)
+    assert f"fetches about {2 * GIB} bytes" in text and srv.DIFF_FORECAST in text
     _gate(monkeypatch, [_run()], {"9": ([_limit(GIB, 1), _limit(None, 3 * GIB, 3 * GIB)], SAID)})
     text = await srv._diff_hash_refusal("pc", "2", HASHED)
     assert text.startswith("not started: by cdexp's own estimate (job 1-9)") and f"fetches about {6 * GIB} bytes (6.0 GiB," in text
     assert text.endswith("To hash them anyway")
-    assert await srv._diff_hash_refusal("pc", "2", {**HASHED, "hash_max_size": GIB}) is None
+    assert "fetches about 1 bytes" in await srv._diff_hash_refusal("pc", "2", {**HASHED, "hash_max_size": GIB})
 
 
 async def test_the_newest_estimate_that_bounds_the_run_is_taken(monkeypatch):
     big, small = ([_limit(None, 5 * GIB)], SAID), ([_limit(None, 1)], SAID)
     _gate(monkeypatch, [_run("1-9"), _run("1-10")], {"9": big, "10": small})
-    assert await srv._diff_hash_refusal("pc", "2", HASHED) is None
+    assert "(job 1-10)" in await srv._diff_hash_refusal("pc", "2", HASHED)
     _gate(monkeypatch, [_run("1-9"), _run("1-10")], {"9": big, "10": ([_limit(None, 1)], {})})
     assert "job 1-9" in await srv._diff_hash_refusal("pc", "2", HASHED)
 
@@ -507,7 +508,7 @@ async def test_an_estimate_that_cannot_be_read_leaves_this_servers_count(monkeyp
 async def test_options_left_at_nothing_and_the_labels_make_no_other_diff(monkeypatch):
     _gate(monkeypatch, [_run(options={**ASKED, "hash_estimate": True, "deleted": False, "label_a": "a"})],
           {"9": ([_limit(None, 1)], SAID)})
-    assert await srv._diff_hash_refusal("pc", "2", {**HASHED, "only": None, "label_b": "b"}) is None
+    assert "(job 1-9)" in await srv._diff_hash_refusal("pc", "2", {**HASHED, "only": None, "label_b": "b"})
 
 
 async def test_an_estimate_run_by_cdexp_reads_as_a_table_of_limits(call, indexed_ntfs, indexed_meta, monkeypatch, own_jobs):

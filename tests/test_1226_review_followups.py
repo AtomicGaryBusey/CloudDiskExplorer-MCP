@@ -141,7 +141,7 @@ async def test_an_estimate_stands_for_the_builds_it_read_only(monkeypatch, read,
 
         monkeypatch.setattr(srv, "_declared", declared)
         monkeypatch.setattr(srv.client, "get", get)
-        assert (await srv._diff_hash_refusal("pc", "2", options) is None) is (stands and since)
+        assert ("(job 1-9)" in await srv._diff_hash_refusal("pc", "2", options)) is (stands and since)
 
 
 @pytest.mark.parametrize("again", ["old", "new"])
@@ -166,16 +166,16 @@ async def test_an_index_built_again_by_the_command_line_is_seen(call, cdexp_env,
 
 
 @pytest.mark.parametrize("lacking, words, none", [
-    ((), "which then decides here", "does not decide here"), (("expect-builds",), "It does not decide here", "which then decides here"),
-    (("diff-held-sizes",), "It does not decide here", "which then decides here"),
+    ((), "It starts nothing by itself", "decides"), (("expect-builds",), "It starts nothing by itself", "decides"),
     (("diff-hash-estimate",), "with hash", "hash_estimate")])
-async def test_an_estimate_is_said_to_decide_only_where_it_does(monkeypatch, lacking, words, none):
+async def test_an_estimate_is_offered_as_what_starts_nothing(monkeypatch, lacking, words, none):
     _gate(monkeypatch, [], {}, lacking=lacking)
     refusal = await srv._diff_hash_refusal("pc", "2", HASHED)
     assert words in refusal and none not in refusal
 
 
-@pytest.mark.parametrize("lacking, decides", [((), True), (("index-build",), False), (("expect-builds",), False), (("diff-held-sizes",), False)])
-async def test_an_estimate_decides_nothing_with_a_cdexp_that_names_no_build(monkeypatch, lacking, decides):
+@pytest.mark.parametrize("lacking, shown", [((), True), (("index-build",), False), (("expect-builds",), False), (("diff-held-sizes",), True)])
+async def test_an_estimate_is_not_shown_with_a_cdexp_that_names_no_build(monkeypatch, lacking, shown):
     _gate(monkeypatch, [_run()], {"9": ([_limit(None, 1)], SAID)}, lacking=lacking)
-    assert (await srv._diff_hash_refusal("pc", "2", HASHED) is None) is decides
+    said = await srv._diff_hash_refusal("pc", "2", HASHED)
+    assert ("(job 1-9)" in said) is shown and (srv.DIFF_SIZES_NOT_HELD in said) is (lacking == ("diff-held-sizes",))

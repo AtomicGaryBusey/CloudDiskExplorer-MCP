@@ -524,8 +524,8 @@ async def test_a_small_volume_whose_files_come_to_more_is_judged_by_them(monkeyp
 SMALL = {**B1, "bytes": 5}
 
 
-@pytest.mark.parametrize("kind, starts", [("ntfs", True), ("archive", False), (None, False), (RuntimeError("no answer"), False)])
-async def test_an_archive_always_asks(monkeypatch, kind, starts):
+@pytest.mark.parametrize("kind, plain", [("ntfs", True), ("archive", False), (None, False), (RuntimeError("no answer"), False)])
+async def test_an_archive_is_said_to_be_no_limit(monkeypatch, kind, plain):
     _bytes_gate(monkeypatch, {"a": SMALL, "b": SMALL}, features=ROUTE)
 
     async def fs(disk, _volume):
@@ -535,14 +535,14 @@ async def test_an_archive_always_asks(monkeypatch, kind, starts):
 
     monkeypatch.setattr(srv, "_fs_type", fs)
     said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
-    assert (srv.DIFF_ARCHIVE in said) is not starts and (srv.DIFF_FETCH_MORE in said) is starts
+    assert (srv.DIFF_ARCHIVE in said) is not plain and (srv.DIFF_FETCH_MORE in said) is plain
 
     async def estimated(*_a):
         return "4", 9, {"a": "1", "b": "2"}
 
     monkeypatch.setattr(srv, "_diff_estimated", estimated)
     said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True})
-    assert said is None if starts else srv.DIFF_ARCHIVE in said
+    assert (srv.DIFF_ARCHIVE in said) is not plain and (srv.DIFF_FORECAST in said) is plain
 
 
 @pytest.mark.parametrize("side", ["a", "b"])
@@ -593,8 +593,8 @@ async def test_deleted_files_need_a_cdexp_that_counts_them(monkeypatch):
     assert srv.DIFF_NO_LIMIT in await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True, "deleted": True})
 
 
-@pytest.mark.parametrize("size, starts", [(9, True), (5 * GIB, False)])
-async def test_an_estimate_of_the_held_builds_is_a_limit_where_no_total_is(monkeypatch, size, starts):
+@pytest.mark.parametrize("size", [0, 9, 5 * GIB])
+async def test_an_estimate_of_the_held_builds_is_said_to_be_a_forecast(monkeypatch, size):
     _bytes_gate(monkeypatch, {"a": {"root": "/"}, "b": {"root": "/"}}, features=ROUTE)
 
     async def estimated(*_a):
@@ -603,7 +603,7 @@ async def test_an_estimate_of_the_held_builds_is_a_limit_where_no_total_is(monke
     monkeypatch.setattr(srv, "_diff_estimated", estimated)
     builds = {}
     said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "hash": True}, builds)
-    assert (said is None) is starts and builds == {"a": "1", "b": "2"}
+    assert f"fetches about {size} bytes" in said and srv.DIFF_FORECAST in said and builds == {"a": "1", "b": "2"}
 
 
 async def test_a_whole_volume_total_at_the_volume_is_kept(monkeypatch):
