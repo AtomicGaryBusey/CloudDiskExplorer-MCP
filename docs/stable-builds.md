@@ -109,6 +109,7 @@ cdexp's own whole runs: 9,165 passed, 0 failed on this Mac, sweep 942 of 942; 9,
 - The copy of a damaged UFS superblock is looked for in the first MiB only.
 
 Deployed on this Mac (08:45 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp d0c167d3 (dirty false) and mcp_server {tag mcp-stable-20261227b, commit 9148607, dirty false}, carving off, no export root. To go back: mcp-stable-20261227 with stable-20261227, which brings its known faults back.
+Windows 11 x64 (the laptop, reported the same morning): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through a separate server of the same install had the expected SHA-256.
 
 ### mcp-stable-20261227: 611af50 (named 2026-12-27, tag object f41a43cb)
 
