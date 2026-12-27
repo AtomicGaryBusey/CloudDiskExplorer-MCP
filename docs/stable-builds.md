@@ -101,7 +101,7 @@ Since mcp-stable-20261226b (each with its reasons and tests in docs/history.md):
 | macOS (this Mac, a clean worktree at fe9eb3c, cdexp pinned at ad1a27c1, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,730 passed, 0 failed, 88 skipped (exit 0) | 5 min 9 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,695 passed, 0 failed, 123 skipped (each part exit 0; the same skips as the pair before) | 9 min 53 s |
 | Windows 11 ARM64 (RTX) | 2 | (pending) | |
-| Linux ARM64 (ZGX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | 11,723 passed, 0 failed, 95 skipped (exit 0; the same skips as the pair before) | 15 min 51 s |
 
 cdexp's own whole runs: 8,921 passed, 0 failed on this Mac, sweep 942 of 942 (its second run: the first had one failure, of a test's own web server on a busy Mac); 8,957 passed, 0 failed, 147 skipped on Windows x64.
 Tried by hand on the disks of round r1229: `hash_changed` with `into_images`, and `clock_stretches`, were right. fat-orphans looks for no earlier boot sector where more than 2 GiB lies written outside the partitions, and says so: cdexp 3ef5f53c, after this pair, looks at the first part there.
@@ -110,6 +110,7 @@ Deployed on this Mac (18:14 PST): both tags good; no package changes; no Google 
 server_info gave cdexp ad1a27c1 (dirty false) and mcp_server {tag mcp-stable-20261226c, commit fe9eb3c, dirty false}, carving off, no export root. To go back: mcp-stable-20261226b with stable-20261226b, which brings its two known faults back.
 The caution about `cdexp gcp open` ends on a machine once this pair is live there. Readers started by an earlier build are refused: close them (`cdexp gcp close NAME`) and open again.
 Windows 11 x64 (the laptop, reported the same day): both tags good; no package changes; no open Google Cloud reader before it; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; an export through the deployed server, in a separate check, had the expected SHA-256.
+Linux ARM64 (ZGX, reported the same day): both tags good; no dependency changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the same pair, both dirty false; the export check verified 2 of 2 files. cdexp's own whole run there: 8,975 passed, 0 failed; sweep 942 of 942. No saved disks there, and `cdexp gcp open` was not tried against Google from it.
 
 ### mcp-stable-20261226b: 0dbc224 (named 2026-12-26, tag object 9ccefd6a)
 
