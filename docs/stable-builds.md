@@ -116,6 +116,7 @@ Deployed on this Mac (03:58 PST): both tags good; no package changes; this sessi
 server_info gave cdexp 00a50b40 (dirty false) and mcp_server {tag mcp-stable-20261227, commit 611af50, dirty false}, carving off, no export root. To go back: mcp-stable-20261226d with stable-20261226d, which brings its known faults back.
 Windows 11 x64 (the laptop, reported the same morning): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through a separate server of the same install had the expected SHA-256.
 Linux ARM64 (tier 2, reported the same morning): 11,871 passed, 0 failed, 95 skipped, total 11,966, in 15 min 59 s; cdexp's own run 9,117 passed, 0 failed, sweep 942 of 942. Deployed: both tags good; no package changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the same pair, both dirty false; an export of two files was verified.
+Windows 11 ARM64 (tier 2, reported the same morning): the MCP suite gave 11,872 passed, 0 failed, 94 skipped, total 11,966, in 23 min 12 s; both tags good. cdexp's own run there waits for free memory, and 20261226d stays live until it has passed.
 
 ### mcp-stable-20261226d: ebbf119 (named 2026-12-26, tag object 63b26739)
 
