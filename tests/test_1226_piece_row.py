@@ -66,10 +66,49 @@ async def test_two_in_one_cell_still_take_a_longer_piece(call, monkeypatch):
 
 
 @pytest.mark.parametrize("row", [0, 99])
-async def test_a_row_without_the_piece_is_said(call, monkeypatch, row):
+async def test_a_row_without_the_piece_names_the_rows_that_hold_it(call, monkeypatch, row):
     _job(monkeypatch, ROWS)
-    assert await _refused(call, row=row) == (f"row {row} of the job has no cell of 'm' that holds this piece, as written "
-                                             "(letter case counts)")
+    said = await _refused(call, row=row)
+    assert said.startswith(srv.PIECE_NOT_IN_ROW.format(row=row) + ". In all the rows: at least 2 different payloads of 'm' ")
+    assert said.endswith("Give row: 1 or row: 3 " + srv.PIECE_BY_ROW.partition("{rows[1]} ")[2]) and PIECE not in said
+
+
+@pytest.mark.parametrize("row", [0, 4483])  # round r1231: a filtered page's first row, and the log's own line number
+async def test_a_row_without_the_piece_gives_way_to_the_one_payload_that_holds_it(call, monkeypatch, row):
+    asked = _job(monkeypatch, [{"m": "other"}, {"m": "more"}, *ROWS[1:3]], exact=False)
+    out = await _decode(call, row=row)
+    assert out["data"] == START + "one();" and out["row"] == 2 and out["encoded"]["rows"] == 2
+    assert out["row_note"] == srv.PIECE_NOT_IN_ROW.format(row=row) + srv.PIECE_ROW_NOTE.format(found=2)
+    assert asked[0] == (row, 1) and asked[1] == (0, srv.RESULT_MAX)
+    for answered in ({}, {"row": 2}):  # not said where the row asked for holds it, or none was
+        assert not {"row", "row_note"} & set(await _decode(call, **answered))
+
+
+async def test_lenient_goes_along_to_the_other_rows(call, monkeypatch):  # as the calls of round r1231 were: a split payload
+    cut = len(ONE) // 8 * 4
+    _job(monkeypatch, [{"m": "other"}, {"m": f"a=({ONE[:cut]}.{ONE[cut:]})"}])
+    out = await _decode(call, row=0, lenient=True)
+    assert out["data"] == START + "one();" and out["row"] == 1 and out["skipped"] == 1
+    assert (await _decode(call, row=0))["data"] == (START + "one();")[:cut // 4 * 3]
+
+
+async def test_a_cell_decoded_whole_gives_way_too(call, monkeypatch):
+    _job(monkeypatch, [{"m": "x"}, {"m": "a%20b%21 one"}])
+    out = await _decode(call, piece="a%20b%21", as_="url", row=7)
+    assert out["data"] == "a b! one" and out["row"] == 1
+
+
+async def test_a_piece_in_no_row_is_said_with_the_rows_looked_through(call, monkeypatch):
+    _job(monkeypatch, ROWS)
+    said = await _refused(call, piece="QUJDREVGRw", row=1)
+    assert said == (srv.PIECE_NOT_IN_ROW.format(row=1) + ". In all the rows: no cell of 'm' read holds this piece, as written "
+                    "(letter case counts), in the 5 row(s) looked through")
+
+
+async def test_a_piece_the_row_holds_across_a_payloads_end_is_not_looked_for_elsewhere(call, monkeypatch):
+    asked = _job(monkeypatch, [{"m": f"a=({ONE})"}, {"m": "other"}])
+    said = await _refused(call, piece=f"({ONE[:12]}", row=0)
+    assert said.startswith("the piece holds characters base64 does not use") and asked == [(0, 1)]
 
 
 async def test_cells_are_told_apart_too(call, monkeypatch):

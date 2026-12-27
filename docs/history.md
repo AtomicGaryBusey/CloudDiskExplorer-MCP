@@ -7201,3 +7201,12 @@ export roots) brought up to date.
   replayed view), never their text, and says where to read them. The number is kept as cdexp's volume lists are read, so nothing more is asked of cdexp. Problems had been shown in
   36 of those 198 runs, 15 of them only of a journal and its view. `tests/test_1227_volume_problems.py`, with a real APFS container whose first block is overwritten; 11 mutants, all caught
   (one after its case was added).
+- **cdexp_decode_text answers where `row` is not the job's own count (round r1231, 2026-12-27; Linux, 3 of 3 runs).** The agents gave the log's
+  line number, or the place in a filtered page, and were refused ("row N of the job has no cell ... that holds this piece"); two of them
+  got the answer by leaving `row` out or by finding the job's row, and one copied 1,489 characters by hand. Where that row does not hold the
+  piece, every row is now looked through: if they hold one payload with it, that one is decoded, with `row` (the first that holds it) and
+  `row_note` (that the row asked for does not); if they hold different ones, the error says so and names two rows to choose between, as it
+  does without `row`. A piece that the row does hold, but over a payload's end, keeps its own error. The parameter's description says that it
+  is not a log's line number. Tests: `tests/test_1226_piece_row.py`; 11 mutants: 10 caught, and the one that lost `lenient` after a case was added.
+  Not done: `rows_as: "names"` on cdexp_ls (one run; the error names the two values it takes). The round itself: 25.5 of 26 asked (98.1%;
+  r1230 25.33), 2.5 of 4 unasked, 307.3 turns, with mcp-stable-20261227.

@@ -14312,6 +14312,10 @@ PIECE_MANY = ("at least 2 different {what} of {column} hold this piece: row {row
 # Rounds r1226, r1228 and r1230 (Linux): the agents met it with a payload's start, and two of three then copied 1,489 characters by hand.
 PIECE_BY_ROW = ("Give row: {rows[0]} or row: {rows[1]} with the same piece to decode that one (rows as cdexp_job_results' offset "
                 "counts them, with no filter)")
+# Round r1231 (Linux, 3 of 3 runs): row was given as the log's own line number, or as the place in a filtered page, and refused.
+PIECE_NOT_IN_ROW = ("row {row} of the job does not hold this piece (row is the job's own count from 0, with no filter: not a log's line "
+                    "number)")
+PIECE_ROW_NOTE = "; decoded from row {found}, the first of the rows read that holds it: they hold one payload with it"
 PIECE_ONE_CELL = ("Both are in one cell: give a longer piece of the one meant (a payload's start is often shared; take the piece "
                   "from further in)")
 ENCODED_AFTER = 12
@@ -14332,9 +14336,9 @@ def _encoded_runs(cell: str, piece: str, as_: str, lenient: bool) -> list[re.Mat
 
 
 async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenient: bool,
-                          row_at: int | None = None) -> tuple[str, dict[str, Any]]:
+                          row_at: int | None = None, not_in: int | None = None) -> tuple[str, dict[str, Any]]:
     """The encoded text around `piece` in a done job's column, where one payload alone holds it, and what to say of it. With
-    `row_at`, in that row of the job alone."""
+    `row_at`, in that row of the job; where that row has no cell with it, in every row (`not_in`: the row asked for)."""
     number, at = await _job_in(job_id), row_at or 0
     first_row: dict[str, int] = {}  # by the payload, as values: the first row that holds it
     values: dict[str, dict[str, Any]] = {}  # by the payload (for url and quoted-printable, the cell): what to say of it
@@ -14381,7 +14385,10 @@ async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenien
         raise ToolError(f"the piece holds characters {as_} does not use, or runs over a payload's end: give a piece from "
                         "inside the payload")
     if not values and row_at is not None:
-        raise ToolError(f"row {row_at} of the job has no cell of {column!r} that holds this piece, as written (letter case counts)")
+        try:
+            return await _encoded_in_job(job_id, column, piece, as_, lenient, not_in=row_at)
+        except ToolError as elsewhere:
+            raise ToolError(f"{PIECE_NOT_IN_ROW.format(row=row_at)}. In all the rows: {elsewhere}") from None
     if not values:
         raise ToolError(f"no cell of {column!r} read holds this piece, as written (letter case counts), in the {at} "
                         f"row(s) looked through{'' if whole else ', not all of the job: narrow the job'}")
@@ -14395,7 +14402,9 @@ async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenien
     (text, encoded), = values.items()
     if encoded.get("rows") == 1:
         del encoded["rows"]
-    return text, {**({} if whole else {"rows_read": at, "rows_read_note": PIECE_ROWS_LEFT.format(n=at)}),
+    moved = {} if not_in is None else {"row": first_row[text], "row_note": PIECE_NOT_IN_ROW.format(row=not_in)
+                                       + PIECE_ROW_NOTE.format(found=first_row[text])}
+    return text, {**moved, **({} if whole else {"rows_read": at, "rows_read_note": PIECE_ROWS_LEFT.format(n=at)}),
                   **({"encoded": encoded, "encoded_note": ENCODED_NOTE} if encoded else {})}
 
 
@@ -14423,7 +14432,8 @@ async def cdexp_decode_text(
         "With job_id: 8 or more characters from inside the payload, exactly as written, that no other payload of the "
         "column holds (one payload in several rows is one). base64, base64url and hex decode the whole run around it; url and quoted-printable the cell"))] = None,
     row: Annotated[int | None, Field(ge=0, description=(
-        "With job_id: only this row of the job (0 is its first, no filter), where different payloads hold the piece"))] = None,
+        "With job_id: this row of the job (0 is its first, no filter; not a log's line number), where different payloads "
+        "hold the piece"))] = None,
 ) -> dict[str, Any]:
     """Decode base64, base64url, URL (%XX), hex or quoted-printable text, such as a payload found in a
     log, and show the bytes as cdexp_read_file does (text detected, or base64). Local: no disk is read. A payload in a
