@@ -32265,7 +32265,9 @@ def _ignored(names: list[str], note: str = COUNT_IGNORED_NOTE) -> dict[str, Any]
 CELL_CUT_MARK = "[...cut]"
 CELLS_CUT_NOTE = ("cells_cut counts the text cells longer than max_cell_chars, each cut to that many characters and "
                   "ending in " + CELL_CUT_MARK + ": to read one whole, call again with that row's offset, limit 1 and "
-                  "columns [that column], without max_cell_chars")
+                  "columns [that column], without max_cell_chars. To keep a column whole on every row and cut the others, "
+                  "give max_cell_chars an object that names only the columns to cut ({\"COLUMN\": 120}: one it does not "
+                  "name is not cut)")
 
 
 def _out_of_time_order(rows: list[Any]) -> bool:

@@ -7171,7 +7171,9 @@ export roots) brought up to date.
   text_preview brings note and recovery now, the dates bring note (the document's own times can disagree), and title and the people
   bring recovery (a deleted document's bytes can be another file's). Read in the same friction logs, no change: "the summary is sent
   again on every page" (measured: about 870 characters on each later page), and cdexp_export_results refusing a diff (cdexp gives it csv since;
-  all 12 later calls worked). Not done: leaving one column out of max_cell_chars. `tests/test_1226_doc_meta_why.py`; 7 mutants, all caught.
+  all 12 later calls worked). "A way to keep one column
+  whole under max_cell_chars" was there already (an object of columns, round r1216), and only the argument's description said so: the note
+  on a page with cut cells says it now (`tests/test_1230_cells_cut_note.py`). `tests/test_1226_doc_meta_why.py`; 7 mutants, all caught.
 - **cdexp_accounts counts the sudo rules that match no account (round r1230, 2026-12-26).** `sudo_rules: 3` stood beside two rules under the
   users of the Linux case, and the third read as missing: cdexp counts every rule of the sudoers files, and one can name a group with no member. Each
   Linux finding with such rules has `sudo_rules_unmatched` now, counted over all its users before the page is cut, with a note of what
