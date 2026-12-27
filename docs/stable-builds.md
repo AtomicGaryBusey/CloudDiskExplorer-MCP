@@ -81,6 +81,35 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261226c: fe9eb3c (named 2026-12-26, tag object 3eca5b53)
+
+cdexp: `stable-20261226c` (ad1a27c1, tag object 38bebfc9).
+
+Since mcp-stable-20261226b (each with its reasons and tests in docs/history.md):
+- **cdexp: a Google Cloud reader VM starts without the evidence**, which is attached once the VM has proved itself (8fe761ed), and a running reader proves itself again before it gets another disk (5ee9e0a0). Readers started by an earlier build are refused. This ends the first known fault under mcp-stable-20261226b.
+- clock-changes counts a logged change once. This ends the second known fault there.
+- A diff can hash only the files whose entries differ already (`hash_changed`), inside disk images too. A small hashed diff with a remote side starts with a limit of its own, without a confirm_cost.
+- clock-changes gives a short verdict for each stretch of wrong time (`clock_stretches`), and srum can correct the times written on a wrong clock.
+- fat-orphans tries the boot sectors of earlier FAT file systems, and those that fit come as ready calls (`earlier_volumes`).
+- A list cut to fit a page gets back the items that still fit.
+- A `not` test on a value that no row has says that it left nothing out.
+
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at fe9eb3c, cdexp pinned at ad1a27c1, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,730 passed, 0 failed, 88 skipped (exit 0) | 5 min 9 s (the longest part) |
+| Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,695 passed, 0 failed, 123 skipped (each part exit 0; the same skips as the pair before) | 9 min 53 s |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+cdexp's own whole runs: 8,921 passed, 0 failed on this Mac, sweep 942 of 942 (its second run: the first had one failure, of a test's own web server on a busy Mac); 8,957 passed, 0 failed, 147 skipped on Windows x64.
+Tried by hand on the disks of round r1229: `hash_changed` with `into_images`, and `clock_stretches`, were right. fat-orphans looks for no earlier boot sector where more than 2 GiB lies written outside the partitions, and says so: cdexp 3ef5f53c, after this pair, looks at the first part there.
+
+Deployed on this Mac (18:14 PST): both tags good; no package changes; no Google Cloud reader among the saved sources; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
+server_info gave cdexp ad1a27c1 (dirty false) and mcp_server {tag mcp-stable-20261226c, commit fe9eb3c, dirty false}, carving off, no export root. To go back: mcp-stable-20261226b with stable-20261226b, which brings its two known faults back.
+The caution about `cdexp gcp open` ends on a machine once this pair is live there. Readers started by an earlier build are refused: close them (`cdexp gcp close NAME`) and open again.
+
 ### mcp-stable-20261226b: 0dbc224 (named 2026-12-26, tag object 9ccefd6a)
 
 cdexp: `stable-20261226b` (3c6d4728, tag object 890120ab).
@@ -111,7 +140,7 @@ Linux ARM64 (ZGX, reported the same day): both tags good; no dependency changes;
 Windows 11 ARM64 (RTX, reported the same day): both tags good, checked again just before the swap; doctor exit 0 (21 ok, 2 missing, 0 warnings, 3 not on this platform); server_info gave the same pair, both dirty false; an index built again gave the same 1,443 names; one export verified. cdexp's own whole run there: 8,946 passed, 0 failed, 135 skipped. Not tried by hand there: a carve, and a hashed diff with fetch_limit.
 
 **Known fault, found after it: `cdexp gcp open` starts the reader VM with the evidence attached** (reported by cdexp's session; so of every earlier cdexp too). Evidence made from the same public image as the reader could start in place of the reader's own system. It is the likely cause of a failed test on Google Cloud, not a shown one.
-The evidence is attached read-only and is not changed, but a system made to do so could run on the reader, with the reader's token, in the project's network. AWS and Azure are not affected. Until a pair with cdexp 8fe761ed and 5ee9e0a0 (a running reader proves its key again before it gets another disk; readers started by this build or an earlier one are refused): no `cdexp gcp open` of a snapshot whose system is not trusted.
+The evidence is attached read-only and is not changed, but a system made to do so could run on the reader, with the reader's token, in the project's network. AWS and Azure are not affected. Until a pair with cdexp 8fe761ed and 5ee9e0a0 (a running reader proves its key again before it gets another disk; readers started by this build or an earlier one are refused): no `cdexp gcp open` of a snapshot whose system is not trusted. mcp-stable-20261226c is that pair.
 
 **Known fault, found after it: clock-changes' counts can be too high.** This is so of every pair with a cdexp from stable-20261214 on (since cdexp 3927c8b6). `clock_jumps`, `large_jumps` and cdexp_flagged's `clock_large_jumps` count a logged set-back again for each place where a log's own records step back at it: 4 were given as 12.
 The rows themselves (cdexp_job_results) are right: a row whose source begins "the log's own records step back, as a logged change set back" is the change it names, not another. Fixed in 911377c.
