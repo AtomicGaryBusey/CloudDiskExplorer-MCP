@@ -7217,3 +7217,11 @@ export roots) brought up to date.
   are not listed. Free space, swap and a volume that waits for its password say neither and are not counted. Numbers only: the description can hold a partition's
   name. Kept as cdexp's volume lists are read, so nothing more is asked of cdexp. `tests/test_1227_volumes_not_read.py`, with a real disk (cdexp 00a50b40 and 6d96a89b);
   13 mutants, 12 caught there; the other, the look after an index build, is a line shared with `volume_problems` and caught by its tests.
+- **An index job says why its folders are damaged (round r1231, 2026-12-27).** An index of an earlier FAT whose root is all zeros ended "1 directory was read in
+  part ... damaged", with the path `/` and no reason; three runs built it, and two called it more alarming than useful, or at odds with what
+  cdexp_volume_info said. cdexp's session showed that cdexp keeps the reason ("it reads as zeros, though the FAT says that 614 other clusters are in use: it
+  was overwritten or wiped, and what named them is lost") and gives it where the folder is listed. cdexp_index_volume and cdexp_job_status now
+  give it with the finished job: `unreadable_why`, cdexp's own note (visible, scrubbed, at most 600 characters) on each of the first three of `unreadable_paths`,
+  by one short listing each. Only where every unread folder is damaged on the volume: where the source did not answer, the advice is to build again. A
+  listing that fails costs only its own note. `tests/test_1227_unread_why.py`, with a real floppy image whose root is wiped; 16 mutants: 14 caught, one was
+  a check that nothing needed (removed), one was caught after its case was added. Not done: a reused index (built before, no job) gives no reason; cdexp_ls does.

@@ -1813,6 +1813,32 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
             **stopped}
 
 
+# Round r1231 (cdexp's session, 2026-12-27): cdexp keeps why a folder was not read, or only in part, and gives it where the folder is
+# listed. An index job gives the paths alone, so two of three runs reported an earlier FAT's wiped root as damage of unknown cause.
+UNREAD_WHY_FOLDERS, UNREAD_WHY_CHARS = 3, 600
+UNREAD_WHY_NOTE = ("unreadable_why: what cdexp found in the first of unreadable_paths, as cdexp_ls of each says it (its note); of the "
+                   "others, list them to see it")
+
+
+async def _unread_why(job: Any) -> dict[str, Any]:
+    """unreadable_why for a done index job (as _index_seen left it) whose unread folders are all damaged on the volume: cdexp's own
+    note on the first few. {} where it says nothing of them. Never the reason a call fails."""
+    if not isinstance(job, dict) or job.get("incomplete_note") not in (INDEX_PART_NOTE, INDEX_DAMAGED_NOTE):
+        return {}
+    why = []
+    for path in job["unreadable_paths"][:UNREAD_WHY_FOLDERS]:
+        try:
+            _, headers = await client.get("disks", str(job.get("disk")), "volumes", str(job.get("volume")), "ls",
+                                          params={"path": path, "deleted": False, "limit": 1, "offset": 0})
+            note = headers.get("X-Cdexp-Note")
+            if note and await _not_read(headers.get(UNREAD_HEADER), note):
+                said = _scrub(_visible(unquote(note)))
+                why.append({"path": path, "note": said[:UNREAD_WHY_CHARS] + ("..." if len(said) > UNREAD_WHY_CHARS else "")})
+        except (CdexpApiError, CdexpStartError):
+            continue
+    return {"unreadable_why": why, "unreadable_why_note": UNREAD_WHY_NOTE} if why else {}
+
+
 ETC_DOUBT_NOTE = ("this index may not have read /etc ({why}): an absence here can be the index's gap, not the "
                   "volume's. Rebuild the index with cdexp_index_volume rebuild: true, then ask again. If this note comes "
                   "again, do not build it again: report that /etc may not have been read")
@@ -3548,7 +3574,7 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
         if isinstance(job, dict) and job.get("status") == "running" and job.get("id") not in _index_followers:
             _index_followers[job["id"]] = asyncio.create_task(_follow_index(job["id"]))
         beside = await _index_beside(job)  # backlog item 56: first, beside the job it is about
-        started = {"_untrusted": UNTRUSTED, **beside, **started, "job": job, **_wait_report(job, waited)}
+        started = {"_untrusted": UNTRUSTED, **beside, **await _unread_why(job), **started, "job": job, **_wait_report(job, waited)}
         container = await _raw_container_or_none(disk) if isinstance(job, dict) and job.get("status") == "error" else None
         if container:
             started["container_note"] = _container_note(container)
@@ -29875,7 +29901,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     job, waited = await _waited(await _job(job_id), wait_seconds, ctx)
     job = _shown(await _finished(job))
     if isinstance(job, dict) and job.get("kind") == "index":
-        job = {**await _index_beside(job), **job}  # backlog item 56
+        job = {**await _index_beside(job), **await _unread_why(job), **job}  # backlog item 56
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     unread = {**_flagged_since(job), **unread}  # round r1218, item 1
