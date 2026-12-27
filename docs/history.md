@@ -7184,3 +7184,9 @@ export roots) brought up to date.
   for 6 files, wanted anyway (2 of 4 runs hashed it again beside one other file). Data Leakage PC: one cdexp_file_types call for all 17 paths. Windows 10: one of
   4 runs read an item, with two other files. So it would save about one call a run, and a page of results would read evidence that nobody asked it to
   read, over a network too. The ready call stays where it is, in cdexp_flagged, and on the job's page for items that only a shadow copy holds.
+- **cdexp_flagged names a journal's absence only for a cdexp that can tell it from damage (2026-12-27).** Codex's review of the pair
+  20261226d (Medium): `why: no_change_journal` came of words that cdexp up to stable-20261226d also says where damage stopped the lookup. The
+  note warned of it, but a caller that takes only the field was told of an absence. Such a cdexp gets `journal_not_found_or_unreadable` now, with that
+  warning; `no_change_journal` needs cdexp's feature `journal-absence-known` (its session's name for it: the words of 060839f8, said only where $Extend was
+  read and lists no journal), and its note says what the volume has now, not what happened on it. No why where reads failed or folders are missing
+  from the index, as before. mcp-stable-20261226d keeps the fault. `tests/test_1226_refused_why.py`, with that build's own message; 7 mutants, all caught.

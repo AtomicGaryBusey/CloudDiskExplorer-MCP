@@ -29437,30 +29437,37 @@ NOT_FINISHED_NOT_KEPT = (". fetch_limit_not_kept on one: what it asks a remote s
 # Rounds r1226 and r1230: two of cdexp's refusals stood in not_finished under a note that says to run them again, which ends
 # the same way. Told by cdexp's fixed words (analyses/ntfs.py run_journal, replayed.py), never shown. The first is not said where
 # reads of the source failed, or folders are missing from the index: the journal may be there. cdexp before 060839f8 gives those
-# words for damage too (its session: 8 of 11 damaged copies of a disk), with nothing to tell the two apart: the note says so.
+# words for damage too (its session: 8 of 11 damaged copies of a disk), with nothing to tell the two apart. The note said so, but
+# a reader of the field alone was told of an absence (Codex's review of the pair 20261226d): absence is named only for a cdexp
+# that declares JOURNAL_ABSENCE_FEATURE, which says those words only where $Extend was read and lists no journal.
+JOURNAL_ABSENCE_FEATURE = "journal-absence-known"
 NO_JOURNAL_SAID = "this volume has no change journal: "
 OTHER_VIEW_SAID = " reads what is left of deleted files, from the volume as it lies: run it on volume "
 NOT_FINISHED_WHY = {
-    "no_change_journal": (". why no_change_journal on one: cdexp found no change journal on that volume, so the same run would end the same "
-                          "way. Say in the report that none was found to read, not that the volume had none or that nothing was renamed or "
-                          "deleted: cdexp before 060839f8 says the same where damage kept it from being looked up. An older "
-                          "snapshot or a shadow copy may hold one"),
+    "no_change_journal": (". why no_change_journal on one: that volume's own folder for it was read and lists no change journal, so the same "
+                          "run would end the same way. Say in the report that the volume has none now, not that nothing was renamed or "
+                          "deleted, nor that it never had one. An older snapshot or a shadow copy may hold one"),
+    "journal_not_found_or_unreadable": (". why journal_not_found_or_unreadable on one: cdexp found no change journal to read on that volume, so "
+                                        "the same run would end the same way. Say in the report that none was found to read, not that the volume "
+                                        "had none or that nothing was renamed or deleted: this cdexp says the same where damage kept it from "
+                                        "being looked up. An older snapshot or a shadow copy may hold one"),
     "not_on_replayed": (". why not_on_replayed on one: that analysis reads the volume as it lies, never a replayed view: run it on the "
                         "same label without " + REPLAYED_SUFFIX),
 }
 
 
-def _refused_why(job: dict[str, Any]) -> str | None:
+def _refused_why(job: dict[str, Any], absence_known: bool) -> str | None:
+    """absence_known: cdexp declares JOURNAL_ABSENCE_FEATURE."""
     said = job.get("message") if job.get("status") == "error" else None
     if not isinstance(said, str):
         return None
     if said.startswith(NO_JOURNAL_SAID) and job.get("analysis") == "journal":
         sure = job.get("read_failures") in (None, 0) and job.get("source_failures") is None
-        return "no_change_journal" if sure else None
+        return ("no_change_journal" if absence_known else "journal_not_found_or_unreadable") if sure else None
     return "not_on_replayed" if OTHER_VIEW_SAID in said and str(job.get("volume")).endswith(REPLAYED_SUFFIX) else None
 
 
-def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
+def _not_finished(jobs: Any, generation: Any, absence_known: bool = False) -> list[dict[str, Any]]:
     """The analyses this server started that ended without a result and that no later finished run covers: job ID, kind
     and status only (a status cdexp's own list does not have reads as unknown), with a fixed word for why where a rerun would
     end the same way (_refused_why), never cdexp's message."""
@@ -29470,7 +29477,7 @@ def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
              "status": job["status"] if job.get("status") in ("error", "cancelled") else "unknown",
              **({stopped: True} if (stopped := _stopped_by(job)) else {}),
              **({"read_failures": failed} if (failed := _count(job.get("read_failures"))) else {}),
-             **({"why": why} if (why := _refused_why(job)) else {}),
+             **({"why": why} if (why := _refused_why(job, absence_known)) else {}),
              **({"index_folders": short} if (short := _source_failures(job.get("source_failures")).get("index_folders")) else {})}
             for job in listed if job.get("status") not in ("done", "running") and not (_partial(job) and job["partial_rows"])
             and f"{generation}-{job.get('id')}" in _runs and _superseding(job, listed, generation, read=False) is None]
@@ -29637,7 +29644,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             out["being_read_note"] = BEING_READ_NOTE
     if superseded:  # owner decision (2026-11-13): never dropped silently
         out.update(superseded=superseded, superseded_note=SUPERSEDED_NOTE)
-    if ended := _not_finished(jobs, generation):
+    if ended := _not_finished(jobs, generation, await _declared(JOURNAL_ABSENCE_FEATURE)):
         out.update(not_finished=ended, not_finished_note=NOT_FINISHED_NOTE + (
             NOT_FINISHED_READS if any("read_failures" in job for job in ended) else "") + (
             NOT_FINISHED_INDEX if any("index_folders" in job for job in ended) else "") + (

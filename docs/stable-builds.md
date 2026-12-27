@@ -105,8 +105,10 @@ Since mcp-stable-20261226c (each with its reasons and tests in docs/history.md):
 
 cdexp's own whole runs: 8,972 passed, 0 failed on this Mac, sweep 942 of 942; 9,008 passed, 0 failed, 147 skipped on Windows x64.
 
-**Known faults, all in cdexp and fixed after it:**
+**Known faults, fixed after it:**
 - `journal` says "this volume has no change journal" also where damage kept it from being looked up (8 of 11 damaged copies of a test disk, by its session). cdexp_flagged's note says that none was found to read, never that there was none. Fixed in 060839f8.
+  **This server's part (Codex's review, Medium):** the field `why` beside that note says `no_change_journal`, a definite absence, for those jobs too. Go by the note, not by the field alone.
+  Fixed after this build: `journal_not_found_or_unreadable`, unless cdexp can tell the two apart.
 - Names can be missing with no word from damaged HFS+, UFS, QNX, F2FS and EROFS folders, and from a JFFS2 volume with a false node size. Fixed by 4f768316.
 
 Deployed on this Mac (23:49 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
