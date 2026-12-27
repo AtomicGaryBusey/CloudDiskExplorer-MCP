@@ -3240,6 +3240,12 @@ def _ends_early(data: dict[str, Any]) -> bool:
                for e in (entries if isinstance(entries, list) else ()))
 
 
+def _missing_bytes(info: dict[str, Any]) -> bool:
+    """Whether a volume's file system is larger, by its own record, than what is here of it (cdexp 7ef9914f, volume-missing-bytes)."""
+    volumes = info.get("volumes")
+    return any(isinstance(v, dict) and (_number(v.get("missing_bytes")) or 0) > 0 for v in (volumes if isinstance(volumes, list) else ()))
+
+
 def _image_cut(disk: str, info: Any) -> str | None:
     """Why the disk's image is not whole, or most likely not, by cdexp's own answer for it (its image line as cdexp gives it);
     remembered for cdexp_flagged. An answer given while the source does not answer takes nothing off."""
@@ -3247,7 +3253,7 @@ def _image_cut(disk: str, info: Any) -> str | None:
         return None
     image = info.get("image") if isinstance(info.get("image"), str) else ""
     note = (IMAGE_INCOMPLETE_NOTE if _incomplete_set(image) else IMAGE_CUT_SHORT_NOTE if _IMAGE_CUT_SHORT.search(image)
-            else IMAGE_ENDS_EARLY_NOTE if _ends_early(info) else None)
+            else IMAGE_ENDS_EARLY_NOTE if _ends_early(info) else IMAGE_MISSING_BYTES_NOTE if _missing_bytes(info) else None)
     if note:
         _images_cut[disk] = True
     elif not info.get("source_waiting"):
@@ -3475,6 +3481,12 @@ IMAGE_ENDS_EARLY_NOTE = ("the partition table has a partition that goes on past 
                          "the image is most likely not whole: a split set without its last parts, a copy that was cut short, or, less "
                          "often, a disk copied to a smaller one. What is not found here is not shown to be absent from the disk. Say so in "
                          "a report, and ask whether every part of the image is there")
+# cdexp 7ef9914f: an image of one file system with no partition table has no partition to go past its end; the file system's own size tells.
+IMAGE_MISSING_BYTES_NOTE = ("a file system here is larger, by its own record, than the place it has (missing_bytes on its volume: how much is not "
+                            "there), so the image is most likely not whole: a copy that was cut short, or a split set without its last parts; "
+                            "or, less often, the partition was made smaller than the file system in it. A file can be listed and its contents lie in "
+                            "what is missing, and what is not found here is not shown to be absent. Say so in a report, and ask "
+                            "whether the whole image is there")
 # cdexp's own words in the image line: a file inside an archive or image that could not be read whole, and (2982d3d6) a DMG without the
 # trailer at its end that tells where its disk lies.
 _IMAGE_CUT_SHORT = re.compile(r"\bcut short, (?:not the whole file: |most likely \(a copy that stopped\))")

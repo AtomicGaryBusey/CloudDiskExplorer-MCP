@@ -7261,3 +7261,9 @@ export roots) brought up to date.
   reads the same answer of cdexp's, for its journal and problems, and it is now looked at there as well (`_image_cut`); nothing more is asked of cdexp. An answer given while the source does
   not answer no longer takes the flag off. `tests/test_1227_image_cut.py`, with a real UFS image cut 2 MiB short; 11 mutants, all caught. Still not: a disk of which only
   ranges are read (cdexp_read_bytes), as that asks cdexp for no description of it.
+- **An image of one file system with no partition table, cut short, is said not to be whole (cdexp 7ef9914f, feature volume-missing-bytes; 2026-12-27).** `past_end` needs a partition table. cdexp now
+  gives `missing_bytes` on a volume whose file system is larger, by its own record, than its place, and it joins `image_incomplete_note` and the flag `image_incomplete`. The field
+  was asked for of cdexp's session: a volume's description says the same in words, but can hold text from the disk (a partition's name), so its words are not read here. A
+  number above 2^53, which a damaged superblock can claim, comes as text and counts. The note names the other cause too, a partition made smaller than its file system.
+  cdexp gives none for UDF, QNX and JFFS2: a cut image of one of those alone still passes for whole. `tests/test_1227_image_cut.py`, with real UFS, FAT12 and NTFS images cut to three
+  quarters; 7 mutants, all caught.

@@ -191,3 +191,26 @@ async def test_an_agent_that_never_asks_for_the_disk_is_told_in_the_flags(call, 
     await call("cdexp_index_volume", disk="cutunasked", volume="0", wait_seconds=60)
     await call("cdexp_ls", disk="cutunasked", volume="0")
     assert await _flags(call) == [{"flag": "image_incomplete", "disk": "cutunasked"}]
+
+
+@pytest.mark.parametrize("volumes, cut", [
+    ([{"label": "0"}, {"label": "1", "missing_bytes": 512}], True), ([{"missing_bytes": "9007199254740993"}], True),
+    ([{"missing_bytes": 0}], False), ([{"missing_bytes": True}], False), ([{"missing_bytes": None}, "odd"], False), ("odd", False), (None, False),
+    ([{"description": "(the file system says it is 9 bytes and 1 are here: what lay in the last 8 is missing)"}], False)])  # words, no field
+def test_a_file_system_larger_than_its_place(volumes, cut):
+    assert srv._image_cut("d", {"image": "raw", "volumes": volumes}) == (srv.IMAGE_MISSING_BYTES_NOTE if cut else None)
+    assert srv._images_cut == ({"d": True} if cut else {})
+
+
+@pytest.mark.parametrize("fixture", ["ufs2.img.gz", "floppy-1440.img.gz", "ntfs-slack.img.gz"])
+@pytest.mark.parametrize("kept", [1.0, 0.75])
+async def test_a_real_file_system_with_no_table_cut_short(call, cdexp_env, tmp_path, fixture, kept):
+    data = gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / fixture).read_bytes())
+    name = f"bare{fixture[:3]}{kept * 100:.0f}"
+    (tmp_path / "bare.dd").write_bytes(data[:int(len(data) * kept) // 4096 * 4096])
+    subprocess.run([str(CDEXP), "add", name, str(tmp_path / "bare.dd")], env=cdexp_env, check=True, capture_output=True)
+    if "volume-missing-bytes" not in await srv._features():
+        pytest.skip("this cdexp does not say that a file system is larger than its place")
+    info = await call("cdexp_disk_info", disk=name)
+    assert info.get("image_incomplete_note") == (srv.IMAGE_MISSING_BYTES_NOTE if kept < 1 else None), info
+    assert await _flags(call) == ([{"flag": "image_incomplete", "disk": name}] if kept < 1 else [])
