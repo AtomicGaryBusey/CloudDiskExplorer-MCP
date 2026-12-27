@@ -7121,3 +7121,9 @@ export roots) brought up to date.
   now counts only the answer: while cdexp is starting (`CdexpServer.starting`), or has started since the last look, the
   limit begins again; the start keeps its own limit (`STARTUP_SECONDS`). Nothing is shown any earlier than before, and an
   answer that does not come is still refused. `tests/test_1230_learn_start.py`; 9 mutants, all caught.
+- **A diff whose rows hold mail stores offers mail-diff of the same two sides (round r1230, 2026-12-26).** All three runs of the
+  two-image case ran `mail` on each side and matched the messages by eye; two wrote that they noticed `mail-diff` late. The
+  page's `mail_note` names only `mail`. `_mail_diff_offer` adds `mail_diff_call` (the diff's own disks and volumes, nothing else of its
+  options) where cdexp declares mail-diff and a row names a .dbx, .pst, .ost or Thunderbird mail store. A store inside an image
+  (`IMAGE#/PATH`, with into_images) is on neither volume, so that page gets words only: open the image on each side first.
+  `tests/test_1230_mail_diff.py`; 14 mutants, all caught.

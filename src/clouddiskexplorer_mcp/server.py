@@ -4729,10 +4729,34 @@ def _inode_given(value: Any) -> int | None:
 
 def _mail_note(rows: list[Any]) -> dict[str, str]:
     """A fixed pointer to the mail analysis when returned rows hold .dbx files or Thunderbird mail."""
-    for path in _row_paths(rows):
-        if path.endswith(".dbx") or ("/thunderbird/" in path and ("/mail/" in path + "/" or "/imapmail/" in path + "/")):
-            return {"mail_note": MAIL_NOTE}
-    return {}
+    return {"mail_note": MAIL_NOTE} if any(map(_mail_path, _row_paths(rows))) else {}
+
+
+def _mail_path(path: str) -> bool:
+    """A folded path that MAIL_NOTE speaks of."""
+    return path.endswith(".dbx") or ("/thunderbird/" in path and ("/mail/" in path + "/" or "/imapmail/" in path + "/"))
+
+
+MAIL_DIFF_NOTE = "mail stores differ between the two sides: mail_diff_call compares them message by message (which came, went or moved)"
+MAIL_DIFF_INSIDE_NOTE = ("mail stores inside a disk image differ between the two sides: kind mail-diff compares them message by message "
+                         "(which came, went or moved). Open the image on each side with cdexp_open_inner and index the volume in it, then "
+                         "run mail-diff on one with the other as other_disk and other_volume")
+
+
+async def _mail_diff_offer(rows: list[Any], run: tuple[Any, ...]) -> dict[str, Any]:
+    """On a diff's page whose rows hold mail stores: mail-diff of the same two sides, as a ready call (round r1230: 3 of 3 ran
+    mail on each side and matched the messages by eye). A store inside an image (IMAGE.vmdk#/PATH, with into_images) is on
+    neither side's volume, so that gets words only."""
+    disk, volume, _, options = run
+    paths = [p for p in _row_paths(rows) if _mail_path(p) or p.endswith((".pst", ".ost"))]
+    inside = [p for p in paths if options.get("into_images") and "#/" in p]
+    if not paths or not await _declared("mail-diff"):
+        return {}
+    if len(inside) == len(paths):
+        return {"mail_diff_note": MAIL_DIFF_INSIDE_NOTE}
+    other = {"other_disk": options.get("other_disk") or disk, "other_volume": options.get("other_volume") or volume}
+    return {"mail_diff_note": MAIL_DIFF_NOTE, "mail_diff_call": {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": disk, "volume": volume, "kind": "mail-diff", "options": other}}}
 
 
 BURN_FOLDER = "/microsoft/windows/burn/burn"
@@ -31454,6 +31478,8 @@ async def cdexp_job_results(
     out.update(_roots_shown(page.get("analysis"), page.get("summary")))  # backlog item 10
     out.update(_diff_noise_counts(page.get("analysis"), page.get("summary")))
     out.update(_images_older(page.get("analysis"), page.get("summary")))
+    if page.get("analysis") == "diff" and tagged in _runs:
+        out.update(await _mail_diff_offer(rows, _runs[tagged]))
     if page.get("analysis") in ("diff", "mail-diff") and not offset and tagged in _runs \
             and _runs[tagged][3].get("hash_estimate") is not True \
             and not (page.get("analysis") == "diff" and isinstance(page.get("summary"), dict)
