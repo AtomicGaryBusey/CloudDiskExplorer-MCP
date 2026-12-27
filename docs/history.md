@@ -7150,7 +7150,7 @@ export roots) brought up to date.
   copy it is on the job's page too, and none of 3 took it. Turning contents_info on by itself at the start is not safe: the sizes of
   items that only a shadow copy holds are not known before the run, and over a network they can be gigabytes. What could be built: from
   the finished run's rows, whose sizes are known, this server types and hashes the few small items itself, within a limit of
-  bytes, and says which it left out. Not done. (Also looked at: a lease time on an adapter without an address already has cdexp's note
+  bytes, and says which it left out. Not done; decided against on 2026-12-27 (the last entry). (Also looked at: a lease time on an adapter without an address already has cdexp's note
   beside it, "no DHCP lease recorded".)
 - **doc-meta takes `deleted: true` (rounds r1226 to r1230, 2026-12-26).** 7 calls of the USB case gave it and were refused, though it is what doc-meta does
   anyway: cdexp's `_artifact_files` takes the live and the deleted files the index lists. It (and `"include"`, find's word) is left out of the request and named
@@ -7179,3 +7179,8 @@ export roots) brought up to date.
   Linux finding with such rules has `sudo_rules_unmatched` now, counted over all its users before the page is cut, with a note of what
   they can be and where to read them; none where cdexp stopped matching rules. Not done: the rules themselves (cdexp gives their
   number alone). `tests/test_1230_sudo_rules.py`; 10 mutants, all caught (one after its case was made able to fail).
+- **Decided against: this server typing and hashing a Recycle Bin's small items itself (2026-12-27).** Looked at what the runs did after
+  recycle-bin in rounds r1229 (its third set) and r1230, four runs of each of three cases. USB: the recycled item was one path of a cdexp_hash_files call
+  for 6 files, wanted anyway (2 of 4 runs hashed it again beside one other file). Data Leakage PC: one cdexp_file_types call for all 17 paths. Windows 10: one of
+  4 runs read an item, with two other files. So it would save about one call a run, and a page of results would read evidence that nobody asked it to
+  read, over a network too. The ready call stays where it is, in cdexp_flagged, and on the job's page for items that only a shadow copy holds.
