@@ -7127,3 +7127,7 @@ export roots) brought up to date.
   options) where cdexp declares mail-diff and a row names a .dbx, .pst, .ost or Thunderbird mail store. A store inside an image
   (`IMAGE#/PATH`, with into_images) is on neither volume, so that page gets words only: open the image on each side first.
   `tests/test_1230_mail_diff.py`; 14 mutants, all caught.
+- **udf-history says when an entry got another name (cdexp 7f270b2f, feature udf-renamed, 2026-12-26).** `renamed` says it in words
+  and `renamed_json` as a list; both come through as cdexp gives them. The help says what they are, and max_cell_chars cuts
+  `renamed_json` to whole renames (`CUT_LISTS`), still a JSON list. Not done: `udf_folder_names` on a listing still gives
+  earlier names without their times. `tests/test_1230_udf_renamed.py`; 1 mutant, caught.

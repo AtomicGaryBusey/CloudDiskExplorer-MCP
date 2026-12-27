@@ -551,6 +551,7 @@ It was last checked against cdexp `8302027`.
 | `clock_stretches`: each stretch of times on a wrong clock in fields, with a verdict of a few words; `basis` and `explained_by` on `clock-changes` rows | `c2846b80` (feature `clock-changes-basis`) |
 | `earlier_volumes`: the boot sectors of earlier FAT file systems that place directories `fat-orphans` could not, each with the call that indexes its volume | `42e72ada` (no feature) |
 | A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | `a089a371` (feature `pattern-timeout`; with an older build no regular expression is sent: `grep` with `regex`, and `grep` of `text-logs`, `systemd-journal`, `search-index` and `unified-log`, are refused) |
+| udf-history's `renamed` and `renamed_json`: when an entry got another name in its folder | `7f270b2f` (feature `udf-renamed`) |
 
 ## Changes that break older callers
 

@@ -20004,6 +20004,11 @@ _help_more("udf-history", (  # cdexp 3f28aa03 (r1220 4b item 6)
     "before still listed it, by name), and last_named and removed say \"not recorded (@N)\" where no time was kept. From cdexp 45b2b8fc a file its "
     "folder still named to the end reads \"with its folder PATH: TIME (@OFFSET)\" in removed when that folder's own "
     "removal is found: an inference, which removal says."))
+_help_more("udf-history", (  # cdexp 7f270b2f
+    "renamed (feature udf-renamed, cdexp 7f270b2f+) says when an entry got another name in its folder: the first version of the "
+    "folder with the new name and the version before it, which had the old one. renamed_json is the same as a list, oldest "
+    "first: from, to, written, offset, before_written, before_offset, and order_uncertain where the two times are the other way "
+    "round. Null: the versions found show no such change."))
 _help_more("burns", (  # cdexp after f5510c3e (r1220 DL PC r1 item 4)
     "Each row's in_folder_at_start is what the burn folder held as that burn began: a \" | \" list of its top items, "
     "each with how it left (deleted, recycled or moved out, and when) or that it stayed (a folder ends in /); "
@@ -32309,9 +32314,10 @@ SEPARATOR_LISTS_FEATURE = "separator-safe-lists"
 JSON_LISTS = {"names": "names_json", "entries": "entries_json", "changes": "changes_json",
               "earlier_names": "earlier_names_json"}
 JSON_LIST_CELLS = frozenset(JSON_LISTS.values())
-# Journal lifecycles' other JSON lists, with no joined cell beside them: cut to whole items too (as text they came out as
+# Journal lifecycles' other JSON lists, with no joined cell beside them, and udf-history's renamed_json (cdexp 7f270b2f; its
+# renamed is in words): cut to whole items too (as text they came out as
 # broken JSON). Only the cut: where reads them as text, as before.
-CUT_LISTS = JSON_LIST_CELLS | {"hard_links", "names_outside_bin"}
+CUT_LISTS = JSON_LIST_CELLS | {"hard_links", "names_outside_bin", "renamed_json"}
 LIKELY_TAG = " [likely its name when deleted]"  # cdexp ops.run_ext_deleted's mark on the likely name
 JBD2_ESCAPED = "; escaped (starts with the jbd2 magic)"  # cdexp ops.run_ext_journal's addition to changes
 LISTS_CUT_NOTE = ("lists_cut names each JSON list cell cut to whole items by max_cell_chars (row: its position on this "

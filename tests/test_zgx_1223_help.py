@@ -69,6 +69,8 @@ NEWER_NAMES.update({("clock-changes", n): "c2846b80" for n in ("basis", "explain
 NEWER_NAMES.update({("fat-orphans", n): "42e72ada" for n in ("unplaced_boot_sectors", "unplaced_boot_sectors_more")})
 NEWER_NAMES["fat-orphans", "bytes_not_looked_at"] = "3ef5f53c"
 NEWER_FEATURES["diff", "diff-fetch-limit"] = "35d3314b"
+NEWER_FEATURES["udf-history", "udf-renamed"] = "7f270b2f"
+NEWER_NAMES.update({("udf-history", n): "7f270b2f" for n in ("renamed", "renamed_json", "before_written", "before_offset", "order_uncertain")})
 NEWER_FEATURES.update({(kind, kind): commit for kind, commit in NEWER_KIND.items()})
 NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"
 NEWER_FEATURES["hashset", "floppy-never-read"] = "ba47d8a6"
