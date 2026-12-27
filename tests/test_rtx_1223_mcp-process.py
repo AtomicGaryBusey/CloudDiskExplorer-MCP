@@ -111,12 +111,18 @@ def test_a_help_without_an_answer_does_not_leave_cdexp_without_its_stop_for_good
     assert _comes(tmp_path / "ended")
 
 
+STARTS = (3.0, 15.0, 45.0)
+
+
 def test_a_start_given_up_leaves_no_cdexp_behind(tmp_path, monkeypatch):
     (tmp_path / "silent").write_text("")  # it runs, and never says where
-    monkeypatch.setattr(process, "STARTUP_SECONDS", 3.0)
-    server = process.CdexpServer(executable=_stand_in(tmp_path), watch_parent=True)
-    with pytest.raises(process.CdexpStartError, match="no session URL"):
-        server.connection()
+    for seconds in STARTS:  # on a busy machine the stand-in can be given up before it has begun: then there is nothing to leave behind
+        monkeypatch.setattr(process, "STARTUP_SECONDS", seconds)
+        server = process.CdexpServer(executable=_stand_in(tmp_path), watch_parent=True)
+        with pytest.raises(process.CdexpStartError, match="no session URL"):
+            server.connection()
+        if (tmp_path / "args.txt").exists():
+            break
     assert _comes(tmp_path / "args.txt")
     assert _comes(tmp_path / "ended")
 

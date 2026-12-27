@@ -7297,3 +7297,6 @@ export roots) brought up to date.
   missing_bytes together end within the disk, cdexp_disk_info now gives `file_system_larger_note` and cdexp_flagged the flag `file_system_larger`: what lay after the partition's end was not read as part of the
   volume, and reading the disk's bytes there can still find it. Where one goes on past the disk's end, or any of the numbers is not known, `image_incomplete` stays. `tests/test_1227_image_cut.py`,
   with a real UFS file system in a partition of three quarters of its size; 13 mutants, all caught.
+- **A test that failed under load (test only, 2026-12-27).** `test_a_start_given_up_leaves_no_cdexp_behind` gives a stand-in for cdexp 3 s to start and then expects its file: with five parts of the suite running,
+  it was given up before it had begun (1 failure in the run of 842eaa21 against cdexp bff434f9; alone, 5 of 5 passed). It tries again with 15 and 45 s where the stand-in had not begun. With the
+  first time set to 1 ms the old form fails and this one passes; without the server's `_close_stdin` at that point it still fails, as it should.
