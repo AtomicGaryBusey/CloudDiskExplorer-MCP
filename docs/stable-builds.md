@@ -111,6 +111,7 @@ cdexp's own whole runs: 8,972 passed, 0 failed on this Mac, sweep 942 of 942; 9,
 
 Deployed on this Mac (23:49 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
 server_info gave cdexp 1a1f6942 (dirty false) and mcp_server {tag mcp-stable-20261226d, commit ebbf119, dirty false}, carving off, no export root. To go back: mcp-stable-20261226c with stable-20261226c, which has the journal fault too.
+Windows 11 x64 (the laptop, reported just after): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through the deployed server, in a check with an export folder of its own, had the expected SHA-256.
 
 ### mcp-stable-20261226c: fe9eb3c (named 2026-12-26, tag object 3eca5b53)
 
