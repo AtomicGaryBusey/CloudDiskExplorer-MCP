@@ -6796,7 +6796,7 @@ export roots) brought up to date.
   taken for 0. (2) prefetch with a name that has no ending (NAME, not NAME.EXE) matches nothing, and the 0 rows said only "wider options": name_note says to give the ending or a *. Tests: tests/test_1226_round.py (13 mutants, all caught).
   Told to cdexp's session: cdexp_volume_info's `problems` says "index the volume again to try them again" of folders that are damaged on the volume, where the index job says that would change nothing. Not done, from the same round:
   cdexp_network gives no address on Windows XP though the event logs hold it; count_only leaves owners out; cdexp_find has no whole list as a file; a diff has no CSV to save
-  (cdexp_export_results saves only CSV, the owner's decision; a diff in CSV was asked of cdexp).
+  (cdexp_export_results saves only CSV, the owner's decision; a diff in CSV was asked of cdexp). Built the same day, below, except a find's whole list as a file (new export scope: the owner's decision).
 - **Mail whose `date` is null (2026-12-24, the same round).** `date` is from the transport headers, and two agents found it empty on every sent message and asked again for `submitted`. A finished mail job with such a
   row now has date_note, which names both columns; none where a row has no time at all. Tests: tests/test_1226_round.py (5 mutants, all caught).
 - **Deleted NTFS files that name the same clusters (2026-12-24; ahead of cdexp's ntfs-clusters-shared, 895f939f, not in a stable yet).** cdexp now gives X-Cdexp-Recovery as unknown where the clusters are free and another
@@ -6858,7 +6858,7 @@ export roots) brought up to date.
   `cdexp_wrapper` writes a .cmd there, as other tests do. Run on macOS, and on Windows x64
   (4 passed, no process left), where they still skipped until conftest's default for cdexp's Python ended in `.exe`.
 - **A job with no CSV names the call that reads it whole (2026-12-24, from the round on mcp-stable-20261224c).** cdexp_export_results refused a diff or a check report with the job's formats alone. The refusal now ends with the ready cdexp_job_result_text call
-  (the job's ID and its first format of txt, json, bodyfile), and says to go on from each next_offset. Any other refusal is as before. Tests: tests/test_1224_export_results.py (8 mutants, all caught). Not done: a diff's CSV itself (asked of cdexp).
+  (the job's ID and its first format of txt, json, bodyfile), and says to go on from each next_offset. Any other refusal is as before. Tests: tests/test_1224_export_results.py (8 mutants, all caught). A diff's CSV itself came with cdexp ba47d8a6 (diff-csv, below).
 - **The evaluation round on mcp-stable-20261224d (r1227, 2026-12-24).** Three sets of six cases: 26 of 26 asked rows in every set (25.67 the round before); unasked rows 2.0 of 4 (3.17). First fix from it: two agents tested a column of words (search-index's
   on_volume, "live") with {"not_in": [true]}, which left nothing out and said nothing. where_bool_not_columns now names such a column, and where_values_seen gives its words, there and where an eq or in of true or false matched nothing
   (in was silent too). Tests: tests/test_1227_round.py (11 mutants; one showed a condition that did nothing, removed; the others caught). Not done, from the same round (count_only with recovered, and typed_installs cut inside a name, were built the same day: below): owners does not
