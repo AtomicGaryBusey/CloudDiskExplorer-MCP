@@ -8326,7 +8326,7 @@ UDF_JOINED_READ = 500
 UDF_JOINED_SHOWN = 50
 UDF_JOINED_NOTE = ("udf_folder_names: udf-history job {job_id}'s reading of these deleted folders: each is the folder "
                    "now at `now` on the disc, under an earlier name or its own (earlier_names, oldest first); a find "
-                   "lists one folder under each of its names")
+                   "lists one folder under each of its names; renamed, where cdexp gives it, says when")
 
 
 def _udf_earlier(row: dict[str, Any]) -> list[str]:
@@ -8340,6 +8340,19 @@ def _udf_earlier(row: dict[str, Any]) -> list[str]:
             return names
     text = row.get("earlier_names")
     return [n for n in text.split(" | ") if n] if isinstance(text, str) else []
+
+
+UDF_RENAMED_MAX = 600  # characters: two or three renames in cdexp's words
+UDF_RENAMED_LONG = "(long: in this folder's row of the job, column renamed)"
+
+
+def _udf_when(row: dict[str, Any]) -> dict[str, str]:
+    """cdexp's words on when a folder got another name (feature udf-renamed), whole or not at all: they end with their
+    doubt about the order, where there is one."""
+    said = row.get("renamed")
+    if not isinstance(said, str) or not said:
+        return {}
+    return {"renamed": said if len(said) <= UDF_RENAMED_MAX else UDF_RENAMED_LONG}
 
 
 async def _udf_names_joined(job_id: str, rows: list[Any]) -> dict[str, Any]:
@@ -8360,7 +8373,7 @@ async def _udf_names_joined(job_id: str, rows: list[Any]) -> dict[str, Any]:
             now_parent = item["path"].rstrip("/").rpartition("/")[0]
             if (item["path"] == folder or folder in earlier
                     or (base in earlier and "/" not in base and now_parent == parent)):
-                found.append({"path": folder, "now": item["path"], "earlier_names": earlier})
+                found.append({"path": folder, "now": item["path"], "earlier_names": earlier, **_udf_when(item)})
                 break
         if len(found) >= UDF_JOINED_SHOWN:
             break

@@ -7129,5 +7129,7 @@ export roots) brought up to date.
   `tests/test_1230_mail_diff.py`; 14 mutants, all caught.
 - **udf-history says when an entry got another name (cdexp 7f270b2f, feature udf-renamed, 2026-12-26).** `renamed` says it in words
   and `renamed_json` as a list; both come through as cdexp gives them. The help says what they are, and max_cell_chars cuts
-  `renamed_json` to whole renames (`CUT_LISTS`), still a JSON list. Not done: `udf_folder_names` on a listing still gives
-  earlier names without their times. `tests/test_1230_udf_renamed.py`; 1 mutant, caught.
+  `renamed_json` to whole renames (`CUT_LISTS`), still a JSON list. `tests/test_1230_udf_renamed.py`; 1 mutant, caught.
+- **A listing of deleted UDF folders says when each got its name (2026-12-26).** `udf_folder_names` gave earlier names without
+  their times; it now carries cdexp's `renamed` words, whole or (past 600 characters) as a pointer to the job's row, since
+  a doubt about the order stands at their end. Tests: the same file; 5 mutants, all caught.

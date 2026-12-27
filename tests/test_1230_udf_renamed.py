@@ -26,3 +26,19 @@ async def test_a_long_list_of_renames_is_cut_to_whole_ones(call, monkeypatch):
 def test_the_help_says_what_the_new_columns_are():
     text = srv.ANALYSIS_HELP["udf-history"] + " ".join(srv.HELP_MORE.get("udf-history", ()))
     assert "renamed_json is the same as a list" in text and "udf-renamed" in text
+
+
+async def test_a_listing_of_deleted_folders_says_when_each_got_its_name(monkeypatch):
+    from test_r1203 import DELETED_DIR, _udf_runs
+    _udf_runs(monkeypatch)
+    said = {"/old/a": "x" * srv.UDF_RENAMED_MAX, "/old/b": "x" * (srv.UDF_RENAMED_MAX + 1), "/old/c": None, "/old/d": "", "/old/e": 5}
+
+    async def results(job_id, keep, limit):
+        return [{"path": p, "earlier_names": "draft", "renamed": text} for p, text in said.items()] + [
+            {"path": "/old/f", "earlier_names": "draft"}]
+
+    monkeypatch.setattr(srv, "_joined_rows", results)
+    out = await srv._udf_folder_pointer("disc", "0", [{**DELETED_DIR, "path": p} for p in [*said, "/old/f"]])
+    given = {e["path"]: e.get("renamed", "none") for e in out["udf_folder_names"]}
+    assert given == {"/old/a": said["/old/a"], "/old/b": srv.UDF_RENAMED_LONG, "/old/c": "none", "/old/d": "none",
+                     "/old/e": "none", "/old/f": "none"}
