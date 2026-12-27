@@ -22166,9 +22166,13 @@ DOC_META_DELETED_NOTE = ("deleted was left out: doc-meta reads the deleted docum
                          "row's deleted says which it is. Where path names one file that is both live and deleted, only the "
                          "live one is read. recovered: true adds the documents a recovery found (fat-orphans, "
                          "udf-history, ext-deleted)")
+DOC_META_PREVIEW_NOTE = ("preview was left out: true asks for what doc-meta gives anyway, the first 300 characters of each document's text "
+                         "(text_preview). For more, give preview a number of characters, 1 to 65536")
 KEEP_UNRESOLVED_IGNORED_NOTE = ("keep_unresolved was left out: it keeps records whose folder the journal no longer "
                                 "places only within under, and without under every record is listed, unresolved ones "
                                 "too")
+IGNORED_NOTES = {"path": BLANK_PATH_IGNORED_NOTE, "keep_unresolved": KEEP_UNRESOLVED_IGNORED_NOTE,
+                 "deleted": DOC_META_DELETED_NOTE, "preview": DOC_META_PREVIEW_NOTE}
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True))
@@ -22229,6 +22233,9 @@ async def cdexp_run_analysis(
     if kind == "doc-meta" and (options.get("deleted") is True or options.get("deleted") == "include"):  # find's word
         options = {k: v for k, v in options.items() if k != "deleted"}
         left_aside.append("deleted")
+    if kind == "doc-meta" and options.get("preview") is True:
+        options = {k: v for k, v in options.items() if k != "preview"}
+        left_aside.append("preview")
     if kind == "diff" and "noise" in options:
         options, noise_read_as = _diff_noise(options, DIFF_NOISE_FEATURE in (await _features() or []))
         read_as += noise_read_as
@@ -22511,8 +22518,7 @@ async def cdexp_run_analysis(
                                         *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
-        started = {**started, "ignored": left_aside, "ignored_note": {
-            "recycle-bin": BLANK_PATH_IGNORED_NOTE, "doc-meta": DOC_META_DELETED_NOTE}.get(kind, KEEP_UNRESOLVED_IGNORED_NOTE)}
+        started = {**started, "ignored": left_aside, "ignored_note": ". ".join(IGNORED_NOTES[name] for name in left_aside)}
     return {**started, "formats": formats} if isinstance(started, dict) else started
 
 

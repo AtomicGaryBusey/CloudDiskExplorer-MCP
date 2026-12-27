@@ -7155,5 +7155,7 @@ export roots) brought up to date.
 - **doc-meta takes `deleted: true` (rounds r1226 to r1230, 2026-12-26).** 7 calls of the USB case gave it and were refused, though it is what doc-meta does
   anyway: cdexp's `_artifact_files` takes the live and the deleted files the index lists. It (and `"include"`, find's word) is left out of the request and named
   in `ignored` with a note, as journal's keep_unresolved is. `deleted: false` is still refused, and the refusal now gives the filter
-  that shows the live rows; its old words, "read by path like any other", were wrong for a run without a path. Not done: `preview: true`
-  (given 5 times, refused with the number it takes). `tests/test_1226_doc_meta_deleted.py`; 9 mutants, all caught.
+  that shows the live rows; its old words, "read by path like any other", were wrong for a run without a path. `tests/test_1226_doc_meta_deleted.py`; 9 mutants, all caught.
+- **And `preview: true` (the same rounds, 2026-12-26).** Given 5 times and refused with the number it takes, though each document's first 300
+  characters come without it. It is left out and named too, and its note says how to ask for more; `preview: false` is still refused.
+  Each option left out has its own note now (IGNORED_NOTES), joined where there are two. The same test file; 5 more mutants, all caught.

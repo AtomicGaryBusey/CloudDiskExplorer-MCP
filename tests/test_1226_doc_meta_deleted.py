@@ -1,4 +1,4 @@
-"""doc-meta with deleted: true (rounds r1226 to r1230): what it does anyway, so it runs, and says so."""
+"""doc-meta with deleted: true or preview: true (rounds r1226 to r1230): what it does anyway, so it runs, and says so."""
 
 import pytest
 from conftest import CDEXP_SRC, ToolFailed
@@ -27,6 +27,37 @@ async def test_any_other_deleted_is_refused_with_what_shows_the_live_ones(call, 
     with pytest.raises(ToolFailed) as refused:
         await _doc_meta(call, {"deleted": value})
     assert srv.DOC_META_DELETED in str(refused.value) and started == []
+
+
+async def test_preview_true_runs_with_the_default_length(call, monkeypatch):
+    started = _runs(monkeypatch, 1 << 20, HAS)
+    out = await _doc_meta(call, {"preview": True, "path": "/a"})
+    assert started == [{"path": "/a"}]
+    assert out["ignored"] == ["preview"] and out["ignored_note"] == srv.DOC_META_PREVIEW_NOTE
+
+
+async def test_both_are_named_each_with_its_note(call, monkeypatch):
+    started = _runs(monkeypatch, 1 << 20, HAS)
+    out = await _doc_meta(call, {"preview": True, "deleted": True})
+    assert started == [{}] and out["ignored"] == ["deleted", "preview"]
+    assert out["ignored_note"] == srv.DOC_META_DELETED_NOTE + ". " + srv.DOC_META_PREVIEW_NOTE
+
+
+@pytest.mark.parametrize("value", [False, 0, "true"])
+async def test_any_other_preview_that_is_no_length_is_refused(call, monkeypatch, value):
+    started = _runs(monkeypatch, 1 << 20, HAS)
+    with pytest.raises(ToolFailed, match="characters of text, 1 to 65536"):
+        await _doc_meta(call, {"preview": value})
+    assert started == []
+
+
+async def test_another_kinds_preview_is_not_left_out(call):
+    with pytest.raises(ToolFailed, match="recycle-bin does not take preview here"):
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="recycle-bin", options={"preview": True})
+
+
+def test_the_default_length_is_cdexps():
+    assert "\nPREVIEW = 300" in (CDEXP_SRC / "cdexp" / "mailstore.py").read_text()
 
 
 async def test_another_kind_still_refuses_it(call):
