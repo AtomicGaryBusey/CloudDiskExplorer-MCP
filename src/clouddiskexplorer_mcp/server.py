@@ -14284,8 +14284,13 @@ def _decoded(text: str, as_: str, lenient: bool = False) -> tuple[bytes, int]:
 # name: (a letter as written, a letter as %XX, the padding)
 ENCODED_RUNS = {"base64": ("[A-Za-z0-9+/]", "2[BbFf]", "(?:=|%3[Dd]){0,2}"),
                 "base64url": ("[A-Za-z0-9_-]", "(?:2[Dd]|5[Ff])", "(?:=|%3[Dd]){0,2}"), "hex": ("[0-9A-Fa-f]", "(?!)", "")}
-PIECE_MANY = ("at least 2 different {what} of {column} hold this piece: give a longer piece of the one meant (a payload's "
-              "start is often shared; take the piece from further in)")
+PIECE_MANY = ("at least 2 different {what} of {column} hold this piece: row {rows[0]}'s has {sizes[0]} characters and row {rows[1]}'s "
+              "{sizes[1]}, the same for the first {alike}. {how}")
+# Rounds r1226, r1228 and r1230 (Linux): the agents met it with a payload's start, and two of three then copied 1,489 characters by hand.
+PIECE_BY_ROW = ("Give row: {rows[0]} or row: {rows[1]} with the same piece to decode that one (rows as cdexp_job_results' offset "
+                "counts them, with no filter)")
+PIECE_ONE_CELL = ("Both are in one cell: give a longer piece of the one meant (a payload's start is often shared; take the piece "
+                  "from further in)")
 ENCODED_AFTER = 12
 PIECE_ROWS_LEFT = ("rows_read: only the job's first {n} rows were looked through, so a later cell can hold this piece too")
 ENCODED_NOTE = ("encoded: the start and end of the run of characters decoded, taken whole from the cell around the piece: "
@@ -14303,9 +14308,12 @@ def _encoded_runs(cell: str, piece: str, as_: str, lenient: bool) -> list[re.Mat
     return [m for m in re.finditer(f"%(?!{escaped})[0-9A-Fa-f]{{2}}|({letters}{tail})", cell) if m[1] and piece in m[1]]
 
 
-async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenient: bool) -> tuple[str, dict[str, Any]]:
-    """The encoded text around `piece` in a done job's column, where one payload alone holds it, and what to say of it."""
-    number, at = await _job_in(job_id), 0
+async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenient: bool,
+                          row_at: int | None = None) -> tuple[str, dict[str, Any]]:
+    """The encoded text around `piece` in a done job's column, where one payload alone holds it, and what to say of it. With
+    `row_at`, in that row of the job alone."""
+    number, at = await _job_in(job_id), row_at or 0
+    first_row: dict[str, int] = {}  # by the payload, as values: the first row that holds it
     values: dict[str, dict[str, Any]] = {}  # by the payload (for url and quoted-printable, the cell): what to say of it
     outside = False
     deadline, whole = time.monotonic() + JOB_WHERE_SECONDS, False
@@ -14314,15 +14322,17 @@ async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenien
     # Now rows are scrubbed whole, under their own columns, before any match, as where's are: hidden text is not there.
     scrub, parent = _cell_scrubber(), column.partition(".")[0]
     while at < JOB_ROWS_READ_MAX and len(values) < 2 and time.monotonic() < deadline:
-        page, _ = await client.get("jobs", number, "result", params={"offset": at, "limit": RESULT_MAX})
+        page, _ = await client.get("jobs", number, "result", params={"offset": at, "limit": RESULT_MAX if row_at is None else 1})
         rows = page.get("rows") or [] if isinstance(page, dict) else []
+        if row_at is not None:
+            rows = rows[:1]
         if not rows:
             whole = True
             break
         read = len(rows)
         if scrub is not None:
             rows = await asyncio.to_thread(_scrub_cells, rows, scrub)
-        for row in rows:
+        for n, row in enumerate(rows, at):
             value = _cell(row, column)
             if scrub is not None and parent != column:  # decoded from a JSON cell: its escapes can spell a form anew
                 value = _scrub_decoded(value, lambda text: scrub(text, column=parent))
@@ -14330,6 +14340,7 @@ async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenien
                 continue
             if as_ not in ENCODED_RUNS:
                 values.setdefault(value, {})
+                first_row.setdefault(value, n)
                 continue
             runs = _encoded_runs(value, piece, as_, lenient)
             outside = outside or not runs
@@ -14338,15 +14349,26 @@ async def _encoded_in_job(job_id: str, column: str, piece: str, as_: str, lenien
                 said = values.setdefault(payload[0], {"characters": len(run), "starts": run[:40], "ends": run[-20:],
                                                       "after": value[end:end + ENCODED_AFTER], "rows": 0})
                 said["rows"] += 1
+                first_row.setdefault(payload[0], n)
         at += read
+        if row_at is not None:
+            whole = True
+            break
     if not values and outside:
         raise ToolError(f"the piece holds characters {as_} does not use, or runs over a payload's end: give a piece from "
                         "inside the payload")
+    if not values and row_at is not None:
+        raise ToolError(f"row {row_at} of the job has no cell of {column!r} that holds this piece, as written (letter case counts)")
     if not values:
         raise ToolError(f"no cell of {column!r} read holds this piece, as written (letter case counts), in the {at} "
                         f"row(s) looked through{'' if whole else ', not all of the job: narrow the job'}")
     if len(values) > 1:
-        raise ToolError(PIECE_MANY.format(what="payloads" if as_ in ENCODED_RUNS else "cells", column=repr(column)))
+        two = list(values)[:2]
+        at_rows = [first_row[v] for v in two]
+        raise ToolError(PIECE_MANY.format(
+            what="payloads" if as_ in ENCODED_RUNS else "cells", column=repr(column), rows=at_rows, sizes=[len(v) for v in two],
+            alike=len(os.path.commonprefix(two)),
+            how=PIECE_ONE_CELL if at_rows[0] == at_rows[1] else PIECE_BY_ROW.format(rows=at_rows)))
     (text, encoded), = values.items()
     if encoded.get("rows") == 1:
         del encoded["rows"]
@@ -14377,6 +14399,8 @@ async def cdexp_decode_text(
     piece: Annotated[str | None, Field(min_length=8, max_length=1024, description=(
         "With job_id: 8 or more characters from inside the payload, exactly as written, that no other payload of the "
         "column holds (one payload in several rows is one). base64, base64url and hex decode the whole run around it; url and quoted-printable the cell"))] = None,
+    row: Annotated[int | None, Field(ge=0, description=(
+        "With job_id: only this row of the job (0 is its first, no filter), where different payloads hold the piece"))] = None,
 ) -> dict[str, Any]:
     """Decode base64, base64url, URL (%XX), hex or quoted-printable text, such as a payload found in a
     log, and show the bytes as cdexp_read_file does (text detected, or base64). Local: no disk is read. A payload in a
@@ -14385,9 +14409,11 @@ async def cdexp_decode_text(
     from_job = (job_id, column, piece)
     if (text is None) == (from_job == (None,) * 3) or any(v is None for v in from_job) and text is None:
         raise ToolError("give either text, or job_id, column and piece together")
+    if text is not None and row is not None:
+        raise ToolError("row goes with job_id, column and piece, not with text")
     found: dict[str, Any] = {}
     if text is None:
-        text, found = await _encoded_in_job(job_id, column, piece, as_, lenient)
+        text, found = await _encoded_in_job(job_id, column, piece, as_, lenient, row)
     data, skipped = _decoded(text, as_, lenient)
     if offset > len(data):
         raise ToolError(f"offset {offset} is past the end of the {len(data)} decoded bytes")

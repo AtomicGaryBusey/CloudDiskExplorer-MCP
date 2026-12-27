@@ -7159,3 +7159,10 @@ export roots) brought up to date.
 - **And `preview: true` (the same rounds, 2026-12-26).** Given 5 times and refused with the number it takes, though each document's first 300
   characters come without it. It is left out and named too, and its note says how to ask for more; `preview: false` is still refused.
   Each option left out has its own note now (IGNORED_NOTES), joined where there are two. The same test file; 5 more mutants, all caught.
+- **cdexp_decode_text says which rows hold the different payloads, and takes one by `row` (rounds r1226, r1228 and r1230, 2026-12-26).** On the Linux
+  case a piece from a payload's start named two payloads of a log column, and "give a longer piece" led 2 of 3 runs to copy about
+  1,500 characters by hand, which the tool exists to avoid. The error now gives each one's first row, both lengths and how many characters
+  they share, in numbers alone (counted on the scrubbed cells), and `row` decodes that row's. Two in one cell still need a
+  longer piece. Looked at in the same error list, no change: cdexp_disk_info refused 5 times in r1230 as cdexp had not
+  listed its disks, all in the first second of a run, before _learn_limit left cdexp's start out of its time.
+  `tests/test_1226_piece_row.py`; 13 mutants, all caught.
