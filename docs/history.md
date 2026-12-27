@@ -7276,3 +7276,8 @@ export roots) brought up to date.
   recorded when it read the journal; an index whose source did not answer is not kept, a damaged journal gives null, and an unread one no field (`_journal_told` takes no absent field for
   false). So a false is never a failed read. What is left: the value is as old as the index, and cdexp_volume_info reads the volume now, so on the disk of a running machine a
   list read after it can clear a newer warning. An image or a snapshot does not change, and there the two agree. To be looked at again if live disks are examined.
+- **An image that is not whole is flagged for an agent that only searches its raw bytes, too (2026-12-27).** "Not found" by cdexp_search_bytes in an image cut short is no absence, and nothing said so to an agent that
+  had never asked for the disk. cdexp's answer that a raw read in a volume already gets for the volume's offset is looked at now (`_volume_start`), and at its end a search
+  asks for the disk once (`_image_look`): at most 10 s, never the reason it fails, not after a read that stalled or was cut off, not of a cdexp before
+  index-problems, and not counted in the search's pace. `tests/test_1227_image_cut.py`; 13 mutants, all caught. Still not: reading, hashing or exporting ranges of the whole disk
+  (no volume given), which conclude no absence.

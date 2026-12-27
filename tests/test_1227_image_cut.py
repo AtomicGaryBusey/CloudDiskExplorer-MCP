@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 import struct
 import subprocess
+import time
 import uuid
 import zlib
 
@@ -222,3 +224,112 @@ def test_a_list_that_is_not_whole_takes_the_flag_off_no_disk(volumes, kept):
     srv._image_cut("d", {"image": "raw", "volumes": [{"label": "0", "missing_bytes": 512}]})
     srv._image_cut("d", {"image": "raw", "volumes": volumes})
     assert srv._images_cut == ({"d": True} if kept else {})
+
+
+def _cut_table_disk(cdexp_env, tmp_path, name):
+    data = gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "ufs2.img.gz").read_bytes())
+    lead = bytearray(MIB)
+    struct.pack_into("<B3xB3xII", lead, 446, 0, 0x83, 2048, len(data) // 512 + 4096)  # 2 MiB more than is here
+    lead[510:512] = b"\x55\xaa"
+    (tmp_path / "cut.dd").write_bytes(lead + data)
+    subprocess.run([str(CDEXP), "add", name, str(tmp_path / "cut.dd")], env=cdexp_env, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("tool, name, args", [
+    ("cdexp_search_bytes", "cutsearch", {"pattern": "nothing-holds-this"}),
+    ("cdexp_search_bytes", "cutsearchv", {"pattern": "nothing-holds-this", "volume": "0"}),
+    ("cdexp_search_bytes", "cutcount", {"pattern": "nothing-holds-this", "count_only": True}),
+    ("cdexp_read_bytes", "cutreadv", {"offset": 0, "volume": "0"})])
+async def test_an_agent_that_only_reads_raw_bytes_is_told_in_the_flags(call, cdexp_env, tmp_path, tool, name, args):
+    _cut_table_disk(cdexp_env, tmp_path, name)
+    await call(tool, disk=name, **args)
+    assert await _flags(call) == [{"flag": "image_incomplete", "disk": name}]
+
+
+async def _searched_with(call, monkeypatch, answer, times=1, features=None):
+    """How often a whole-disk search's end asked cdexp about the disk, which answered so."""
+    real, asked = srv.client.get, []
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "floppy"):
+            asked.append(segments)
+            return await answer() if callable(answer) else (answer, {})
+        return await real(*segments, **({"params": params} if params else {}))
+
+    await call("cdexp_server_info")
+    if features is not None:
+        monkeypatch.setattr(srv, "_features", features)
+    monkeypatch.setattr(srv.client, "get", get)
+    for _ in range(times):
+        assert (await call("cdexp_search_bytes", disk="floppy", pattern="nothing-holds-this"))["reached_end"] is True
+    return len(asked)
+
+
+@pytest.mark.parametrize("answer, asked", [
+    ({"image": "raw", "volumes": []}, 1), ({"image": DMG, "volumes": None}, 1),  # known: not asked again
+    ({"image": "raw", "volumes": [], "source_waiting": {"seconds": 3}}, 2), ({"image": "raw"}, 2), (None, 2)])
+async def test_the_disk_is_asked_about_until_it_is_known(call, monkeypatch, answer, asked):
+    assert await _searched_with(call, monkeypatch, answer, times=2) == asked
+
+
+async def test_the_question_never_fails_or_holds_up_a_search(call, monkeypatch):
+    async def fails():
+        raise RuntimeError("odd")
+
+    async def never():
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(srv, "IMAGE_LOOK_SECONDS", 0.05)
+    assert await _searched_with(call, monkeypatch, fails) == 1
+    began = time.monotonic()
+    assert await _searched_with(call, monkeypatch, never) == 1 and time.monotonic() - began < 20
+
+
+async def test_an_older_cdexp_is_not_asked(call, monkeypatch):
+    async def features():
+        return ["raw-read"]
+
+    assert await _searched_with(call, monkeypatch, {"image": DMG, "volumes": []}, features=features) == 0 and srv._images_cut == {}
+
+
+def test_another_disk_of_the_name_is_asked_about_again():
+    srv._image_cut("d", {"image": DMG, "volumes": []})
+    assert srv._images_looked == {"d"}
+    srv._forget_disk_facts("d")
+    assert srv._images_looked == set() and srv._images_cut == {}
+
+
+@pytest.mark.parametrize("how", ["stalled", "read_error"])
+async def test_a_source_that_kept_the_search_waiting_is_not_asked(call, monkeypatch, how):
+    real, asked = srv._raw_resumed, []
+
+    async def look(disk):
+        asked.append(disk)
+
+    async def cut_off(disk, volume, start, length, deadline, cut):
+        async for chunk in real(disk, volume, start, length, deadline, cut):
+            yield chunk
+            break
+        cut["error"] = srv.CdexpApiError(502, "read_failed", "cut off")
+
+    monkeypatch.setattr(srv, "_image_look", look)
+    if how == "stalled":
+        monkeypatch.setattr(srv._Watch, "stalled", True)
+    else:
+        monkeypatch.setattr(srv, "_raw_resumed", cut_off)
+    out = await call("cdexp_search_bytes", disk="floppy", pattern="nothing-holds-this")
+    assert (out["stopped"] == "read_error") == (how == "read_error") and asked == []
+
+
+async def test_the_question_is_no_part_of_the_searchs_pace(call, monkeypatch):
+    monkeypatch.setattr(srv, "PACE_MIN_BYTES", 1)
+    monkeypatch.setattr(srv, "PACE_MIN_SECONDS", 0)
+    monkeypatch.setattr(srv, "PACE_NONZERO_MIN", 0)
+    kept = []
+
+    async def look(disk):
+        kept.append(dict(srv._search_pace))
+
+    monkeypatch.setattr(srv, "_image_look", look)
+    await call("cdexp_search_bytes", disk="floppy", pattern="nothing-holds-this")
+    assert [("floppy", "") in pace for pace in kept] == [True]  # taken before the question

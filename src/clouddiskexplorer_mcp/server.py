@@ -1690,6 +1690,8 @@ _volume_problems: dict[tuple[str, str], int] = {}
 # description's end, and cdexp_flagged said nothing of it. gui-api.md, volumes[].description: "(not readable yet: REASON)" with a
 # null fs_type; an APFS container whose volumes cannot be listed says so in the second form. Free space and swap say neither.
 _volumes_unread: dict[tuple[str, str], bool] = {}
+_images_looked: set[str] = set()  # disks whose image an answer of cdexp's has told of (_image_cut), so none is asked for again
+IMAGE_LOOK_SECONDS = 10.0
 _images_cut: dict[str, bool] = {}  # disks whose image is not whole (_image_cut), as cdexp last told of them
 _VOLUME_UNREAD = re.compile(r"\bnot readable yet: |\(APFS container, its volumes not listed: ")
 
@@ -3258,11 +3260,29 @@ def _image_cut(disk: str, info: Any) -> str | None:
     image = info.get("image") if isinstance(info.get("image"), str) else ""
     note = (IMAGE_INCOMPLETE_NOTE if _incomplete_set(image) else IMAGE_CUT_SHORT_NOTE if _IMAGE_CUT_SHORT.search(image)
             else IMAGE_ENDS_EARLY_NOTE if _ends_early(info) else IMAGE_MISSING_BYTES_NOTE if _missing_bytes(info) else None)
+    whole = _whole_list(info.get("volumes"), info.get("source_waiting"))
+    if note or whole:
+        _images_looked.add(disk)
     if note:
         _images_cut[disk] = True
-    elif _whole_list(info.get("volumes"), info.get("source_waiting")):
+    elif whole:
         _images_cut.pop(disk, None)
     return note
+
+
+async def _image_look(disk: str) -> None:
+    """After a search of raw bytes: whether the disk's image is whole, asked once, so that an agent that only searches them is told
+    by cdexp_flagged too. Never the reason a call fails, nor long; not of a cdexp whose first look at a disk can disturb its jobs
+    (before index-problems, as in _journal_look)."""
+    if disk in _images_looked:
+        return
+    try:
+        async with asyncio.timeout(IMAGE_LOOK_SECONDS):
+            if await _declared("index-problems"):
+                info, _ = await client.get("disks", disk)
+                _image_cut(disk, info)
+    except Exception:  # noqa: BLE001 - a pointer only
+        pass
 
 
 def _blind_parts(text: str) -> str:
@@ -3612,6 +3632,7 @@ async def _volume_start(disk: str, volume: str) -> int | None:
         first = volume[3:].split(":")[0]
         return int(first) if first.isdigit() else None
     info, _ = await client.get("disks", disk)
+    _image_cut(disk, info)
     start = next((v.get("offset") for v in info.get("volumes", []) if v.get("label") == volume), None)
     return start if isinstance(start, int) else None
 
@@ -12583,6 +12604,8 @@ async def cdexp_search_bytes(
     if place is not None and matches:  # (nor here)
         result["recovered"] = await _recovered_in(place, matches, room - _size(matches) - _size(result.get("owners"))
                                                   - 2000 - UNREAD_NOTE_ROOM)  # the summary itself
+    if not watch.stalled and stopped != "read_error":  # no more questions to a source that has just kept the search waiting
+        await _image_look(disk)  # after the pace is taken: its time is not the search's
     if not (sum(searcher.counts.values()) if count_only else matches):
         result["not_seen"] = SEARCH_BYTES_NOT_SEEN
     elif recovered is None and not count_only:
@@ -26458,6 +26481,7 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
         for key in [k for k in memory if k[0] == disk and k not in kept]:
             memory.discard(key) if isinstance(memory, set) else memory.pop(key)
     _images_cut.pop(disk, None)
+    _images_looked.discard(disk)
 
 
 def _know_disk(disk: str, info: Any) -> None:
