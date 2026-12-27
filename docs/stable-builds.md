@@ -81,6 +81,35 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261227b: 9148607 (named 2026-12-27, tag object f11d580b)
+
+cdexp: `stable-20261227b` (d0c167d3, tag object 5fc2d160).
+
+Since mcp-stable-20261227 (each with its reasons and tests in docs/history.md):
+- cdexp_flagged gives a disk's volumes whose index has problems (`volume_problems`), and how many volumes cdexp recognised and could not read (`volumes_not_read`).
+- cdexp_decode_text answers where `row` is a log's line number or a place in a filtered page, and says which row it decoded.
+- A finished index job says why its first unread folders were not read (`unreadable_why`).
+- cdexp: a UFS superblock with impossible numbers no longer ends the listing of the disk's volumes, and a false one no longer hides a volume; UFS, HFS+ and QNX6 try every copy; F2FS says when a
+  folder's names are another folder's; a QNX file whose name is lost, and ReiserFS files that no folder names, are listed. This ends the three known faults of cdexp in mcp-stable-20261227.
+
+**Volumes of UFS, QNX, F2FS and ReiserFS are indexed again** at their next use.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 9148607, cdexp pinned at d0c167d3, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,934 passed, 0 failed, 88 skipped (exit 0) | 4 min 9 s (the longest part) |
+| Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,899 passed, 0 failed, 123 skipped (the same skips as the pair before) | 9 min 50 s |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+cdexp's own whole runs: 9,165 passed, 0 failed on this Mac, sweep 942 of 942; 9,201 passed, 0 failed, 147 skipped on Windows x64.
+
+**Known faults:** (cdexp's; the rest of its list is in its own record)
+- A split image (X.001, X.002, ...) without its last parts passes for a whole, shorter disk; only the volume says that it runs past the end (cdexp 1ad0aa3a, after it, says so).
+- The copy of a damaged UFS superblock is looked for in the first MiB only.
+
+Deployed on this Mac (08:45 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp d0c167d3 (dirty false) and mcp_server {tag mcp-stable-20261227b, commit 9148607, dirty false}, carving off, no export root. To go back: mcp-stable-20261227 with stable-20261227, which brings its known faults back.
+
 ### mcp-stable-20261227: 611af50 (named 2026-12-27, tag object f41a43cb)
 
 cdexp: `stable-20261227` (00a50b40, tag object 623780e9).
