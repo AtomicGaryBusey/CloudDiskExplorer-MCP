@@ -7257,3 +7257,7 @@ export roots) brought up to date.
 - **Not built, decided: the remembered journal states are not set by a disk's volume list (2026-12-27, the same review).** `journal_not_replayed` and `journal_unknown` can outlive a volume that a
   later list lacks, too. They are also kept for volumes that no list has: one opened by its place (`at:OFFSET`), and any whose metadata was asked for by its label. Taking off what the
   list lacks could drop a true warning, which is worse than one too many, and nobody has seen a volume leave a disk's list within one run of cdexp.
+- **An image that is not whole is flagged for an agent that never asks for the disk, too (2026-12-27).** `image_incomplete` came only from cdexp_disk_info. The first index or listing of a volume
+  reads the same answer of cdexp's, for its journal and problems, and it is now looked at there as well (`_image_cut`); nothing more is asked of cdexp. An answer given while the source does
+  not answer no longer takes the flag off. `tests/test_1227_image_cut.py`, with a real UFS image cut 2 MiB short; 11 mutants, all caught. Still not: a disk of which only
+  ranges are read (cdexp_read_bytes), as that asks cdexp for no description of it.

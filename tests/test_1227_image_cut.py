@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import struct
 import subprocess
@@ -152,3 +153,41 @@ async def test_a_real_dmg_without_its_end(call, cdexp_env, tmp_path):
         if name == "dmgcut" and "DMG trailer" not in str(info["image"]):
             pytest.skip("this cdexp does not say that a DMG is cut short")
         assert info.get("image_incomplete_note") == (srv.IMAGE_CUT_SHORT_NOTE if name == "dmgcut" else None)
+
+
+@pytest.mark.parametrize("waiting", [None, {"seconds": 3}])
+@pytest.mark.parametrize("seen_by", [
+    lambda call: call("cdexp_disk_info", disk="d"), lambda call: srv._index_problems("d", "0"), lambda call: srv._journal_look("d", "0")])
+async def test_each_reader_of_the_disk_remembers_it(call, monkeypatch, seen_by, waiting):
+    real, answers = srv.client.get, [DMG, "raw"]
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "d"):
+            return {"name": "d", "size": 4096, "image": answers[0], "volumes": [], "source_waiting": waiting}, {}
+        return await real(*segments, **({"params": params} if params else {}))
+
+    await call("cdexp_server_info")  # cdexp's features are known
+    monkeypatch.setattr(srv.client, "get", get)
+    await seen_by(call)
+    assert await _flags(call) == [{"flag": "image_incomplete", "disk": "d"}]
+    del answers[0]
+    srv._journal_looked.clear()
+    await seen_by(call)
+    assert bool(await _flags(call)) == bool(waiting)  # whole now, or not known
+
+
+def test_an_odd_answer_says_nothing():
+    srv._images_cut["d"] = True
+    assert srv._image_cut("d", None) is None and srv._image_cut("d", {"image": 5, "source_waiting": "x"}) is None and srv._images_cut == {"d": True}
+
+
+async def test_an_agent_that_never_asks_for_the_disk_is_told_in_the_flags(call, cdexp_env, tmp_path):
+    data = bytearray(gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "ufs2.img.gz").read_bytes()))
+    lead = bytearray(MIB)
+    struct.pack_into("<B3xB3xII", lead, 446, 0, 0x83, 2048, len(data) // 512 + 4096)  # 2 MiB more than is here
+    lead[510:512] = b"\x55\xaa"
+    (tmp_path / "cut.dd").write_bytes(lead + data)
+    subprocess.run([str(CDEXP), "add", "cutunasked", str(tmp_path / "cut.dd")], env=cdexp_env, check=True, capture_output=True)
+    await call("cdexp_index_volume", disk="cutunasked", volume="0", wait_seconds=60)
+    await call("cdexp_ls", disk="cutunasked", volume="0")
+    assert await _flags(call) == [{"flag": "image_incomplete", "disk": "cutunasked"}]

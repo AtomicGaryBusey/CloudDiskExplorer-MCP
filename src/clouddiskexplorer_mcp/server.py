@@ -1619,6 +1619,7 @@ async def _journal_look(disk: str, volume: str) -> None:
         info, _ = await client.get("disks", disk)
         _views_listed(disk, info.get("volumes"))
         _problems_listed(disk, info.get("volumes"), info.get("source_waiting"))
+        _image_cut(disk, info)
         listed = next((v for v in info.get("volumes") or [] if isinstance(v, dict) and v.get("label") == volume), {})
         told, key = _journal_told(disk, listed), (disk, volume)
         if not listed and _AT_ALONE.fullmatch(volume) and key not in _journal_behind and key not in _journal_clean:
@@ -1689,7 +1690,7 @@ _volume_problems: dict[tuple[str, str], int] = {}
 # description's end, and cdexp_flagged said nothing of it. gui-api.md, volumes[].description: "(not readable yet: REASON)" with a
 # null fs_type; an APFS container whose volumes cannot be listed says so in the second form. Free space and swap say neither.
 _volumes_unread: dict[tuple[str, str], bool] = {}
-_images_cut: dict[str, bool] = {}  # disks whose image is not whole (image_incomplete_note), as cdexp_disk_info saw them
+_images_cut: dict[str, bool] = {}  # disks whose image is not whole (_image_cut), as cdexp last told of them
 _VOLUME_UNREAD = re.compile(r"\bnot readable yet: |\(APFS container, its volumes not listed: ")
 
 
@@ -1725,6 +1726,7 @@ async def _index_problems(disk: str, volume: str) -> dict[str, Any]:
     except (CdexpApiError, CdexpStartError):
         return {}
     _problems_listed(disk, *((info.get("volumes"), info.get("source_waiting")) if isinstance(info, dict) else (None,)))
+    _image_cut(disk, info)
     return _problems_of(info, volume)
 
 
@@ -3238,6 +3240,21 @@ def _ends_early(data: dict[str, Any]) -> bool:
                for e in (entries if isinstance(entries, list) else ()))
 
 
+def _image_cut(disk: str, info: Any) -> str | None:
+    """Why the disk's image is not whole, or most likely not, by cdexp's own answer for it (its image line as cdexp gives it);
+    remembered for cdexp_flagged. An answer given while the source does not answer takes nothing off."""
+    if not isinstance(info, dict):
+        return None
+    image = info.get("image") if isinstance(info.get("image"), str) else ""
+    note = (IMAGE_INCOMPLETE_NOTE if _incomplete_set(image) else IMAGE_CUT_SHORT_NOTE if _IMAGE_CUT_SHORT.search(image)
+            else IMAGE_ENDS_EARLY_NOTE if _ends_early(info) else None)
+    if note:
+        _images_cut[disk] = True
+    elif not info.get("source_waiting"):
+        _images_cut.pop(disk, None)
+    return note
+
+
 def _blind_parts(text: str) -> str:
     """cdexp's text with the names of an image's own files hidden: a split set's parts, a VMDK's extents, the file a
     Hyper-V VHD Set reads now. The image names the last two, so they need not be the source's."""
@@ -3342,16 +3359,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         data["erofs_note"] = EROFS_NOTE
     data.update(_zips_beside(data.get("volumes") or []))
     data.update(_mft_search_calls(disk, data.get("volumes")))
-    if _incomplete_set(image):
-        data["image_incomplete_note"] = IMAGE_INCOMPLETE_NOTE
-    elif _IMAGE_CUT_SHORT.search(image):
-        data["image_incomplete_note"] = IMAGE_CUT_SHORT_NOTE
-    elif _ends_early(data):
-        data["image_incomplete_note"] = IMAGE_ENDS_EARLY_NOTE
-    if "image_incomplete_note" in data:
-        _images_cut[disk] = True
-    else:
-        _images_cut.pop(disk, None)
+    if cut := _image_cut(disk, {**data, "image": image}):
+        data["image_incomplete_note"] = cut
     if VHD_BY_COPY in image:
         data["image_cut_note"] = VHD_BY_COPY_NOTE
     if not data.get("source_waiting"):
