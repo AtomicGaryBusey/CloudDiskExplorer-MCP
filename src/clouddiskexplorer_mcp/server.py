@@ -3411,7 +3411,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
             refusal = await _check_image_refusal(disk)
         except Exception:  # noqa: BLE001 - a pointer only
             refusal = CHECK_IMAGE_WAITING
-        costly = refusal is not None
+        costly, pointer = refusal is not None, CHECK_DMG_POINTER if _checked_dmg(data) else CHECK_IMAGE_POINTER
         if costly and refusal not in (CHECK_IMAGE_NOT_OPEN, CHECK_IMAGE_WAITING):
             # Round r1221, item 7 (W10 3/3, Linux 3/3: "no ready-to-run call was offered", so never verified): its
             # cost, and the call with its confirm_cost token bound, so verifying is one call chosen knowingly.
@@ -3419,13 +3419,13 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
             data["check_image_cost"] = refusal.removeprefix("not started: ").removesuffix(". To verify it anyway")
             data["check_image_call"] = {"tool": "cdexp_run_analysis",
                                         "arguments": {"disk": disk, "kind": "check-image", "confirm_cost": token}}
-            data["check_image_note"] = CHECK_IMAGE_POINTER + CHECK_IMAGE_CONFIRMED
+            data["check_image_note"] = pointer + CHECK_IMAGE_CONFIRMED
         elif costly:
-            data["check_image_note"] = CHECK_IMAGE_POINTER + CHECK_IMAGE_COSTLY
+            data["check_image_note"] = pointer + CHECK_IMAGE_COSTLY
         else:
             data["check_image_call"] = {"tool": "cdexp_run_analysis",
                                         "arguments": {"disk": disk, "kind": "check-image"}}
-            data["check_image_note"] = CHECK_IMAGE_POINTER
+            data["check_image_note"] = pointer
     return {"_untrusted": UNTRUSTED, **({"journal_warning": JOURNAL_WARNING, "journal_warning_volumes": behind}
                                         if behind else {}),
             **({"journal_unknown": JOURNAL_UNKNOWN_WARNING, "journal_unknown_volumes": unknown} if unknown else {}),
@@ -3469,6 +3469,9 @@ CHECK_IMAGE_COSTLY = ("; no ready call is given: this image would be refused for
 CHECK_IMAGE_POINTER = ("check_image_call: the hashes an acquisition stored in this image are what it recorded, not a "
                        "check; check-image reads the whole image and compares (its chunk checksums and stored hashes): "
                        "over a network a large image is refused until confirmed, with its time estimated")
+CHECK_DMG_POINTER = ("check_image_call: check-image reads this whole DMG and compares its data with the CRC-32s that the program that "
+                     "made it stored in it. That shows damage, not whether somebody changed the image: anybody can compute a "
+                     "CRC-32 again. Over a network a large image is refused until confirmed, with its time estimated")
 
 
 # Disk-image containers by their signature (filetypes' type ids), and DMG's koly trailer in the last 512 bytes.
@@ -22237,6 +22240,12 @@ def _checked_image(info: Any) -> bool:
     return (isinstance(image, str) and bool(_CHECKED_IMAGE.search(image))) or bool(info.get("evidence"))
 
 
+def _checked_dmg(info: Any) -> bool:
+    """Whether cdexp lists the disk as a DMG whose own checksums check-image compares (cdexp 3d2d9295, feature check-image-dmg)."""
+    evidence = info.get("evidence") if isinstance(info, dict) else None
+    return isinstance(evidence, list) and any(isinstance(e, dict) and e.get("key") == "stored checksums" for e in evidence)
+
+
 def _minutes(n: float) -> str:
     """About n minutes, at least 1, as words: "1 minute", "6 minutes"."""
     whole = max(1, round(n))
@@ -22281,7 +22290,10 @@ async def _check_image_refusal(disk: str, sample: Any = None) -> str | None:
     size = _number(info.get("size")) if isinstance(info, dict) else None
     if size is None or size <= COST_LARGE or not _checked_image(info):
         return None
+    dmg = _checked_dmg(info)
     share = None if sample in (None, "") else _sample_share(sample)
+    if share is not None and dmg:  # cdexp refuses it at once: a DMG's checksums are of whole partitions
+        return None
     if share is not None:
         # cdexp fetches a remote source in pages larger than a chunk (its own measure: 1% fetched 5.6 times that)
         fetched = size * min(1.0, share * SAMPLE_FETCH_FACTOR / 100)
@@ -22296,7 +22308,7 @@ async def _check_image_refusal(disk: str, sample: Any = None) -> str | None:
     pace = (f"at {rate / 1e6:.2f} MB/s, the pace measured on this disk by an earlier raw search here" if measured else
             f"at {rate / 1e6:.2f} MB/s, a typical pace over a network")
     return (f"not started: check-image verifies the whole image: it reads all of it to check every chunk and compute "
-            f"the media's MD5 and SHA-1. The disk is {int(size)} bytes ({size / (1 << 30):.1f} GiB): about "
+            f"{'its partitions\' CRC-32s' if dmg else 'the media\'s MD5 and SHA-1'}. The disk is {int(size)} bytes ({size / (1 << 30):.1f} GiB): about "
             f"{_minutes(size / rate / 60)} {pace} (a compressed image sends fewer bytes, so it can be quicker). "
             "Where the acquisition stored hashes, cdexp_disk_info already shows them (its evidence: stored MD5 and "
             "stored SHA-1), read without this; only verifying them against the data takes the time. Once started, cdexp c524b37 and later reports its "
@@ -25680,6 +25692,15 @@ IMAGE_VERIFIED_NOTE = {
     False: ("cdexp did not verify the image: a chunk was damaged, a table was repaired, a stored hash differed, or "
             "the image stored no MD5 or SHA-1 to check against. The summary's damaged chunks, md5 check and sha1 "
             "check say which, and the rows list each damaged range")}
+# cdexp 3d2d9295 (feature check-image-dmg): a DMG keeps CRC-32s and no hash of an acquisition. Its summary alone has partition checksums.
+DMG_VERIFIED_NOTE = {
+    True: ("cdexp read every chunk of this DMG, none was damaged, and the CRC-32s stored in it match its data. That shows no damage; "
+           "it does not show that nobody changed the image, as anybody can compute a CRC-32 again, and no MD5 or SHA-1 of an "
+           "acquisition was compared: do not report it as such. The summary's bytes marked ignored are in no checksum. The "
+           "rows list findings only, so none is the expected result"),
+    False: ("cdexp did not verify this DMG: a chunk was damaged, a stored CRC-32 differed or could not be checked, or the image does "
+            "not store one for each partition, which is no sign of damage by itself. The summary's damaged chunks, partition "
+            "checksums, master checksum and data fork checksum say which, and the rows list what was found")}
 
 
 # cdexp 04bf731d: from f7d61f42 to before it, mail dropped every live message of a PST or OST read by libpff, each
@@ -26007,7 +26028,7 @@ def _image_verified(analysis: Any, summary: Any) -> dict[str, Any]:
     if not isinstance(verified, bool):
         return {}
     return {"image_verified": verified, "image_verified_note": IMAGE_SAMPLE_NOTE if summary.get("sample")
-            else IMAGE_VERIFIED_NOTE[verified]}
+            else (DMG_VERIFIED_NOTE if "partition checksums" in summary else IMAGE_VERIFIED_NOTE)[verified]}
 
 
 # cdexp bc5b1ed7 (feature search-errors-unexpected): files that a grep or yara job left before their end, by an error
@@ -34606,6 +34627,9 @@ _help_more("check-image", (  # cdexp a994f1fc
     "hashes; not AFF). A sample is never verified: no whole-image hash is computed, even at 100, and image_verified is "
     "false. seed: the number a sample's summary gives, to read the same chunks again. resume: true continues an "
     "interrupted sample of the same share on the unchanged image. seed and resume go with sample."), drop="No options.")
+_help_more("check-image", (  # cdexp 3d2d9295
+    "With check-image-dmg (cdexp 3d2d9295+) a DMG too, against the CRC-32s stored in it (summary: partition checksums, master "
+    "checksum, data fork checksum): they show damage, not whether somebody changed the image. A DMG takes no sample."))
 _help_more("packages", (  # cdexp 7821d9de, 0db0aab6
     "With packages-per-arch (cdexp 25b6c6ab+) installed_now is that of the package and architecture (before it, one state "
     "for a name, the last read), and a package with triggers still to run is installed. With packages-dpkg-updates "

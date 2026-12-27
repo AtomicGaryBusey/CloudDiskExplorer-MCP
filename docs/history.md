@@ -7288,3 +7288,8 @@ export roots) brought up to date.
   null verdict and lists with odd entries stay made up.
 - **Corrected (2026-12-27):** cdexp 8ce18221 gives `missing_bytes` for QNX6 and UDF too, except write-once UDF discs; QNX4 and JFFS2 still have none. Not done yet: a partition made smaller than its file system
   (offset + size + missing_bytes within the disk) also sets `image_incomplete`, whose words are too strong for it; the note names that cause.
+- **check-image on a DMG (cdexp 3d2d9295, feature check-image-dmg; 2026-12-27): said for what it is.** A finished check with `verified: true` was told as "the MD5 or SHA-1 stored at acquisition matched", which would
+  have been false of a DMG: it keeps CRC-32s, which show damage and not whether somebody changed the image. A DMG's result (told by `partition checksums` in the summary)
+  has notes of its own (`DMG_VERIFIED_NOTE`), and so has the ready call in cdexp_disk_info (`CHECK_DMG_POINTER`), which a DMG gets now that its `evidence` lists `stored
+  checksums`. The cost gate names the CRC-32s, and leaves a sample to cdexp, which refuses one at once. Found by reading cdexp's change before its push; cdexp's session agreed to
+  tell before either name changes. `tests/test_1227_dmg_check.py`, with a real DMG, whole and damaged; 12 mutants, all caught.

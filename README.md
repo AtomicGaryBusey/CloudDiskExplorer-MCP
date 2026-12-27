@@ -552,6 +552,8 @@ It was last checked against cdexp `8302027`.
 | `earlier_volumes`: the boot sectors of earlier FAT file systems that place directories `fat-orphans` could not, each with the call that indexes its volume | `42e72ada` (no feature) |
 | A search whose regular expression takes too long is stopped, and said not to have ended: `pattern_timeout` in `cdexp_flagged`, and the rows it kept come with `partial_rows` and why first | `a089a371` (feature `pattern-timeout`; with an older build no regular expression is sent: `grep` with `regex`, and `grep` of `text-logs`, `systemd-journal`, `search-index` and `unified-log`, are refused) |
 | udf-history's `renamed` and `renamed_json`: when an entry got another name in its folder | `7f270b2f` (feature `udf-renamed`) |
+| An image of one file system with no partition table, cut short, is said not to be whole (`image_incomplete_note`, and `image_incomplete` in `cdexp_flagged`) | `7ef9914f` (feature `volume-missing-bytes`) |
+| `check-image` on a DMG, against the CRC-32s stored in it | `3d2d9295` (feature `check-image-dmg`) |
 
 ## Changes that break older callers
 
