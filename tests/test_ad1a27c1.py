@@ -274,4 +274,4 @@ def test_cdexp_gives_the_boot_sectors():
     text = _source("analyses/recovery.py")
     if "unplaced_boot_sectors" not in text:
         pytest.skip("this cdexp tries no earlier boot sector")
-    assert '"volume": f["volume"]' in text and '"directories": f["directories"]' in text and '{"fitting": uncounted[0]' in text
+    assert '"volume": f["volume"]' in text and '"directories": f["directories"]' in text and '"fitting": uncounted[0]' in text

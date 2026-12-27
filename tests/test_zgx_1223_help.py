@@ -67,6 +67,7 @@ NEWER_FEATURES["diff", "diff-hash-changed"] = "c8d81e8a"
 NEWER_FEATURES["clock-changes", "clock-changes-basis"] = "c2846b80"
 NEWER_NAMES.update({("clock-changes", n): "c2846b80" for n in ("basis", "explained_by", "explained_record", "explained_log")})
 NEWER_NAMES.update({("fat-orphans", n): "42e72ada" for n in ("unplaced_boot_sectors", "unplaced_boot_sectors_more")})
+NEWER_NAMES["fat-orphans", "bytes_not_looked_at"] = "3ef5f53c"
 NEWER_FEATURES["diff", "diff-fetch-limit"] = "35d3314b"
 NEWER_FEATURES.update({(kind, kind): commit for kind, commit in NEWER_KIND.items()})
 NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"

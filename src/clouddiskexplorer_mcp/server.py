@@ -29879,6 +29879,9 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
     for column, test in where.items():
         if not 1 <= len(column) <= 64:
             raise ToolError("where: each column name has 1 to 64 characters")
+        if column != column.strip():  # round r1229 (DL PC r1 #54: "reasons " beside "reasons", refused as if it were that column)
+            raise ToolError(f"where: the column name {json.dumps(column)} begins or ends with a space, as no column's does: take the "
+                            "space or the whole key out")
         if isinstance(test, str):
             if not _is_text(test):
                 raise ToolError(f"where {column}: text to look for has 1 to 1024 characters")
@@ -29889,7 +29892,8 @@ def _where_tests(where: dict[str, Any]) -> dict[str, str | WhereTest]:
             continue
         if not isinstance(test, dict):
             raise _option_error(f"where {column}: text to look for, a number or true/false (equal to it), or an "
-                                f"object of tests ({', '.join(WHERE_TESTS)})", test)
+                                f"object of tests ({', '.join(WHERE_TESTS)})"
+                                + ("; for the rows with no value there: {\"exists\": false}" if test is None else ""), test)
         others = [k for k in test if k not in WHERE_TESTS]
         if others:
             raise ToolError(f"where {column}: the tests are {', '.join(WHERE_TESTS)} ({len(others)} other key"
@@ -34245,7 +34249,7 @@ _help_more("fat-orphans", (  # cdexp 42e72ada
     "From cdexp 42e72ada the boot sectors of earlier FAT file systems outside the partitions (those check-disk names) are tried on "
     "unplaced directories: a row names the volume (at:OFFSET:SIZE) that opens the file system it fits, and "
     "summary.unplaced_boot_sectors lists each one tried (offset, fs, volume, cluster_size, data_start, directories: how many fit it, 0 for "
-    "one tried that does not), unplaced_boot_sectors_more counting those not listed. null: they were not looked for, and a note says why. "
+    "one tried that does not), unplaced_boot_sectors_more counting those not listed. From cdexp 3ef5f53c its bytes_not_looked_at says how much outside the partitions was not looked at (above 0, [] does not mean that there is none: check-disk reads it all). null: they were not looked for, and a note says why. "
     "earlier_volumes here gives the call that indexes each one that fits."))
 _help_more("check-disk", (
     "With check-disk-placed (cdexp f367459d+), placed says where a region lies in a FAT or exFAT file system the partition "
