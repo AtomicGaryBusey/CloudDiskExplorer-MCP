@@ -15,6 +15,8 @@ TEXTS = [  # each name is NAME
     ("raw, split into 3 parts (NAME ...); more", f"raw, split into 3 parts {PARTS}; more"),
     ("INCOMPLETE: part NAME is missing and NAME is here, so only the 1 part before it is read",
      f"INCOMPLETE: a part is missing and a later one is here {PARTS}, so only the 1 part before it is read"),
+    ("INCOMPLETE, most likely: volume 0 goes on past the last part that is here, so NAME and those after it can be missing",
+     f"INCOMPLETE, most likely: volume 0 goes on past the last part that is here, so {PARTS} and those after it can be missing"),
     ("Hyper-V VHD Set, current file NAME, 2 snapshots; VHDX", f"Hyper-V VHD Set, current file {PARTS}, 2 snapshots; VHDX"),
     ("VHD Set: its current file NAME: not a VHDX", f"VHD Set: its current file {PARTS}: not a VHDX"),
     ("parent could not be opened (NAME: gone); it names 'x'; give", f"parent could not be opened ({PARENT}); it names {PARENT}; give"),
@@ -38,7 +40,8 @@ def test_a_line_break_in_a_name_hides_no_less(text, shown, name):
 
 
 @pytest.mark.parametrize("text", [
-    "split into 3 parts (quokka", "INCOMPLETE: part quokka.001 is missing and quokka.0", "VHD Set: its current file quokka.av",
+    "split into 3 parts (quokka", "INCOMPLETE: part quokka.001 is missing and quokka.0",
+    "volume 0 goes on past the last part that is here, so quokka.0", "VHD Set: its current file quokka.av",
     "could not be opened (/m/quokka.vmdk: No su", "it names a=quokka"])
 def test_a_text_cut_inside_a_name_is_hidden_to_its_end(text):
     said = srv._scrub("cannot open: " + text)
@@ -71,7 +74,15 @@ def test_a_reports_lines_hide_a_name_over_several():
     assert srv._blind_lines(b"", b"INCOMPLETE: part of it\nchunks: 12", b"") == b"INCOMPLETE: part of it\nchunks: 12"
 
 
-HOSTILE = ["INCOMPLETE: part ", "split into 1 parts (", "VHD Set, current file ", "VHD Set, current file a/", "could not be opened (", "it names x ",
+def test_a_reports_lines_hide_the_next_parts_name_over_several():
+    report = b"incomplete: INCOMPLETE, most likely: volume 0 goes on past the last part that is here, so a\nquokka\nb.003 and those after it can be missing\nlast"
+    said = srv._blind_lines(b"", report, b"").decode().split("\n")
+    assert "quokka" not in str(said) and "b.003" not in str(said) and said[-1] == "last" and len(said) == 4
+    at = report.index(b"quokka")
+    assert b"quokka" not in srv._blind_lines(report[:at], report[at:], b"") and b"quokka" not in srv._blind_lines(b"", report[:at + 6], report[at + 6:])
+
+
+HOSTILE = ["goes on past the last part that is here, so ", "INCOMPLETE: part ", "split into 1 parts (", "VHD Set, current file ", "VHD Set, current file a/", "could not be opened (", "it names x ",
            "could not be opened () ", "INCOMPLETE: part x is missing and ", "backing file '\\", "1 internal snapshot(s) ('a', ", "bytes 1-1 of ",
            "the extent '", "examiner '\\'"]
 TIMED = """

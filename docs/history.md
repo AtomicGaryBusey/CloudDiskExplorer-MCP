@@ -7239,3 +7239,11 @@ export roots) brought up to date.
   folder of 2,500 names comes on two to four pages. A first page of objects that is not the whole folder says so (`names_note`). fields, full and types are refused with it, since
   they would be dropped without a word; the listing's own notes (carved names, not_read, the index's gaps) come as before. This ends the "Not done" of that round's record.
   `tests/test_1227_ls_names.py`; 19 mutants: 17 caught, two after a case was added.
+- **An image that ends before its own partitions do is said not to be whole (2026-12-27, from cdexp 1ad0aa3a).** A split set without its last parts, or any copy cut short,
+  passed for a whole, smaller disk: only the volume's description said that it runs past the end, and nothing said what that means. cdexp_disk_info now gives `image_incomplete_note`
+  where a volume's own entry in the partition table has cdexp's `past_end` (cdexp's flag, not a word of the disk's), with any cdexp that gives the table; and cdexp_flagged has a flag
+  `image_incomplete` for it, and for a set with a part missing in the middle. Not where cdexp says that the entries are likely boot code, nor for an entry that is no
+  volume (a GPT disk's protective one, which goes past every disk's end). A disk whose cdexp_disk_info was never asked for has no flag.
+  cdexp's next build names the missing part in its image line and in check-disk's summary ("... so X.003 and those after it can be missing"): in a blind
+  examination that name is hidden, as the other parts' names are. Found before any build that has the words was named. `tests/test_1227_image_cut.py`, with real split,
+  cut and GPT images, and tests/test_1225_blind_names.py; 16 mutants: 15 caught, and one was a check that nothing needed (removed).

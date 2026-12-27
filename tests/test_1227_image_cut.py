@@ -1,0 +1,123 @@
+"""An image that ends before its own partitions do (a split set without its last parts, a copy cut short) is said not to be whole."""
+
+from __future__ import annotations
+
+import json
+import struct
+import subprocess
+import uuid
+import zlib
+
+import pytest
+from conftest import CDEXP
+from test_1223_counts import _listed
+
+import clouddiskexplorer_mcp.server as srv
+
+MIB = 1 << 20
+
+
+def _add(cdexp_env, tmp_path, name, here, file="smithcase.{:03}"):
+    """The first `here` MiB of a 4 MiB disk whose one partition is its last 3 MiB, in parts of 1 MiB."""
+    data = bytearray(4 * MIB)
+    data[446:462] = struct.pack("<B3sB3sII", 0, b"\0\2\0", 0x0C, b"\0\0\0", 2048, 3 * 2048)
+    data[510:512] = b"\x55\xaa"
+    if "{" in file:
+        for n in range(here):
+            (tmp_path / file.format(n + 1)).write_bytes(data[n * MIB:(n + 1) * MIB])
+    else:
+        (tmp_path / file).write_bytes(data[:here * MIB])
+    subprocess.run([str(CDEXP), "add", name, str(tmp_path / file.format(1))], env=cdexp_env, check=True, capture_output=True)
+    return name
+
+
+async def _flags(call):
+    return [f for f in (await call("cdexp_flagged"))["flagged"] if f["flag"] == "image_incomplete"]
+
+
+@pytest.mark.parametrize("here, file", [(1, "smithcase.{:03}"), (2, "smithcase.{:03}"), (4, "smithcase.{:03}"), (2, "smithcase.dd"), (4, "smithcase.dd")])
+async def test_an_image_that_ends_before_its_partition(call, cdexp_env, tmp_path, monkeypatch, here, file):
+    disk = _add(cdexp_env, tmp_path, f"cut{here}{len(file)}", here, file)
+    info = await call("cdexp_disk_info", disk=disk)
+    assert info.get("image_incomplete_note") == (srv.IMAGE_ENDS_EARLY_NOTE if here < 4 else None)
+    assert await _flags(call) == ([{"flag": "image_incomplete", "disk": disk}] if here < 4 else [])
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    blind = await call("cdexp_disk_info", disk=disk)
+    assert "smithcase" not in json.dumps(blind) and blind.get("image_incomplete_note") == info.get("image_incomplete_note")
+    job = await call("cdexp_run_analysis", disk=disk, kind="check-disk", wait_seconds=30)
+    text = await call("cdexp_job_result_text", job_id=job["job"]["id"], format="txt")
+    assert "smithcase" not in json.dumps([job, text, await call("cdexp_job_results", job_id=job["job"]["id"])])
+
+
+async def test_a_part_missing_in_the_middle_keeps_its_own_note_and_is_flagged(call, cdexp_env, tmp_path):
+    disk = _add(cdexp_env, tmp_path, "cutmiddle", 4)
+    (tmp_path / "smithcase.002").unlink()
+    assert (await call("cdexp_disk_info", disk=disk, refresh=True))["image_incomplete_note"] == srv.IMAGE_INCOMPLETE_NOTE
+    assert await _flags(call) == [{"flag": "image_incomplete", "disk": disk}]
+
+
+async def test_a_disk_seen_whole_later_or_replaced_has_no_flag(call, cdexp_env, tmp_path, monkeypatch):
+    disk = _add(cdexp_env, tmp_path, "cutlater", 4)
+    srv._images_cut.update({disk: True, "e": True})
+    await call("cdexp_disk_info", disk=disk)
+    assert list(srv._images_cut) == ["e"]
+    srv._forget_disk_facts("e")
+    assert srv._images_cut == {}
+    _listed(monkeypatch, [])
+    srv._images_cut.update({"e": True, "d": True})
+    out = await call("cdexp_flagged")
+    assert [f["disk"] for f in out["flagged"]] == ["d", "e"] and out["notes"] == {"image_incomplete": srv.FLAG_NOTES["image_incomplete"]}
+
+
+CUT = {"start": 512, "past_end": True}
+
+
+@pytest.mark.parametrize("entries, early", [
+    ([{}, CUT], True), ([CUT], True), (None, False), ("past_end", False), ([None, "x", {**CUT, "past_end": "yes"}, {**CUT, "past_end": False}], False),
+    ([{**CUT, "likely_boot_code": True}], False), ([{**CUT, "start": 1024}], False)])  # boot code; a protective entry is no volume
+def test_only_cdexps_own_flag_on_a_volume_counts(entries, early):
+    volumes = [{"offset": 0, "description": "(runs past the end of the disk)"}, "odd", {"offset": 512}]
+    assert srv._ends_early({"partition_table": {"entries": entries}, "volumes": volumes}) is early
+    assert not srv._ends_early({"partition_table": entries, "volumes": volumes})
+    assert not srv._ends_early({"partition_table": {"entries": entries}, "volumes": None})
+
+
+def _gpt(size, start):
+    """A GPT disk of `size` bytes with one Linux partition from `start` to its last MiB, and both copies of its table."""
+    sectors, first, last = size // 512, start // 512, (size - MIB) // 512 - 1
+    entry = uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4").bytes_le + bytes([7] * 16) + struct.pack("<QQQ", first, last, 0)
+    table = entry.ljust(128, b"\0") + bytes(127 * 128)
+
+    def header(here, other, at):
+        head = struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, here, other, 34, sectors - 34, bytes([9] * 16), at, 128, 128, zlib.crc32(table))
+        return head[:16] + struct.pack("<I", zlib.crc32(head)) + head[20:]
+
+    data = bytearray(size)
+    data[446:462] = struct.pack("<B3sB3sII", 0, b"\0\2\0", 0xEE, b"\xff" * 3, 1, 0xFFFFFFFF)
+    data[510:512] = b"\x55\xaa"
+    data[512:604], data[1024:1024 + len(table)] = header(1, sectors - 1, 2), table
+    data[-512:-420], data[-33 * 512:-512] = header(sectors - 1, 1, sectors - 33), table
+    return bytes(data)
+
+
+@pytest.mark.parametrize("kept, damaged, early", [(8, False, False), (4, False, True), (8, True, False)])
+async def test_a_gpt_disk(call, cdexp_env, tmp_path, kept, damaged, early):
+    """Whole, cut short, and whole with its first table gone: the protective entry, which goes past every disk's end, is then listed."""
+    data = bytearray(_gpt(8 * MIB, MIB))
+    if damaged:
+        data[512:1024] = bytes(512)
+    disk = f"gpt{kept}{damaged:d}"
+    (tmp_path / "gpt.dd").write_bytes(data[:kept * MIB])
+    subprocess.run([str(CDEXP), "add", disk, str(tmp_path / "gpt.dd")], env=cdexp_env, check=True, capture_output=True)
+    info = await call("cdexp_disk_info", disk=disk)
+    assert [v["offset"] for v in info["volumes"]] == [MIB], info
+    assert any(e.get("past_end") for e in info["partition_table"]["entries"]) == (early or damaged)
+    assert info.get("image_incomplete_note") == (srv.IMAGE_ENDS_EARLY_NOTE if early else None)
+
+
+@pytest.mark.parametrize("disk", ["floppy", "ntfs", "android", "ios"])
+async def test_whole_disks_with_and_without_a_table_have_no_note(call, disk):
+    """A floppy, whose boot code can read as a table, among them."""
+    if disk not in [d["name"] for d in (await call("cdexp_list_disks"))["disks"]]:
+        pytest.skip(f"no disk {disk} here")
+    assert "image_incomplete_note" not in await call("cdexp_disk_info", disk=disk)

@@ -1689,6 +1689,7 @@ _volume_problems: dict[tuple[str, str], int] = {}
 # description's end, and cdexp_flagged said nothing of it. gui-api.md, volumes[].description: "(not readable yet: REASON)" with a
 # null fs_type; an APFS container whose volumes cannot be listed says so in the second form. Free space and swap say neither.
 _volumes_unread: dict[tuple[str, str], bool] = {}
+_images_cut: dict[str, bool] = {}  # disks whose image is not whole (image_incomplete_note), as cdexp_disk_info saw them
 _VOLUME_UNREAD = re.compile(r"\bnot readable yet: |\(APFS container, its volumes not listed: ")
 
 
@@ -3119,6 +3120,9 @@ PARTS_HIDDEN = "(part names hidden by this server's configuration)"
 _PARTS_START, _PARTS_END = re.compile(r"(split into [0-9]+ parts) \((?!" + re.escape(PARTS_HIDDEN[1:]) + ")"), re.compile(r" \.\.\.\)")
 _INCOMPLETE_START = re.compile(r"\bINCOMPLETE: part ")
 _INCOMPLETE_END = re.compile(r" is here, so only the (?=[0-9]+ parts? before it )")
+# cdexp 1ad0aa3a: a numbered set whose last parts can be missing, told by a partition that goes on past the last one that is here.
+_LAST_START = re.compile(r"(\bgoes on past the last part that is here, so )")
+_LAST_END = re.compile(r"(?= and those after it can be missing)")
 _IMAGE_LABELS = re.compile(r"\b(case number|evidence number|examiner|command|description) ('(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")")
 # cdexp 2ea72b4: a VMDK snapshot's image line names its parent ("a snapshot of 'base.vmdk' (VMDK, ...)"), and faab46c
 # a qcow2's its backing file ("backing file 'base.qcow2' (...)"), nested once per level of the chain: each name hidden,
@@ -3219,6 +3223,16 @@ def _incomplete_set(text: str) -> bool:
     return start is not None and _INCOMPLETE_END.search(text, start.end()) is not None
 
 
+def _ends_early(data: dict[str, Any]) -> bool:
+    """Whether a volume of the disk's own table goes on past the image's end, by cdexp's flag on its entry (no word of the disk's).
+    Boot code that reads as a table, and an entry that is no volume (a GPT disk's protective one), say nothing of it."""
+    table = data.get("partition_table")
+    entries = table.get("entries") if isinstance(table, dict) else None
+    starts = [v.get("offset") for v in data.get("volumes") or [] if isinstance(v, dict)]
+    return any(isinstance(e, dict) and e.get("past_end") is True and not e.get("likely_boot_code") and e.get("start") in starts
+               for e in (entries if isinstance(entries, list) else ()))
+
+
 def _blind_parts(text: str) -> str:
     """cdexp's text with the names of an image's own files hidden: a split set's parts, a VMDK's extents, the file a
     Hyper-V VHD Set reads now. The image names the last two, so they need not be the source's."""
@@ -3226,6 +3240,7 @@ def _blind_parts(text: str) -> str:
     text = _hide_between(text, _INCOMPLETE_START, _INCOMPLETE_END, lambda _m: (
         f"INCOMPLETE: a part is missing and a later one is here {PARTS_HIDDEN}, so only the "),
         cut=lambda at: " is missing and " in text[at:])
+    text = _hide_between(text, _LAST_START, _LAST_END, lambda m: f"{m[1]}{PARTS_HIDDEN}")
     text = _IMAGE_EXTENT.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
     text = _NEVER_READ_IN.sub(lambda m: f"{m[1]} {PARTS_HIDDEN}", text)
     return _hide_between(text, _CURRENT_START, _CURRENT_END, lambda m: f"{m[1]} {PARTS_HIDDEN}",
@@ -3324,6 +3339,12 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data.update(_mft_search_calls(disk, data.get("volumes")))
     if _incomplete_set(image):
         data["image_incomplete_note"] = IMAGE_INCOMPLETE_NOTE
+    elif _ends_early(data):
+        data["image_incomplete_note"] = IMAGE_ENDS_EARLY_NOTE
+    if "image_incomplete_note" in data:
+        _images_cut[disk] = True
+    else:
+        _images_cut.pop(disk, None)
     if VHD_BY_COPY in image:
         data["image_cut_note"] = VHD_BY_COPY_NOTE
     if not data.get("source_waiting"):
@@ -3432,6 +3453,12 @@ CONTAINER_AFF_NOTE = ("these bytes are an AFF image (container_type), which cdex
 IMAGE_INCOMPLETE_NOTE = ("this image is a split set with a part missing, and only the parts before it are read: the disk "
                          "here ends where they do, and size is theirs, not the whole disk's. What is not found here is "
                          "not shown to be absent from the disk. Say so in a report, and ask for the missing part")
+# 2026-12-27: a set without its LAST parts, or any image cut short, has nothing beside it that tells: only a partition that does not
+# fit in it (past_end on its table's entry). That was in the table and in a volume's description, and nothing said what it means.
+IMAGE_ENDS_EARLY_NOTE = ("the partition table has a partition that goes on past the end of this image (past_end on its entry), so "
+                         "the image is most likely not whole: a split set without its last parts, a copy that was cut short, or, less "
+                         "often, a disk copied to a smaller one. What is not found here is not shown to be absent from the disk. Say so in "
+                         "a report, and ask whether every part of the image is there")
 # cdexp 87906f26 and 7a159da9: a dynamic VHD whose end is cut off or damaged opens by the footer's copy at its start.
 VHD_BY_COPY = "opened as a VHD by the copy at byte 0"
 VHD_BY_COPY_NOTE = ("the end of this VHD file is cut off or damaged, so cdexp opened it by the copy of its footer at the "
@@ -26392,6 +26419,7 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
                    _volumes_unread):
         for key in [k for k in memory if k[0] == disk and k not in kept]:
             memory.discard(key) if isinstance(memory, set) else memory.pop(key)
+    _images_cut.pop(disk, None)
 
 
 def _know_disk(disk: str, info: Any) -> None:
@@ -28071,6 +28099,10 @@ FLAG_NOTES["volumes_not_read"] = (
     "cdexp_disk_info ends with why: damaged, encrypted or of a kind it does not read): no analysis or search here covers their files. Say so "
     "in the report, with each volume's label, size and reason")
 
+FLAG_NOTES["image_incomplete"] = (
+    "image_incomplete: this disk's image is not whole, or most likely not (image_incomplete_note in cdexp_disk_info says which, and "
+    "why): what it lacks was not read by any analysis or search. Say so in the report, and report nothing as absent from the disk without it")
+
 
 def _journal_flags() -> list[dict[str, Any]]:
     return [{"flag": "journal_not_replayed", "disk": disk, "volume": volume,
@@ -28081,7 +28113,8 @@ def _journal_flags() -> list[dict[str, Any]]:
         {"flag": "volume_problems", "disk": disk, "volume": volume, "count": count}
         for (disk, volume), count in sorted(_volume_problems.items(), key=lambda i: (str(i[0][0]), str(i[0][1])))] + [
         {"flag": "volumes_not_read", "disk": disk, "count": count}
-        for disk, count in sorted(Counter(disk for disk, _ in _volumes_unread).items())]
+        for disk, count in sorted(Counter(disk for disk, _ in _volumes_unread).items())] + [
+        {"flag": "image_incomplete", "disk": disk} for disk in sorted(_images_cut)]
 
 
 def _note_sudo_accounts(disk: str, volume: str, out: dict[str, Any]) -> None:
@@ -34208,6 +34241,9 @@ _JSON_IMAGE = re.compile(r'^(\s*"image": )("(?:[^"\\]|\\.)*")(,?)$')
 _LABEL_START = re.compile(r'^\s*"?(?:image|description|case|case number|evidence number|examiner|notes)"?:')
 
 
+_PART_NAMES = ((_PARTS_START, _PARTS_END), (_INCOMPLETE_START, _INCOMPLETE_END), (_LAST_START, _LAST_END))
+
+
 def _blind_line(text: str) -> str:
     """One whole line of a check-image report, txt or json, with the E01's labels and part names hidden."""
     image = _JSON_IMAGE.match(text)
@@ -34231,7 +34267,7 @@ def _blind_lines(before: bytes, data: bytes, after: bytes, ended: bool = True) -
     every = [line.decode("utf-8", "surrogateescape") for line in (before + data + after).split(b"\n")]
     lines = data.split(b"\n")
     final = first + len(lines) - 1  # the piece's last line, which can go on in after
-    last = {end: max((i for i, line in enumerate(every) if end.search(line)), default=0) for end in (_PARTS_END, _INCOMPLETE_END)}
+    last = {end: max((i for i, line in enumerate(every) if end.search(line)), default=0) for _, end in _PART_NAMES}
     out = []
     ends = None  # of a part's name with a line break in it, going on from the lines before
     for i in range(final + 1):
@@ -34241,7 +34277,7 @@ def _blind_lines(before: bytes, data: bytes, after: bytes, ended: bool = True) -
             out.append(HIDDEN_LABEL.encode())
             ends = None if ends.search(text) else ends
             continue
-        for start, end in ((_PARTS_START, _PARTS_END), (_INCOMPLETE_START, _INCOMPLETE_END)):
+        for start, end in _PART_NAMES:
             if ends is None and (m := start.search(text)) and not end.search(text, m.end()) and (
                     not ended or last[end] > i or i == final and end.search(every[i], m.end())
                     or start is _PARTS_START and i + 1 < len(every)):  # (other words can follow "INCOMPLETE: part")
