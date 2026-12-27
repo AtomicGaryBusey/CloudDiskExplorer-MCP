@@ -7254,3 +7254,6 @@ export roots) brought up to date.
   **Also: cdexp's own words for a file cut short** (a file in an archive that ends inside it; and, from cdexp 2982d3d6, a DMG without the trailer at its end) give
   `image_incomplete_note` and the flag `image_incomplete`, as the entry above does for a partition. `tests/test_1227_image_cut.py`. 14 mutants of the two: 11 caught, three after a
   case was added; a check that nothing needed was removed.
+- **Not built, decided: the remembered journal states are not set by a disk's volume list (2026-12-27, the same review).** `journal_not_replayed` and `journal_unknown` can outlive a volume that a
+  later list lacks, too. They are also kept for volumes that no list has: one opened by its place (`at:OFFSET`), and any whose metadata was asked for by its label. Taking off what the
+  list lacks could drop a true warning, which is worse than one too many, and nobody has seen a volume leave a disk's list within one run of cdexp.
