@@ -61,13 +61,13 @@ async def test_a_part_missing_in_the_middle_keeps_its_own_note_and_is_flagged(ca
 
 async def test_a_disk_seen_whole_later_or_replaced_has_no_flag(call, cdexp_env, tmp_path, monkeypatch):
     disk = _add(cdexp_env, tmp_path, "cutlater", 4)
-    srv._images_cut.update({disk: True, "e": True})
+    srv._images_cut.update({disk: "image_incomplete", "e": "image_incomplete"})
     await call("cdexp_disk_info", disk=disk)
     assert list(srv._images_cut) == ["e"]
     srv._forget_disk_facts("e")
     assert srv._images_cut == {}
     _listed(monkeypatch, [])
-    srv._images_cut.update({"e": True, "d": True})
+    srv._images_cut.update({"e": "image_incomplete", "d": "image_incomplete"})
     out = await call("cdexp_flagged")
     assert [f["disk"] for f in out["flagged"]] == ["d", "e"] and out["notes"] == {"image_incomplete": srv.FLAG_NOTES["image_incomplete"]}
 
@@ -179,8 +179,8 @@ async def test_each_reader_of_the_disk_remembers_it(call, monkeypatch, seen_by, 
 
 
 def test_an_odd_answer_says_nothing():
-    srv._images_cut["d"] = True
-    assert srv._image_cut("d", None) is None and srv._image_cut("d", {"image": 5, "source_waiting": "x"}) is None and srv._images_cut == {"d": True}
+    srv._images_cut["d"] = "image_incomplete"
+    assert srv._image_cut("d", None) is None and srv._image_cut("d", {"image": 5, "source_waiting": "x"}) is None and srv._images_cut == {"d": "image_incomplete"}
 
 
 async def test_an_agent_that_never_asks_for_the_disk_is_told_in_the_flags(call, cdexp_env, tmp_path):
@@ -201,7 +201,7 @@ async def test_an_agent_that_never_asks_for_the_disk_is_told_in_the_flags(call, 
     ([{"description": "(the file system says it is 9 bytes and 1 are here: what lay in the last 8 is missing)"}], False)])  # words, no field
 def test_a_file_system_larger_than_its_place(volumes, cut):
     assert srv._image_cut("d", {"image": "raw", "volumes": volumes}) == (srv.IMAGE_MISSING_BYTES_NOTE if cut else None)
-    assert srv._images_cut == ({"d": True} if cut else {})
+    assert srv._images_cut == ({"d": "image_incomplete"} if cut else {})
 
 
 @pytest.mark.parametrize("fixture", ["ufs2.img.gz", "floppy-1440.img.gz", "ntfs-slack.img.gz"])
@@ -223,7 +223,7 @@ async def test_a_real_file_system_with_no_table_cut_short(call, cdexp_env, tmp_p
 def test_a_list_that_is_not_whole_takes_the_flag_off_no_disk(volumes, kept):
     srv._image_cut("d", {"image": "raw", "volumes": [{"label": "0", "missing_bytes": 512}]})
     srv._image_cut("d", {"image": "raw", "volumes": volumes})
-    assert srv._images_cut == ({"d": True} if kept else {})
+    assert srv._images_cut == ({"d": "image_incomplete"} if kept else {})
 
 
 def _cut_table_disk(cdexp_env, tmp_path, name):
@@ -333,3 +333,38 @@ async def test_the_question_is_no_part_of_the_searchs_pace(call, monkeypatch):
     monkeypatch.setattr(srv, "_image_look", look)
     await call("cdexp_search_bytes", disk="floppy", pattern="nothing-holds-this")
     assert [("floppy", "") in pace for pace in kept] == [True]  # taken before the question
+
+
+GIB = 1 << 30
+
+
+@pytest.mark.parametrize("volumes, size, flag", [
+    ([{"offset": 0, "size": GIB, "missing_bytes": GIB}], 2 * GIB, "file_system_larger"),  # just within the disk
+    ([{"offset": 0, "size": GIB, "missing_bytes": GIB + 1}], 2 * GIB, "image_incomplete"),
+    ([{"offset": 1, "size": GIB, "missing_bytes": GIB}], 2 * GIB, "image_incomplete"),
+    ([{"offset": 0, "size": GIB, "missing_bytes": 5}, {"offset": GIB, "size": GIB, "missing_bytes": 5}], 2 * GIB, "image_incomplete"),
+    ([{"offset": GIB, "size": GIB, "missing_bytes": 5}, {"offset": 0, "size": GIB, "missing_bytes": 5}], 2 * GIB, "image_incomplete"),
+    ([{"offset": 0, "size": GIB, "missing_bytes": 5}, {"offset": GIB, "size": GIB}], 2 * GIB, "file_system_larger"),
+    ([{"offset": None, "size": GIB, "missing_bytes": 5}], 2 * GIB, "image_incomplete"),  # not known: the stronger word
+    ([{"offset": 0, "missing_bytes": 5}], 2 * GIB, "image_incomplete"), ([{"offset": 0, "size": GIB, "missing_bytes": 5}], None, "image_incomplete"),
+    ([{"offset": 0, "size": GIB, "missing_bytes": -5}], 2 * GIB, None), ([{"offset": 0, "size": GIB, "missing_bytes": 0}], 2 * GIB, None)])
+def test_a_partition_made_smaller_is_no_cut_image(volumes, size, flag):
+    note = srv._image_cut("d", {"image": "raw", "size": size, "volumes": [{"label": str(i), **v} for i, v in enumerate(volumes)]})
+    assert note == {"file_system_larger": srv.FILE_SYSTEM_LARGER_NOTE, "image_incomplete": srv.IMAGE_MISSING_BYTES_NOTE, None: None}[flag]
+    assert srv._images_cut == ({"d": flag} if flag else {})
+
+
+async def test_a_real_partition_smaller_than_its_file_system(call, cdexp_env, tmp_path):
+    data = gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "ufs2.img.gz").read_bytes())
+    lead = bytearray(MIB)
+    struct.pack_into("<B3xB3xII", lead, 446, 0, 0x83, 2048, len(data) * 3 // 4 // 512)
+    lead[510:512] = b"\x55\xaa"
+    (tmp_path / "small.dd").write_bytes(lead + data + bytes(MIB))
+    subprocess.run([str(CDEXP), "add", "smallerpart", str(tmp_path / "small.dd")], env=cdexp_env, check=True, capture_output=True)
+    if "volume-missing-bytes" not in (await srv._features() or []):
+        pytest.skip("this cdexp does not say that a file system is larger than its place")
+    info = await call("cdexp_disk_info", disk="smallerpart")
+    assert info["file_system_larger_note"] == srv.FILE_SYSTEM_LARGER_NOTE and "image_incomplete_note" not in info
+    flagged = await call("cdexp_flagged")
+    assert {"flag": "file_system_larger", "disk": "smallerpart"} in flagged["flagged"] and "file_system_larger" in flagged["notes"]
+    assert await _flags(call) == []

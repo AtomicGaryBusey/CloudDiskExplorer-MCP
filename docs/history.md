@@ -7293,3 +7293,7 @@ export roots) brought up to date.
   has notes of its own (`DMG_VERIFIED_NOTE`), and so has the ready call in cdexp_disk_info (`CHECK_DMG_POINTER`), which a DMG gets now that its `evidence` lists `stored
   checksums`. The cost gate names the CRC-32s, and leaves a sample to cdexp, which refuses one at once. Found by reading cdexp's change before its push; cdexp's session agreed to
   tell before either name changes. `tests/test_1227_dmg_check.py`, with a real DMG, whole and damaged; 12 mutants, all caught.
+- **A partition made smaller than its file system is not called an image that is not whole (suggested by cdexp's session; 2026-12-27).** Both give `missing_bytes`. Where the volume's offset, size and
+  missing_bytes together end within the disk, cdexp_disk_info now gives `file_system_larger_note` and cdexp_flagged the flag `file_system_larger`: what lay after the partition's end was not read as part of the
+  volume, and reading the disk's bytes there can still find it. Where one goes on past the disk's end, or any of the numbers is not known, `image_incomplete` stays. `tests/test_1227_image_cut.py`,
+  with a real UFS file system in a partition of three quarters of its size; 13 mutants, all caught.

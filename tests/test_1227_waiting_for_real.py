@@ -54,7 +54,7 @@ async def _until(disk, waiting):
 def _remember(disk):
     srv._volume_problems[disk, "0"] = 7
     srv._volumes_unread[disk, "0"] = True
-    srv._images_cut[disk] = True
+    srv._images_cut[disk] = "image_incomplete"
     srv._journal_looked.clear()
 
 

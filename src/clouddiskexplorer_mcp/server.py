@@ -1692,7 +1692,7 @@ _volume_problems: dict[tuple[str, str], int] = {}
 _volumes_unread: dict[tuple[str, str], bool] = {}
 _images_looked: set[str] = set()  # disks whose image an answer of cdexp's has told of (_image_cut), so none is asked for again
 IMAGE_LOOK_SECONDS = 10.0
-_images_cut: dict[str, bool] = {}  # disks whose image is not whole (_image_cut), as cdexp last told of them
+_images_cut: dict[str, str] = {}  # disks whose image is not whole (_image_cut), as cdexp last told of them: the flag each has
 _VOLUME_UNREAD = re.compile(r"\bnot readable yet: |\(APFS container, its volumes not listed: ")
 
 
@@ -3246,10 +3246,19 @@ def _ends_early(data: dict[str, Any]) -> bool:
                for e in (entries if isinstance(entries, list) else ()))
 
 
-def _missing_bytes(info: dict[str, Any]) -> bool:
-    """Whether a volume's file system is larger, by its own record, than what is here of it (cdexp 7ef9914f, volume-missing-bytes)."""
-    volumes = info.get("volumes")
-    return any(isinstance(v, dict) and (_number(v.get("missing_bytes")) or 0) > 0 for v in (volumes if isinstance(volumes, list) else ()))
+def _missing_bytes(info: dict[str, Any]) -> str | None:
+    """Where a volume's file system is larger, by its own record, than its place (cdexp 7ef9914f, volume-missing-bytes): the note of an
+    image that is not whole where one goes on past the disk's end (or that is not known), else that of a partition smaller than it."""
+    volumes, size, note = info.get("volumes"), _number(info.get("size")), None
+    for v in volumes if isinstance(volumes, list) else ():
+        missing = _number(v.get("missing_bytes")) if isinstance(v, dict) else None
+        if not missing or missing < 0:
+            continue
+        ends = [_number(v.get("offset")), _number(v.get("size")), size]
+        if None in ends or ends[0] + ends[1] + missing > size:
+            return IMAGE_MISSING_BYTES_NOTE
+        note = FILE_SYSTEM_LARGER_NOTE
+    return note
 
 
 def _image_cut(disk: str, info: Any) -> str | None:
@@ -3259,12 +3268,12 @@ def _image_cut(disk: str, info: Any) -> str | None:
         return None
     image = info.get("image") if isinstance(info.get("image"), str) else ""
     note = (IMAGE_INCOMPLETE_NOTE if _incomplete_set(image) else IMAGE_CUT_SHORT_NOTE if _IMAGE_CUT_SHORT.search(image)
-            else IMAGE_ENDS_EARLY_NOTE if _ends_early(info) else IMAGE_MISSING_BYTES_NOTE if _missing_bytes(info) else None)
+            else IMAGE_ENDS_EARLY_NOTE if _ends_early(info) else _missing_bytes(info))
     whole = _whole_list(info.get("volumes"), info.get("source_waiting"))
     if note or whole:
         _images_looked.add(disk)
     if note:
-        _images_cut[disk] = True
+        _images_cut[disk] = "file_system_larger" if note is FILE_SYSTEM_LARGER_NOTE else "image_incomplete"
     elif whole:
         _images_cut.pop(disk, None)
     return note
@@ -3390,7 +3399,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data.update(_zips_beside(data.get("volumes") or []))
     data.update(_mft_search_calls(disk, data.get("volumes")))
     if cut := _image_cut(disk, {**data, "image": image}):
-        data["image_incomplete_note"] = cut
+        data["file_system_larger_note" if cut is FILE_SYSTEM_LARGER_NOTE else "image_incomplete_note"] = cut
     if VHD_BY_COPY in image:
         data["image_cut_note"] = VHD_BY_COPY_NOTE
     if not data.get("source_waiting"):
@@ -3509,6 +3518,11 @@ IMAGE_ENDS_EARLY_NOTE = ("the partition table has a partition that goes on past 
                          "often, a disk copied to a smaller one. What is not found here is not shown to be absent from the disk. Say so in "
                          "a report, and ask whether every part of the image is there")
 # cdexp 7ef9914f: an image of one file system with no partition table has no partition to go past its end; the file system's own size tells.
+FILE_SYSTEM_LARGER_NOTE = ("a file system here is larger, by its own record, than its partition (missing_bytes on its volume: by how much), and all of "
+                           "that would lie within this disk: most likely the partition was made smaller, or another was made over its end, "
+                           "not that the image was cut short. This volume ends where its partition does: a file can be listed and its contents "
+                           "lie after it, where they were not read and may have been written over. cdexp_read_bytes and "
+                           "cdexp_search_bytes of the disk, with no volume, read there")
 IMAGE_MISSING_BYTES_NOTE = ("a file system here is larger, by its own record, than the place it has (missing_bytes on its volume: how much is not "
                             "there), so the image is most likely not whole: a copy that was cut short, or a split set without its last parts; "
                             "or, less often, the partition was made smaller than the file system in it. A file can be listed and its contents lie in "
@@ -28182,6 +28196,10 @@ FLAG_NOTES["volumes_not_read"] = (
     "cdexp_disk_info ends with why: damaged, encrypted or of a kind it does not read): no analysis or search here covers their files. Say so "
     "in the report, with each volume's label, size and reason")
 
+FLAG_NOTES["file_system_larger"] = (
+    "file_system_larger: a file system on this disk is larger, by its own record, than its partition (file_system_larger_note in "
+    "cdexp_disk_info): what it kept after the partition's end was not read as part of that volume. Say so in the report before saying "
+    "that a file or its contents are absent there")
 FLAG_NOTES["image_incomplete"] = (
     "image_incomplete: this disk's image is not whole, or most likely not (image_incomplete_note in cdexp_disk_info says which, and "
     "why): what it lacks was not read by any analysis or search. Say so in the report, and report nothing as absent from the disk without it")
@@ -28197,7 +28215,7 @@ def _journal_flags() -> list[dict[str, Any]]:
         for (disk, volume), count in sorted(_volume_problems.items(), key=lambda i: (str(i[0][0]), str(i[0][1])))] + [
         {"flag": "volumes_not_read", "disk": disk, "count": count}
         for disk, count in sorted(Counter(disk for disk, _ in _volumes_unread).items())] + [
-        {"flag": "image_incomplete", "disk": disk} for disk in sorted(_images_cut)]
+        {"flag": flag, "disk": disk} for disk, flag in sorted(_images_cut.items())]
 
 
 def _note_sudo_accounts(disk: str, volume: str, out: dict[str, Any]) -> None:

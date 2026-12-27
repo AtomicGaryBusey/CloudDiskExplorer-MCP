@@ -99,7 +99,7 @@ Since mcp-stable-20261227 (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 9148607, cdexp pinned at d0c167d3, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,934 passed, 0 failed, 88 skipped (exit 0) | 4 min 9 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,899 passed, 0 failed, 123 skipped (the same skips as the pair before) | 9 min 50 s |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX) | 2 | 11,928 passed, 0 failed, 94 skipped (the same skips as the pair before) | 21 min 57 s |
 | Linux ARM64 (ZGX) | 2 | 11,927 passed, 0 failed, 95 skipped (the same skips as the pair before) | 16 min 8 s |
 
 cdexp's own whole runs: 9,165 passed, 0 failed on this Mac, sweep 942 of 942; 9,201 passed, 0 failed, 147 skipped on Windows x64.
@@ -111,6 +111,7 @@ cdexp's own whole runs: 9,165 passed, 0 failed on this Mac, sweep 942 of 942; 9,
 Deployed on this Mac (08:45 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp d0c167d3 (dirty false) and mcp_server {tag mcp-stable-20261227b, commit 9148607, dirty false}, carving off, no export root. To go back: mcp-stable-20261227 with stable-20261227, which brings its known faults back.
 Windows 11 x64 (the laptop, reported the same morning): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through a separate server of the same install had the expected SHA-256.
 Linux ARM64 (tier 2, 10:00 PST): cdexp's own run 9,219 passed, 0 failed, sweep 942 of 942. Deployed: both tags good; no package changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the same pair, both dirty false; an export of two files was verified.
+Windows 11 ARM64 (tier 2, 11:16 PST): cdexp's own run 9,205 passed, 0 failed, 135 skipped, sweep 942 of 942, Python 3.11 to 3.14 each passed. Deployed: doctor exit 0 (21 ok, 2 missing, 0 warnings, 3 not on this platform); server_info gave the same pair, both dirty false; an export of one file was verified. **The pair is on all four machines.** Not tested there beyond the suites: indexing a real UFS, F2FS, QNX or ReiserFS volume again, and real damaged volumes.
 
 ### mcp-stable-20261227: 611af50 (named 2026-12-27, tag object f41a43cb)
 
