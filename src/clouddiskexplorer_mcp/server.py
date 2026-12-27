@@ -29362,12 +29362,14 @@ NOT_FINISHED_NOT_KEPT = (". fetch_limit_not_kept on one: what it asks a remote s
 
 # Rounds r1226 and r1230: two of cdexp's refusals stood in not_finished under a note that says to run them again, which ends
 # the same way. Told by cdexp's fixed words (analyses/ntfs.py run_journal, replayed.py), never shown. The first is not said where
-# reads of the source failed, or folders are missing from the index: the journal may be there.
+# reads of the source failed, or folders are missing from the index: the journal may be there. cdexp before 060839f8 gives those
+# words for damage too (its session: 8 of 11 damaged copies of a disk), with nothing to tell the two apart: the note says so.
 NO_JOURNAL_SAID = "this volume has no change journal: "
 OTHER_VIEW_SAID = " reads what is left of deleted files, from the volume as it lies: run it on volume "
 NOT_FINISHED_WHY = {
     "no_change_journal": (". why no_change_journal on one: cdexp found no change journal on that volume, so the same run would end the same "
-                          "way. Say in the report that there was none to read, not that nothing was renamed or deleted; an older "
+                          "way. Say in the report that none was found to read, not that the volume had none or that nothing was renamed or "
+                          "deleted: cdexp before 060839f8 says the same where damage kept it from being looked up. An older "
                           "snapshot or a shadow copy may hold one"),
     "not_on_replayed": (". why not_on_replayed on one: that analysis reads the volume as it lies, never a replayed view: run it on the "
                         "same label without " + REPLAYED_SUFFIX),

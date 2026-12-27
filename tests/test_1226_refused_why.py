@@ -48,6 +48,18 @@ def test_a_reason_is_given_only_where_it_is_sure(job, why):
     assert srv._refused_why(job) == why
 
 
+def test_no_journal_found_is_never_said_to_be_none():
+    note = srv.NOT_FINISHED_WHY["no_change_journal"]
+    assert "none was found to read, not that the volume had none" in note and "damage" in note
+
+
+@pytest.mark.parametrize("said", [  # cdexp 060839f8's words where the lookup failed: not known, so no why
+    "whether this volume has a change journal is not known: it could not be looked up (x)",
+    "this volume's change journal could not be looked up: the folder $Extend does not list it"])
+def test_a_lookup_that_failed_has_no_why(said):
+    assert srv._refused_why(_ended(1, "error", "journal", message=said)) is None
+
+
 def test_the_words_are_cdexps():
     text = " ".join((CDEXP_SRC / "cdexp" / "analyses" / "ntfs.py").read_text().split())
     assert srv.NO_JOURNAL_SAID in text

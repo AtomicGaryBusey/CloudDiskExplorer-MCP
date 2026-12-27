@@ -7141,6 +7141,7 @@ export roots) brought up to date.
 - **cdexp_flagged says where a job that failed would fail again (rounds r1226 and r1230, 2026-12-26).** `not_finished` told the reader
   to run each failed job again, also a journal job on a volume with no change journal, and ext-deleted on a replayed view. Such
   a job now has `why` (no_change_journal, not_on_replayed), told by cdexp's fixed words, which are not shown, and the note says what to do
-  in its place. No why where reads failed or folders are missing from the index: the journal may be there. Not done: cdexp says
-  "no change journal" for any error in looking it up, damage included (told to its session). `tests/test_1226_refused_why.py`; 11
+  in its place. No why where reads failed or folders are missing from the index: the journal may be there. cdexp said "no change journal"
+  for any error in looking it up, damage included (its session, told of it, saw it in 8 of 11 damaged copies of a disk; fixed in
+  060839f8, whose other words for it get no why). So the note says that none was found to read, never that there was none. `tests/test_1226_refused_why.py`; 11
   mutants, all caught.
