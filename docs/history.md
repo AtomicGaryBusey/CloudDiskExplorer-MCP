@@ -7300,3 +7300,11 @@ export roots) brought up to date.
 - **A test that failed under load (test only, 2026-12-27).** `test_a_start_given_up_leaves_no_cdexp_behind` gives a stand-in for cdexp 3 s to start and then expects its file: with five parts of the suite running,
   it was given up before it had begun (1 failure in the run of 842eaa21 against cdexp bff434f9; alone, 5 of 5 passed). It tries again with 15 and 45 s where the stand-in had not begun. With the
   first time set to 1 ms the old form fails and this one passes; without the server's `_close_stdin` at that point it still fails, as it should.
+- **A disk's evidence lines that are not an acquirer's record (2026-12-27; found while checking cdexp abc434d8's new lines).** cdexp lists more under `evidence` than an E01's fields: the snapshots of a VHD Set and of a
+  Parallels bundle, now those of a qcow2 (`snapshot:ID#IMAGE` opens one), and a `source version` line for a source without a strong version marker. Two faults, both older than that commit:
+  - `_checked_image` took any line as the sign of an image that check-image checks, so cdexp_disk_info offered check-image for such a disk, where it can only fail. Now the image line or a line named "stored ..." decides.
+  - In a blind examination (`CDEXP_MCP_HIDE_SOURCES=1`) the `source version` line showed the source's host and file name, and a VHD Set's `snapshot` line its file. `_blind_evidence` hides both, and a qcow2 snapshot's name (the image line's
+    were hidden already; the new "read as it was at its internal snapshot" form is too). A snapshot's time stays, read only from its own place in the line. A Parallels line holds IDs and fixed words and is shown.
+    No kept evaluation run or score holds a `source version` line (a search of all of them found none), so no round is affected.
+  `snapshot:` is also known to the scrub's reading of a disk's source. Tests in `tests/test_1227_evidence_lines.py`, with real images of each kind but Parallels; 20 mutants, all caught (two after two more cases).
+  Not done: how cdexp reads such a source (again at each read, or kept for the session) is hidden with the address; a crafted snapshot name can still give a false time where cdexp has none.

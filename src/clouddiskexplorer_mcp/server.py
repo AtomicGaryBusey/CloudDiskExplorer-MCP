@@ -2579,6 +2579,8 @@ def _description_forms(description: str) -> set[str]:
         return set().union(*(_description_forms(p) for p in [*folders.split("+"), child] if p))
     if text.startswith("raw:"):
         return _description_forms(text[len("raw:"):])
+    if text.startswith("snapshot:") and "#" in text:  # cdexp abc434d8, snapshot:ID#IMAGE; an ID has no # in it
+        return _description_forms(text.partition("#")[2])
     for prefix in ("chain:", "optical:", "parts:", "spaces:", "md:", "zpool:", "ldm:", "vg:"):
         if text.startswith(prefix):
             parts = [p for p in text[len(prefix):].split("+") if p]
@@ -3126,6 +3128,41 @@ async def _learn_sources(force: bool = False) -> None:
 # cdexp's AFF4 evidence lines add "case" (aff4:caseName); its examiner, case number and evidence number as an E01's.
 EVIDENCE_LABELS = frozenset({"description", "case", "case number", "evidence number", "examiner", "notes", "command"})
 HIDDEN_LABEL = "(hidden by this server's configuration: the acquirer's label)"
+# Lines of a disk's evidence that name where it is from, not what an acquirer wrote: a source without a strong version marker, by
+# its host and file name; a snapshot of a VHD Set by its file, one of a qcow2 by the name that somebody gave it (hidden in the image line too).
+HIDDEN_VERSION = ("(the source's address hidden by this server's configuration) it gives no strong version marker, so cdexp cannot show "
+                  "that it did not change between reads")
+HIDDEN_SNAPSHOT = "(a snapshot of this disk: its name and file hidden by this server's configuration)"
+HIDDEN_SNAPSHOTS_UNREAD = "unreadable (why is hidden by this server's configuration)"
+_SNAPSHOT_TIME = r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)"
+# When it was taken, only from its own place: a qcow2 snapshot's name and ID are free text and can hold a time of their own.
+_SNAPSHOT_TAKEN = re.compile(r"(?s:.*), " + _SNAPSHOT_TIME + r", (?:with [0-9]+ bytes of the machine's memory and state, )?"
+                             r"(?:read here\Z|open as snapshot:)|[^,]*, " + _SNAPSHOT_TIME + ", in ")
+# A Parallels bundle's line holds IDs and fixed words alone, so it is shown.
+_PARALLELS_ID = r"\{[0-9A-Fa-f-]{36}\}"
+_PARALLELS_LINE = re.compile(rf"{_PARALLELS_ID}(?:, (?:the base|after {_PARALLELS_ID}|current state|read here|open as SOURCE#{_PARALLELS_ID}))+")
+
+
+def _blind_evidence(entry: Any) -> Any:
+    """An entry of a disk's evidence list for a blind examination; a snapshot's time is kept."""
+    key = entry.get("key") if isinstance(entry, dict) else None
+    if not isinstance(key, str):
+        return entry
+    if key in EVIDENCE_LABELS:
+        return {**entry, "value": HIDDEN_LABEL}
+    if key == "source version":
+        return {**entry, "value": HIDDEN_VERSION}
+    if key == "snapshots":  # a VHD Set's that cdexp could not read
+        return {**entry, "value": HIDDEN_SNAPSHOTS_UNREAD}
+    if key == "snapshot":
+        value = str(entry.get("value"))
+        if _PARALLELS_LINE.fullmatch(value) or re.fullmatch(r"and [0-9]+ more", value):
+            return entry
+        taken = _SNAPSHOT_TAKEN.match(value)
+        return {**entry, "value": HIDDEN_SNAPSHOT + (f", {taken[1] or taken[2]}" if taken else "")}
+    return entry
+
+
 # Security review of 2026-12-25 (acf_f55851ed, acf_9a428572): these were one pattern each, "start.*?end". A name with a line
 # break in it did not match and was shown, and a text of many starts without an end took time by the square of its length.
 # Each is now a start and an end, by _hide_between.
@@ -3145,6 +3182,8 @@ _QUOTED = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
 _IMAGE_PARENT = re.compile(r"\b(a snapshot of|backing file) (" + _QUOTED + ")")
 _IMAGE_SNAPSHOTS = re.compile(r"\b([0-9]+ internal snapshot\(s\)) \(" + _QUOTED + r"(?:, " + _QUOTED
                               + r")*(?:, \.\.\.)?\)")
+# cdexp abc434d8: a qcow2 opened at one of them.
+_IMAGE_AT_SNAPSHOT = re.compile(r"\b(read as it was at its internal snapshot) " + _QUOTED + r" \(ID " + _QUOTED + r"\)")
 # cdexp vmdk.py and cli.py's texts for an extent file a VMDK's descriptor names, and for a VHD Set's current file.
 _IMAGE_EXTENT = re.compile(r"\b(the (?:sparse )?extent|[A-Z0-9]+ extents) (?:" + _QUOTED + r"|\(" + _QUOTED + r"\))")
 _CURRENT_START = re.compile(r"\b(VHD Set(?:, |: its )current file) (?=[^/\\])")
@@ -3155,7 +3194,8 @@ _NEVER_READ_IN = re.compile(r"\b(bytes [0-9]+-[0-9]+ of) [^,;]+")
 PARENT_HIDDEN = "(its parent's name hidden by this server's configuration)"
 SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
 # This server's placeholders, given back as they are by the scrub (_scrubber_full; secrets' come from their places).
-PLACEHOLDERS = (HIDDEN_SOURCE, HIDDEN_LABEL, PARENT_HIDDEN, SNAPSHOTS_HIDDEN, PARTS_HIDDEN, SCRUB_FAILED)
+PLACEHOLDERS = (HIDDEN_SOURCE, HIDDEN_LABEL, HIDDEN_VERSION, HIDDEN_SNAPSHOT, HIDDEN_SNAPSHOTS_UNREAD,
+                PARENT_HIDDEN, SNAPSHOTS_HIDDEN, PARTS_HIDDEN, SCRUB_FAILED)
 _TEXT_LABELS = re.compile(r"^(description|case|case number|evidence number|examiner|notes|command): .*$", re.M)
 
 
@@ -3315,6 +3355,7 @@ def _blind_image(text: str) -> str:
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
     text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
     text = _IMAGE_SNAPSHOTS.sub(lambda m: f"{m[1]} {SNAPSHOTS_HIDDEN}", text)
+    text = _IMAGE_AT_SNAPSHOT.sub(lambda m: f"{m[1]} {SNAPSHOTS_HIDDEN}", text)
     return _TEXT_LABELS.sub(lambda m: f"{m[1]}: {HIDDEN_LABEL}", text)
 
 
@@ -3329,8 +3370,7 @@ def _blind_info(data: dict[str, Any], summary: bool = False) -> dict[str, Any]:
         if isinstance(data.get(key), str):
             data[key] = _blind_image(data[key])
     if isinstance(data.get("evidence"), list):
-        data["evidence"] = [{**e, "value": HIDDEN_LABEL} if isinstance(e, dict) and e.get("key") in EVIDENCE_LABELS
-                            else e for e in data["evidence"]]
+        data["evidence"] = [_blind_evidence(e) for e in data["evidence"]]
     for key in EVIDENCE_LABELS & set(data) if summary else ():  # check-image's summary: at its top level
         if isinstance(data[key], str) and data[key]:  # a list of notes is the summary's own, not the E01's
             data[key] = HIDDEN_LABEL
@@ -22237,8 +22277,8 @@ def _prefetch_estimate(disk: str, count: int, volume: str | None = None, listed:
 # Round 30, item 1: W10 started check-image on a network-read E01 as its third call; it sat at chunk 0 of 1,638,400 for
 # 9.6 minutes and never finished. On a remote source over COST_LARGE it is refused with an estimate and a token.
 # Review of 2bad18d: check-image checks only EnCase (E01) and AFF images, and fails at once on any other source (an
-# Azure VHD snapshot): only those are refused. cdexp's image line names them (ewf's and aff's describe()); an E01's
-# evidence list is never empty. Matched only, never echoed.
+# Azure VHD snapshot): only those are refused. cdexp's image line names them (ewf's and aff's describe()). Matched only,
+# never echoed.
 # cdexp's AFF4 support (Standard v1.0, striped sets): "AFF4 image (...)", and check-image verifies its streams' hashes.
 # cdexp e53c0fa: EnCase 7's EWF2 (Ex01) images open, "EnCase image (EWF2 Ex01, ...)", and check-image checks them as
 # E01s (Ewf2Disk is an EwfDisk): "EnCase image" covers both. An AFF4 logical image ("AFF4 logical image (AFF4-L ...)",
@@ -22247,11 +22287,14 @@ _CHECKED_IMAGE = re.compile(r"\b(?:EnCase image|AFF image|AFF4 image)\b")
 
 
 def _checked_image(info: Any) -> bool:
-    """Whether cdexp lists the disk as an image check-image checks: an EnCase (E01), AFF or AFF4 image."""
+    """Whether cdexp lists the disk as an image check-image checks: an EnCase (E01), AFF or AFF4 image by its image line, or any
+    image whose evidence lists what it stored to compare ("stored MD5", a DMG's "stored checksums"). Not by any other line of
+    evidence: snapshots and a source without a version marker have lines too, and were offered it."""
     if not isinstance(info, dict):
         return False
-    image = info.get("image")
-    return (isinstance(image, str) and bool(_CHECKED_IMAGE.search(image))) or bool(info.get("evidence"))
+    image, evidence = info.get("image"), info.get("evidence")
+    return (isinstance(image, str) and bool(_CHECKED_IMAGE.search(image))) or isinstance(evidence, list) and any(
+        isinstance(e, dict) and str(e.get("key")).startswith("stored ") for e in evidence)
 
 
 def _checked_dmg(info: Any) -> bool:
