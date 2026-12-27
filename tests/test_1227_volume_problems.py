@@ -51,7 +51,7 @@ def test_what_counts(volume, count):
 def test_an_index_built_again_without_problems_has_no_flag():
     srv._problems_listed("d", [_volume(), _volume("1")])
     srv._problems_listed("d", None)
-    srv._problems_listed("d", [{"label": "0", "problems": []}])
+    srv._problems_listed("d", [{"label": "0", "problems": []}, _volume("1")])
     assert srv._volume_problems == {("d", "1"): 1}
 
 

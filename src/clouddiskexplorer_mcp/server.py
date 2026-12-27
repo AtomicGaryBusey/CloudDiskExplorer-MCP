@@ -1618,7 +1618,7 @@ async def _journal_look(disk: str, volume: str) -> None:
             return
         info, _ = await client.get("disks", disk)
         _views_listed(disk, info.get("volumes"))
-        _problems_listed(disk, info.get("volumes"))
+        _problems_listed(disk, info.get("volumes"), info.get("source_waiting"))
         listed = next((v for v in info.get("volumes") or [] if isinstance(v, dict) and v.get("label") == volume), {})
         told, key = _journal_told(disk, listed), (disk, volume)
         if not listed and _AT_ALONE.fullmatch(volume) and key not in _journal_behind and key not in _journal_clean:
@@ -1693,9 +1693,14 @@ _images_cut: dict[str, bool] = {}  # disks whose image is not whole (image_incom
 _VOLUME_UNREAD = re.compile(r"\bnot readable yet: |\(APFS container, its volumes not listed: ")
 
 
-def _problems_listed(disk: str, volumes: Any) -> None:
+def _problems_listed(disk: str, volumes: Any, waiting: Any = None) -> None:
     """How many problems cdexp's volume list gives each volume, and which it could not read, remembered for cdexp_flagged; one with
-    none is forgotten."""
+    none is forgotten. So is one that a whole list no longer has (Codex's review of 91486079, Low: its flags stayed until the disk or
+    cdexp was gone): not where the list is no list, has an odd entry, or was given while the source did not answer (`waiting`)."""
+    if isinstance(volumes, list) and not waiting and all(isinstance(v, dict) and isinstance(v.get("label"), str) for v in volumes):
+        for memory in (_volume_problems, _volumes_unread):  # those that it has are set again below
+            for key in [k for k in memory if k[0] == disk]:
+                del memory[key]
     for v in volumes if isinstance(volumes, list) else ():
         if not isinstance(v, dict) or not isinstance(v.get("label"), str) or v["label"].endswith(REPLAYED_SUFFIX):
             continue
@@ -1719,7 +1724,7 @@ async def _index_problems(disk: str, volume: str) -> dict[str, Any]:
         info, _ = await client.get("disks", disk)
     except (CdexpApiError, CdexpStartError):
         return {}
-    _problems_listed(disk, info.get("volumes") if isinstance(info, dict) else None)
+    _problems_listed(disk, *((info.get("volumes"), info.get("source_waiting")) if isinstance(info, dict) else (None,)))
     return _problems_of(info, volume)
 
 
@@ -3308,7 +3313,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data = _blind_info(data)
     behind, unknown = [], []
     _views_listed(disk, data.get("volumes"))
-    _problems_listed(disk, data.get("volumes"))
+    _problems_listed(disk, data.get("volumes"), data.get("source_waiting"))
     views = {of: view for (name, of), view in _replayed_views.items() if name == disk}
     for v in data.get("volumes") or []:
         if isinstance(v, dict):
@@ -3339,6 +3344,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data.update(_mft_search_calls(disk, data.get("volumes")))
     if _incomplete_set(image):
         data["image_incomplete_note"] = IMAGE_INCOMPLETE_NOTE
+    elif _IMAGE_CUT_SHORT.search(image):
+        data["image_incomplete_note"] = IMAGE_CUT_SHORT_NOTE
     elif _ends_early(data):
         data["image_incomplete_note"] = IMAGE_ENDS_EARLY_NOTE
     if "image_incomplete_note" in data:
@@ -3459,6 +3466,12 @@ IMAGE_ENDS_EARLY_NOTE = ("the partition table has a partition that goes on past 
                          "the image is most likely not whole: a split set without its last parts, a copy that was cut short, or, less "
                          "often, a disk copied to a smaller one. What is not found here is not shown to be absent from the disk. Say so in "
                          "a report, and ask whether every part of the image is there")
+# cdexp's own words in the image line: a file inside an archive or image that could not be read whole, and (2982d3d6) a DMG without the
+# trailer at its end that tells where its disk lies.
+_IMAGE_CUT_SHORT = re.compile(r"\bcut short, (?:not the whole file: |most likely \(a copy that stopped\))")
+IMAGE_CUT_SHORT_NOTE = ("cdexp says that this image's file is cut short, or most likely so (image says how it can tell): what it lacks was not "
+                        "read, and nothing here tells of it. What is not found here is not shown to be absent from the disk. Say so in a "
+                        "report, and ask for the whole file")
 # cdexp 87906f26 and 7a159da9: a dynamic VHD whose end is cut off or damaged opens by the footer's copy at its start.
 VHD_BY_COPY = "opened as a VHD by the copy at byte 0"
 VHD_BY_COPY_NOTE = ("the end of this VHD file is cut off or damaged, so cdexp opened it by the copy of its footer at the "

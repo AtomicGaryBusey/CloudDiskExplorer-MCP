@@ -7247,3 +7247,10 @@ export roots) brought up to date.
   cdexp's next build names the missing part in its image line and in check-disk's summary ("... so X.003 and those after it can be missing"): in a blind
   examination that name is hidden, as the other parts' names are. Found before any build that has the words was named. `tests/test_1227_image_cut.py`, with real split,
   cut and GPT images, and tests/test_1225_blind_names.py; 16 mutants: 15 caught, and one was a check that nothing needed (removed).
+- **A volume that its disk no longer lists has no flag any more (Codex's review of 91486079, Low; 2026-12-27).** The counts behind `volume_problems` and `volumes_not_read` were changed only
+  for the volumes in cdexp's list, so one that a later list lacks kept its flags until cdexp or the disk was gone: too much warning, nothing hidden. Reproduced as reported
+  (a problem on volume 0, then an empty list). A whole list now sets all of that disk's; no list, one with an odd entry, or one given while the source does not answer
+  (`source_waiting`) takes none off. Two tests of the same day had the fault in them (a second list without volume 1) and were corrected. `tests/test_1227_volumes_not_read.py`.
+  **Also: cdexp's own words for a file cut short** (a file in an archive that ends inside it; and, from cdexp 2982d3d6, a DMG without the trailer at its end) give
+  `image_incomplete_note` and the flag `image_incomplete`, as the entry above does for a partition. `tests/test_1227_image_cut.py`. 14 mutants of the two: 11 caught, three after a
+  case was added; a check that nothing needed was removed.

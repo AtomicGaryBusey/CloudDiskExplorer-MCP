@@ -9,7 +9,7 @@ import uuid
 import zlib
 
 import pytest
-from conftest import CDEXP
+from conftest import CDEXP, CDEXP_SRC
 from test_1223_counts import _listed
 
 import clouddiskexplorer_mcp.server as srv
@@ -121,3 +121,34 @@ async def test_whole_disks_with_and_without_a_table_have_no_note(call, disk):
     if disk not in [d["name"] for d in (await call("cdexp_list_disks"))["disks"]]:
         pytest.skip(f"no disk {disk} here")
     assert "image_incomplete_note" not in await call("cdexp_disk_info", disk=disk)
+
+
+DMG = ("no DMG trailer at its end, and no file system in it, though it is named .dmg: cut short, most likely (a copy that stopped). Where "
+       "its disk lies was at the end, so the disk cannot be read")
+
+
+@pytest.mark.parametrize("image, note", [
+    (DMG, srv.IMAGE_CUT_SHORT_NOTE), ("raw; cut short, not the whole file: 5 of 9 bytes", srv.IMAGE_CUT_SHORT_NOTE),
+    ("raw; its last file is cut short, as the archive says", None), (None, None)])
+async def test_cdexps_own_words_for_a_file_cut_short(call, monkeypatch, image, note):
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "d"):
+            return {"name": "d", "size": 4096, "image": image, "volumes": []}, {}
+        return await real(*segments, **({"params": params} if params else {}))
+
+    monkeypatch.setattr(srv.client, "get", get)
+    assert (await call("cdexp_disk_info", disk="d")).get("image_incomplete_note") == note
+    assert bool(await _flags(call)) == bool(note)
+
+
+async def test_a_real_dmg_without_its_end(call, cdexp_env, tmp_path):
+    whole = (CDEXP_SRC / "tests" / "fixtures" / "dmg-hfs-zlib.dmg").read_bytes()
+    for name, data in (("dmgcut", whole[:60000]), ("dmgwhole", whole)):
+        (tmp_path / f"{name}.dmg").write_bytes(data)
+        subprocess.run([str(CDEXP), "add", name, str(tmp_path / f"{name}.dmg")], env=cdexp_env, check=True, capture_output=True)
+        info = await call("cdexp_disk_info", disk=name)
+        if name == "dmgcut" and "DMG trailer" not in str(info["image"]):
+            pytest.skip("this cdexp does not say that a DMG is cut short")
+        assert info.get("image_incomplete_note") == (srv.IMAGE_CUT_SHORT_NOTE if name == "dmgcut" else None)

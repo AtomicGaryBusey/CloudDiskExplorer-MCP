@@ -52,7 +52,7 @@ def test_what_counts(volume, unread):
 def test_one_read_later_has_no_flag():
     srv._problems_listed("d", [_volume(), _volume("1")])
     srv._problems_listed("d", None)
-    srv._problems_listed("d", [_volume(fs_type="ufs")])
+    srv._problems_listed("d", [_volume(fs_type="ufs"), _volume("1")])
     assert list(srv._volumes_unread) == [("d", "1")]
 
 
@@ -99,3 +99,72 @@ async def test_a_volume_that_cannot_be_read_is_flagged(call, damaged, seen_by):
             await call("cdexp_ls", disk=damaged, volume=whole, path="/")
     flags = [f for f in (await call("cdexp_flagged"))["flagged"] if f["flag"] == FLAG]
     assert flags == [{"flag": FLAG, "disk": damaged, "count": 1}]
+
+
+PROBLEM = {**_volume(), "problems": ["damaged"], "problem_count": 1}
+
+
+def _seen():
+    return [(f["flag"], f.get("volume"), f.get("count")) for f in srv._journal_flags()]
+
+
+BOTH = [("volume_problems", "0", 1), (FLAG, None, 1)]
+
+
+@pytest.mark.parametrize("later, kept", [
+    ([], False), ([_volume("1", "NTFS", "ntfs")], False),  # a whole list, without it
+    (None, True), ({}, True), ("0", True), (["odd"], True), ([{"description": WHY}], True), ([_volume(3)], True)])  # no list, or a malformed one
+def test_a_volume_that_a_later_list_does_not_have_keeps_no_flag(later, kept):
+    srv._problems_listed("d", [PROBLEM])
+    srv._problems_listed("e", [PROBLEM])
+    srv._problems_listed("d", later)
+    assert [k for k in srv._volume_problems if k[0] == "d"] == [k for k in srv._volumes_unread if k[0] == "d"] == ([("d", "0")] if kept else [])
+    assert ("e", "0") in srv._volume_problems and ("e", "0") in srv._volumes_unread
+
+
+def test_a_list_given_while_the_source_does_not_answer_takes_none_off():
+    srv._problems_listed("d", [PROBLEM])
+    srv._problems_listed("d", [], waiting={"seconds": 3})
+    assert _seen() == BOTH
+    srv._problems_listed("d", [])
+    assert _seen() == []
+
+
+async def test_flags_go_with_the_volume_in_the_disks_own_answer(call, monkeypatch):
+    _listed(monkeypatch, [])
+    real, lists = srv.client.get, [[PROBLEM], []]
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "d"):
+            return {"name": "d", "size": 4096, "volumes": lists.pop(0)}, {}
+        return await real(*segments, **({"params": params} if params else {}))
+
+    monkeypatch.setattr(srv.client, "get", get)
+    for flags in (["volume_problems", FLAG], []):
+        await call("cdexp_disk_info", disk="d")
+        assert [f["flag"] for f in (await call("cdexp_flagged"))["flagged"]] == flags
+
+
+@pytest.mark.parametrize("seen_by", [
+    lambda call: call("cdexp_disk_info", disk="d"), lambda call: srv._index_problems("d", "0"), lambda call: srv._journal_look("d", "0")])
+@pytest.mark.parametrize("waiting", [None, {"seconds": 3}])
+async def test_each_reader_of_the_list_says_whether_the_source_answered(call, monkeypatch, seen_by, waiting):
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        if segments == ("disks", "d"):
+            return {"name": "d", "size": 4096, "volumes": [], "source_waiting": waiting}, {}
+        return await real(*segments, **({"params": params} if params else {}))
+
+    await call("cdexp_server_info")  # cdexp's features are known
+    monkeypatch.setattr(srv.client, "get", get)
+    srv._problems_listed("d", [PROBLEM])
+    await seen_by(call)
+    assert _seen() == (BOTH if waiting else [])
+
+
+def test_a_restarted_cdexps_disk_keeps_none():
+    srv._problems_listed("d", [PROBLEM])
+    assert _seen() == BOTH
+    srv._forget_disk_facts("d")  # what a new generation's first answer for another disk of that name calls
+    assert _seen() == []
