@@ -14946,6 +14946,37 @@ def _lighter_programs(data: dict[str, Any], budget: int) -> None:
         data["program_commands_note"] = PROGRAM_COMMANDS_NOTE
 
 
+# Round r1229 (Linux, 3 of 3 runs): 14 of 29 users fit a page, each with a dozen fields that hold nothing. On a page that does
+# not fit, these go first, and the note says which held null and which an empty list, so that nothing is lost by it.
+EMPTY_FIELDS_NOTE = ("so that more fit this page, the users' and groups' fields that hold nothing were left out (password.X is a "
+                     "field of password). One of these that is missing from an entry was {said}, unless cdexp "
+                     "did not give it there")
+
+
+def _lighter_accounts(data: dict[str, Any], budget: int) -> None:
+    """Over budget, a Linux finding's users and groups without the fields that are null or [], and the note naming them."""
+    if _size(data) <= budget:
+        return
+    places: list[tuple[dict[str, Any], str, str]] = []  # the entry that holds the field, the field, its name in the note
+    for finding in data.get("found") or []:
+        if not isinstance(finding, dict) or finding.get("system") != "linux":
+            continue
+        for key in ("users", "groups"):
+            for entry in finding.get(key) if isinstance(finding.get(key), list) else []:
+                if isinstance(entry, dict):
+                    places += [(entry, k, k) for k in entry]
+                    if isinstance(entry.get("password"), dict):
+                        places += [(entry["password"], k, f"password.{k}") for k in entry["password"]]
+    nulls = {name for entry, k, name in places if entry[k] is None}
+    empties = {name for entry, k, name in places if entry[k] == []} - nulls  # one that is both: only its nulls go
+    for entry, k, name in places:
+        if entry[k] is None or (entry[k] == [] and name in empties):
+            del entry[k]
+    said = [f"{what} ({', '.join(sorted(names))})" for what, names in (("null", nulls), ("an empty list", empties)) if names]
+    if said:
+        data["empty_fields_note"] = EMPTY_FIELDS_NOTE.format(said=" or ".join(said))
+
+
 # cdexp f4384b0b (registry-clock-corrected): usb, accounts, network and system judge each time of a finding by the rules of
 # clock-changes' check_times. Each finding's clock_times is a list beside the recorded times, which stay as they are. Its notes
 # are long and mostly the same: each is given once, on the first entry that has it.
@@ -15136,6 +15167,7 @@ async def cdexp_accounts(
         _note_sudo_accounts(disk, volume, data)
         if section is not None:
             _one_section(data, section, offset)
+        _lighter_accounts(data, PAGE_BUDGET - 2000)
 
     out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, get_args(AccountsSection),
                                   oversized={"linux": LINUX_OVERSIZED_NOTE}, before_trim=before_trim,
