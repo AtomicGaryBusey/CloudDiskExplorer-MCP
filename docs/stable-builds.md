@@ -100,7 +100,7 @@ Since mcp-stable-20261226c (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at ebbf119, cdexp pinned at 1a1f6942, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,823 passed, 0 failed, 88 skipped (exit 0) | 4 min 11 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,788 passed, 0 failed, 123 skipped (each part exit 0; the same skips as the pair before) | 8 min 52 s |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX) | 2 | 11,817 passed, 0 failed, 94 skipped (exit 0; the same skips as the pair before) | 25 min 38 s |
 | Linux ARM64 (ZGX) | 2 | 11,816 passed, 0 failed, 95 skipped (exit 0; the same skips as the pair before) | 15 min 54 s |
 
 cdexp's own whole runs: 8,972 passed, 0 failed on this Mac, sweep 942 of 942; 9,008 passed, 0 failed, 147 skipped on Windows x64.
@@ -115,6 +115,7 @@ Deployed on this Mac (23:49 PST): both tags good; no package changes; this sessi
 server_info gave cdexp 1a1f6942 (dirty false) and mcp_server {tag mcp-stable-20261226d, commit ebbf119, dirty false}, carving off, no export root. To go back: mcp-stable-20261226c with stable-20261226c, which has the journal fault too.
 Windows 11 x64 (the laptop, reported just after): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through the deployed server, in a check with an export folder of its own, had the expected SHA-256.
 Linux ARM64 (ZGX, reported on 2026-12-27): both tags good; no dependency changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the same pair, both dirty false; an export of 2 files verified. cdexp's own whole run there: 9,026 passed, 0 failed, sweep 942 of 942.
+Windows 11 ARM64 (RTX, 03:03 PST on 2026-12-27): both tags good; doctor exit 0 (21 ok, 2 missing, 0 warnings, 3 not on this platform); server_info gave the same pair, both dirty false; an index built again gave the same 1,443 names; one export verified. cdexp's own whole run there: 9,012 passed, 0 failed, 135 skipped, sweep 942 of 942. Not tried by hand there: a real damaged disc, and a real ISO image made on a Mac.
 
 ### mcp-stable-20261226c: fe9eb3c (named 2026-12-26, tag object 3eca5b53)
 
