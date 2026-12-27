@@ -32855,6 +32855,9 @@ WHERE_KEYS_ABSENT_NOTE = ("where_keys_absent: no row read has these COLUMN.KEY n
 WHERE_ABSENT_NOTE = ("an eq or in test of where_absent_columns matched no row read, and none of its text values is in "
                      "any of that column's cells read, whole or inside, ignoring case: a plain string or an any test of "
                      "them would match nothing there either. The text may be in another column, or written otherwise")
+WHERE_SECONDS_NOTE = ("where_same_second: for each eq or in column given a time to the second, how many of its cells read are in "
+                      "that second with a fraction after it: eq and in compare whole values, so none of these matched. For "
+                      "every time in that second give the column gte and lte with it: {\"gte\": T, \"lte\": T}")
 # Round 33, item 2: contains and not_contains on a text cell look for the text inside it (they compared the whole
 # text, and round 23's and round 25's notes explained that after the fact); the notes on it are gone with it.
 WHERE_CONTAINS_ALL_NOTE = ("no row matched, and where_contains_all_columns were given contains with several values: "
@@ -32961,6 +32964,12 @@ class _Matched:
         # whether one of its text values was found inside a cell (case ignored): eq and in compare whole values.
         self.whole = {k: t for k, t in where.items() if isinstance(t, WhereTest) and (t.eq is not None or t.in_)}
         self.whole_hit: set[str] = set()
+        # 2026-12-26: eq 10:15:33Z does not match 10:15:33.25Z, and was said to be in no cell. The seconds each eq or in
+        # column was given without a fraction, and its cells read that are in one of them with a fraction.
+        self.seconds = {k: found for k, t in self.whole.items() if (found := {
+            v[:19] for v in ([t.eq] if t.eq is not None else t.in_ or [])
+            if isinstance(v, str) and "." not in v and _DISTINCT_TIME.fullmatch(v)})}
+        self.same_second: dict[str, int] = {}
         self.inside: dict[str, list[str]] = {}  # column -> the eq or in values found inside its cells, in order found
         # Round r1112, item 3: {"kind": {"in": ["cron_job"]}} matched 0 of 161 rows, which said "cron job". The text
         # values of each eq or in column among the rows read, while there are at most VALUES_SEEN_MAX (None past it).
@@ -33038,6 +33047,10 @@ class _Matched:
         for key in self.texted - self.list_cells:
             if isinstance(self._get(row, key), list):
                 self.list_cells.add(key)
+        for key, seconds in self.seconds.items():
+            cell = self._get(row, key)
+            if isinstance(cell, str) and cell[:19] in seconds and "." in cell and _DISTINCT_TIME.fullmatch(cell):
+                self.same_second[key] = self.same_second.get(key, 0) + 1
         for key, test in self.whole.items():
             if key in self.whole_hit:
                 continue
@@ -33195,7 +33208,10 @@ class _Matched:
             out["where_note"] = WHERE_WHOLE_NOTE
         # Round 24: {"from": {"in": ["whoknowsme", "Mr Evil"]}} with count_only gave a bare matched 0. No value of it
         # was in any cell, whole or inside: say so, so that 0 is read as absent, not as a whole-value miss.
-        absent = sorted(k for k, found in self.inside.items() if not found and k not in self.whole_hit
+        if self.same_second:
+            out["where_same_second"] = dict(sorted(self.same_second.items()))
+            out["where_same_second_note"] = WHERE_SECONDS_NOTE
+        absent = sorted(k for k, found in self.inside.items() if not found and k not in self.whole_hit | self.same_second.keys()
                         and any(isinstance(v, str) for v in ([self.whole[k].eq] if self.whole[k].eq is not None else self.whole[k].in_ or [])))
         if absent:
             out["where_absent_columns"] = absent

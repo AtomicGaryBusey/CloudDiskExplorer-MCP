@@ -6003,7 +6003,7 @@ export roots) brought up to date.
     their fractions are; distinct's first_time and last_time and where_range_seen too. A bound without a fraction: gte and gt start
     at that instant, lt ends at it, and lte takes in the whole second, so that a time copied to the second keeps its event (the
     help says so). Any other form, a date alone and an offset included, still compares as text. 14 mutants, all killed, one after
-    its test. Not done: eq of a time to the second against one with a fraction is still a whole-value test.
+    its test. Not done: eq of a time to the second against one with a fraction is still a whole-value test (it is said since 2026-12-26, at the end).
   - (2) An 8-digit hash such as 52E41234 was read as a number with an exponent: infinity, and equal to every other such hash; 0E...
     were all 0, and version 1.10 equalled 1.1. No exponent is read from a text now (`_NUMBER`), and two texts are equal only as
     text (`_equal`). A number and a decimal text still compare as numbers. Range tests still order two decimal texts as numbers
@@ -6862,7 +6862,7 @@ export roots) brought up to date.
 - **The evaluation round on mcp-stable-20261224d (r1227, 2026-12-24).** Three sets of six cases: 26 of 26 asked rows in every set (25.67 the round before); unasked rows 2.0 of 4 (3.17). First fix from it: two agents tested a column of words (search-index's
   on_volume, "live") with {"not_in": [true]}, which left nothing out and said nothing. where_bool_not_columns now names such a column, and where_values_seen gives its words, there and where an eq or in of true or false matched nothing
   (in was silent too). Tests: tests/test_1227_round.py (11 mutants; one showed a condition that did nothing, removed; the others caught). Not done, from the same round (count_only with recovered, and typed_installs cut inside a name, were built the same day: below): owners does not
-  offer recovered (cdexp_owner does since 2026-12-26); cdexp_flagged counts a run on @replayed apart from its base volume; browser-history's state fills a page unasked; by_folder is one level deep.
+  offer recovered (cdexp_owner does since 2026-12-26); cdexp_flagged counts a run on @replayed apart from its base volume (with ran_on_other_view, which names the other one); browser-history's state fills a page unasked; by_folder is one level deep.
 - **cdexp_system's package lists are cut between packages (2026-12-24, r1227, all three Linux runs).** typed_installs' packages were cut in the middle of the text, which joined the start of one package to the end of another ("build-essent[...cut]ux-libc-dev
   3.13.0"), so a version could be read on the wrong package. A long list now gives whole packages, those that the command names first, and packages_left_out counts the rest. Tests: tests/test_1227_round.py (11 mutants, all caught, one after
   a case was added). Also a test that a journal's wipe_renames of null, which cdexp will give where nothing was renamed, makes no flag.
@@ -7133,3 +7133,8 @@ export roots) brought up to date.
 - **A listing of deleted UDF folders says when each got its name (2026-12-26).** `udf_folder_names` gave earlier names without
   their times; it now carries cdexp's `renamed` words, whole or (past 600 characters) as a pointer to the job's row, since
   a doubt about the order stands at their end. Tests: the same file; 5 mutants, all caught.
+- **where: a time to the second that is there with a fraction is no longer called absent (2026-12-26, a "Not done" of 2026-12-23).**
+  {"eq": "10:15:33Z"} does not match 10:15:33.25Z, and where_absent_columns then said that the time is in no cell, which can be read
+  as "no event". eq and in still compare whole values; `where_same_second` now counts the cells read in that second, also
+  beside rows that matched, and its note gives the gte and lte that finds them. `tests/test_1226_same_second.py`; 11 mutants, 10
+  caught; the other writes the same check another way.
