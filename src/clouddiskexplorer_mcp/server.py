@@ -2978,15 +2978,38 @@ def _scrub_decoded(value: Any, scrub: Callable[[str], str]) -> Any:
     return value
 
 
+@contextlib.asynccontextmanager
+async def _learn_limit() -> AsyncIterator[None]:
+    """LEARN_SECONDS for cdexp's answer, its start not counted: that has a limit of its own (process.STARTUP_SECONDS).
+    Round r1230: six cdexp started at once took more than 5 s each, and the first call of four examinations was refused."""
+    loop, server = asyncio.get_running_loop(), client.server
+    seen = server.generation
+
+    def look() -> None:
+        nonlocal seen, timer
+        if server.starting or server.generation != seen:  # starting, or started since: its answer gets the whole time
+            seen, timer = server.generation, loop.call_later(LEARN_SECONDS, look)
+        else:
+            limit.reschedule(loop.time())
+
+    async with asyncio.timeout(None) as limit:
+        timer = loop.call_later(LEARN_SECONDS, look)
+        try:
+            yield
+        finally:
+            timer.cancel()
+
+
 async def _learn_sources(force: bool = False) -> None:
-    """Under CDEXP_MCP_HIDE_SOURCES, cdexp's description of every disk, for _scrub, within LEARN_SECONDS. Where they cannot
+    """Under CDEXP_MCP_HIDE_SOURCES, cdexp's description of every disk, for _scrub, within _learn_limit. Where they cannot
     be read, _sources_unread says so until they are: what to hide is not known then, so the scrub hides every text
     (_check_sources), and cdexp_errors refuses what would show a disk's or a job's."""
     global _saved_sources, _sources_unread
     if not _hide_sources() or (_saved_sources is not None and not force and not _sources_unread):
         return
     try:
-        disks, _ = await asyncio.wait_for(client.get("disks"), LEARN_SECONDS)
+        async with _learn_limit():
+            disks, _ = await client.get("disks")
     except CdexpStartError:
         _sources_unread = "not started"  # the call itself says why
         return

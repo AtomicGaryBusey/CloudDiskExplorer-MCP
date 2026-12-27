@@ -101,6 +101,7 @@ class CdexpServer:
         self.generation = 0
         self.numbers: Callable[[], tuple[int, int]] | None = None  # reserves a block of generations: (start, end)
         self.last_generation: int | None = None  # the end of the block: the numbers past it can be another server's
+        self.starting = False  # a cdexp gui is being started, by another thread's call of connection()
         self.closing = False  # set as the MCP server ends: no cdexp gui is started from then on
 
     def __repr__(self) -> str:
@@ -122,7 +123,11 @@ class CdexpServer:
             if not self.running:
                 if self.closing:
                     raise CdexpStartError(STOPPING)
-                self._start()
+                self.starting = True
+                try:
+                    self._start()
+                finally:
+                    self.starting = False
             return self._base_url, self._token, self.generation
 
     def _start(self) -> None:
