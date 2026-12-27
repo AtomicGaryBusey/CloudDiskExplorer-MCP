@@ -100,8 +100,8 @@ Since mcp-stable-20261226d (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 611af50, cdexp pinned at 00a50b40, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,878 passed, 0 failed, 88 skipped (exit 0) | 5 min 0 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,843 passed, 0 failed, 123 skipped (the same skips as the pair before) | 9 min 6 s |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
-| Linux ARM64 (ZGX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX) | 2 | 11,872 passed, 0 failed, 94 skipped; cdexp's own run (pending) | 23 min 12 s |
+| Linux ARM64 (ZGX) | 2 | 11,871 passed, 0 failed, 95 skipped | 15 min 59 s |
 
 cdexp's own whole runs: 9,063 passed, 0 failed on this Mac, sweep 942 of 942; 9,099 passed, 0 failed, 147 skipped on Windows x64.
 
