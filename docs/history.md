@@ -7172,3 +7172,8 @@ export roots) brought up to date.
   bring recovery (a deleted document's bytes can be another file's). Read in the same friction logs, no change: "the summary is sent
   again on every page" (measured: about 870 characters on each later page), and cdexp_export_results refusing a diff (cdexp gives it csv since;
   all 12 later calls worked). Not done: leaving one column out of max_cell_chars. `tests/test_1226_doc_meta_why.py`; 7 mutants, all caught.
+- **cdexp_accounts counts the sudo rules that match no account (round r1230, 2026-12-26).** `sudo_rules: 3` stood beside two rules under the
+  users of the Linux case, and the third read as missing: cdexp counts every rule of the sudoers files, and one can name a group with no member. Each
+  Linux finding with such rules has `sudo_rules_unmatched` now, counted over all its users before the page is cut, with a note of what
+  they can be and where to read them; none where cdexp stopped matching rules. Not done: the rules themselves (cdexp gives their
+  number alone). `tests/test_1230_sudo_rules.py`; 10 mutants, all caught (one after its case was made able to fail).

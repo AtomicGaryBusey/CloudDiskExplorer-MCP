@@ -15216,6 +15216,29 @@ def _rest_calls(tool: str, sections: tuple[str, ...], data: dict[str, Any], disk
     return calls
 
 
+# Round r1230 (Linux r3): "sudo_rules: 3" beside two rules under the users read as one missing: a stock sudoers names a group
+# that has no member here. cdexp keeps one rule a line (linuxusers.parse_sudoers), so file and line tell two apart.
+SUDO_NOT_MATCHED = "sudo rules not matched"  # the start of cdexp's note on an account whose rules it stopped matching
+SUDO_UNMATCHED_NOTE = ("sudo_rules_unmatched counts the rules of the sudoers files that cdexp matched to no account it lists, so they "
+                       "are in sudo_rules and under no user: a group without a member here, an account that is not in /etc/passwd "
+                       "(removed, or a directory's), a netgroup. cdexp_read_file on the files in sudoers shows them")
+
+
+def _sudo_unmatched(data: dict[str, Any]) -> bool:
+    """Put sudo_rules_unmatched in each Linux finding that has any; whether one has."""
+    said = False
+    for finding in data.get("found") or []:
+        users, total = finding.get("users"), finding.get("sudo_rules")
+        if not isinstance(users, list) or type(total) is not int or not all(isinstance(u, dict) for u in users) or any(
+                str(note).startswith(SUDO_NOT_MATCHED) for user in users for note in user.get("notes") or []):
+            continue  # not known
+        left = total - len({(rule.get("file"), rule.get("line")) for user in users for rule in user.get("sudo") or []})
+        if left > 0:
+            finding["sudo_rules_unmatched"] = left
+            said = True
+    return said
+
+
 @mcp.tool(annotations=READ)
 @cdexp_errors
 async def cdexp_accounts(
@@ -15251,6 +15274,8 @@ async def cdexp_accounts(
 
     def before_trim(data: dict[str, Any]) -> None:
         _note_sudo_accounts(disk, volume, data)
+        if _sudo_unmatched(data):
+            data["sudo_rules_unmatched_note"] = SUDO_UNMATCHED_NOTE
         if section is not None:
             _one_section(data, section, offset)
         _lighter_accounts(data, PAGE_BUDGET - 2000)
