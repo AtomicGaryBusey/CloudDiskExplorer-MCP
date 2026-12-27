@@ -7281,3 +7281,10 @@ export roots) brought up to date.
   asks for the disk once (`_image_look`): at most 10 s, never the reason it fails, not after a read that stalled or was cut off, not of a cdexp before
   index-problems, and not counted in the search's pace. `tests/test_1227_image_cut.py`; 13 mutants, all caught. Still not: reading, hashing or exporting ranges of the whole disk
   (no volume given), which conclude no absence.
+- **The same against a cdexp that really waits (asked by Codex in its review of a81b22e3; test only, 2026-12-27).** `tests/test_1227_waiting_for_real.py`: a real ext4 image on a web source that turns to 503 while a
+  search reads it, so cdexp answers with its cached list and `source_waiting`. Through all three readers the three flags stay while it waits, and go once the source answers.
+  `journal_not_replayed` is cdexp's own true and false (two images) and no field (not indexed). A real one was never seen to change its mind of a volume, so the tests put the
+  flags there themselves. With c3b322c0's loop the test fails: that fault did show with a real answer of cdexp's, not only with made-up ones. 7 mutants, all caught. A
+  null verdict and lists with odd entries stay made up.
+- **Corrected (2026-12-27):** cdexp 8ce18221 gives `missing_bytes` for QNX6 and UDF too, except write-once UDF discs; QNX4 and JFFS2 still have none. Not done yet: a partition made smaller than its file system
+  (offset + size + missing_bytes within the disk) also sets `image_incomplete`, whose words are too strong for it; the note names that cause.
