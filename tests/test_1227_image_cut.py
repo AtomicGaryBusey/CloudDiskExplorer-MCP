@@ -214,3 +214,11 @@ async def test_a_real_file_system_with_no_table_cut_short(call, cdexp_env, tmp_p
     info = await call("cdexp_disk_info", disk=name)
     assert info.get("image_incomplete_note") == (srv.IMAGE_MISSING_BYTES_NOTE if kept < 1 else None), info
     assert await _flags(call) == ([{"flag": "image_incomplete", "disk": name}] if kept < 1 else [])
+
+
+@pytest.mark.parametrize("volumes, kept", [
+    ([{"label": "0"}], False), ([], False), ([{"label": "0"}, "odd"], True), ([{"label": 1}], True), (None, True), ("odd", True)])
+def test_a_list_that_is_not_whole_takes_the_flag_off_no_disk(volumes, kept):
+    srv._image_cut("d", {"image": "raw", "volumes": [{"label": "0", "missing_bytes": 512}]})
+    srv._image_cut("d", {"image": "raw", "volumes": volumes})
+    assert srv._images_cut == ({"d": True} if kept else {})

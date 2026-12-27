@@ -163,6 +163,28 @@ async def test_each_reader_of_the_list_says_whether_the_source_answered(call, mo
     assert _seen() == (BOTH if waiting else [])
 
 
+HEALTHY = {"label": "0", "problems": [], "fs_type": "ntfs", "description": "NTFS"}
+
+
+@pytest.mark.parametrize("volumes, waiting", [
+    ([HEALTHY], {"seconds": 3}), ([HEALTHY, "odd"], None), (["odd", HEALTHY], None), ([HEALTHY, {"label": 1}], None), ([HEALTHY, {}], None)])
+def test_an_answer_that_is_not_whole_takes_nothing_off_the_same_volume(volumes, waiting):
+    """Codex's review of c3b322c0: only the first clearing was guarded, not the rows after it."""
+    srv._problems_listed("d", [PROBLEM])
+    before = dict(srv._volume_problems), dict(srv._volumes_unread)
+    srv._problems_listed("d", volumes, waiting)
+    assert (srv._volume_problems, srv._volumes_unread) == before and _seen() == BOTH
+    srv._problems_listed("d", [HEALTHY])  # a whole one does
+    assert _seen() == []
+
+
+@pytest.mark.parametrize("waiting, count", [({"seconds": 3}, 5), (None, 2)])
+def test_what_an_answer_that_is_not_whole_says_is_added(waiting, count):
+    srv._problems_listed("d", [{"label": "0", "problem_count": 5}])
+    srv._problems_listed("d", [{"label": "0", "problem_count": 2}, {"label": "1", "problem_count": 3}], waiting)
+    assert srv._volume_problems == {("d", "0"): count, ("d", "1"): 3}
+
+
 def test_a_restarted_cdexps_disk_keeps_none():
     srv._problems_listed("d", [PROBLEM])
     assert _seen() == BOTH

@@ -7267,3 +7267,8 @@ export roots) brought up to date.
   number above 2^53, which a damaged superblock can claim, comes as text and counts. The note names the other cause too, a partition made smaller than its file system.
   cdexp gives none for UDF, QNX and JFFS2: a cut image of one of those alone still passes for whole. `tests/test_1227_image_cut.py`, with real UFS, FAT12 and NTFS images cut to three
   quarters; 7 mutants, all caught.
+- **An answer that is not whole takes no volume's flag off (Codex's review of c3b322c0; 2026-12-27).** c3b322c0 guarded only the clearing of the disk's flags at the start. The loop over the rows after it still
+  removed `volume_problems` and `volumes_not_read` of a volume that looked healthy in a list with an odd entry, or in one given while the source did not answer: a warning
+  gone too early. Reproduced as reported (Codex had it from the source; no real cdexp was seen to answer so). Now only a whole list (`_whole_list`) takes anything off. Codex offered
+  changing nothing for any other list; here such a list still adds what it reports, and never lowers a count, as a problem that is told should not be dropped. `image_incomplete` had
+  the same fault with an odd list, and goes by the same check. `tests/test_1227_volumes_not_read.py`, `tests/test_1227_image_cut.py`: 10 cases failed before; 14 mutants, all caught.

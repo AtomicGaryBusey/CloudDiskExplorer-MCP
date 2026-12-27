@@ -1694,29 +1694,33 @@ _images_cut: dict[str, bool] = {}  # disks whose image is not whole (_image_cut)
 _VOLUME_UNREAD = re.compile(r"\bnot readable yet: |\(APFS container, its volumes not listed: ")
 
 
+def _whole_list(volumes: Any, waiting: Any) -> bool:
+    """Whether an answer's volume list can take a warning away: a list, each entry with its label, given while the disk's
+    source answered."""
+    return (isinstance(volumes, list) and not waiting
+            and all(isinstance(v, dict) and isinstance(v.get("label"), str) for v in volumes))
+
+
 def _problems_listed(disk: str, volumes: Any, waiting: Any = None) -> None:
-    """How many problems cdexp's volume list gives each volume, and which it could not read, remembered for cdexp_flagged; one with
-    none is forgotten. So is one that a whole list no longer has (Codex's review of 91486079, Low: its flags stayed until the disk or
-    cdexp was gone): not where the list is no list, has an odd entry, or was given while the source did not answer (`waiting`)."""
-    if isinstance(volumes, list) and not waiting and all(isinstance(v, dict) and isinstance(v.get("label"), str) for v in volumes):
+    """How many problems cdexp's volume list gives each volume, and which it could not read, remembered for cdexp_flagged. A whole
+    list (_whole_list) sets all of the disk's: one with none, or no longer listed, is forgotten (Codex's review of 91486079, Low).
+    Any other only adds: it takes nothing off, of a volume that it has either (Codex's review of c3b322c0)."""
+    if _whole_list(volumes, waiting):
         for memory in (_volume_problems, _volumes_unread):  # those that it has are set again below
             for key in [k for k in memory if k[0] == disk]:
                 del memory[key]
     for v in volumes if isinstance(volumes, list) else ():
         if not isinstance(v, dict) or not isinstance(v.get("label"), str) or v["label"].endswith(REPLAYED_SUFFIX):
             continue
+        key = (disk, v["label"])
         said = v["problems"] if isinstance(v.get("problems"), list) else []
         journal = sum(1 for p in said if isinstance(p, str) and _JOURNAL_SAID.match(p))
         count = max(_count(v.get("problem_count")) or 0, len(said)) - journal
         if count > 0:
-            _volume_problems[disk, v["label"]] = count
-        else:
-            _volume_problems.pop((disk, v["label"]), None)
+            _volume_problems[key] = max(count, _volume_problems.get(key, 0))
         said = v.get("description")
         if v.get("fs_type") is None and isinstance(said, str) and _VOLUME_UNREAD.search(said):
-            _volumes_unread[disk, v["label"]] = True
-        else:
-            _volumes_unread.pop((disk, v["label"]), None)
+            _volumes_unread[key] = True
 
 
 async def _index_problems(disk: str, volume: str) -> dict[str, Any]:
@@ -3248,7 +3252,7 @@ def _missing_bytes(info: dict[str, Any]) -> bool:
 
 def _image_cut(disk: str, info: Any) -> str | None:
     """Why the disk's image is not whole, or most likely not, by cdexp's own answer for it (its image line as cdexp gives it);
-    remembered for cdexp_flagged. An answer given while the source does not answer takes nothing off."""
+    remembered for cdexp_flagged. Only an answer with a whole list (_whole_list) takes it off."""
     if not isinstance(info, dict):
         return None
     image = info.get("image") if isinstance(info.get("image"), str) else ""
@@ -3256,7 +3260,7 @@ def _image_cut(disk: str, info: Any) -> str | None:
             else IMAGE_ENDS_EARLY_NOTE if _ends_early(info) else IMAGE_MISSING_BYTES_NOTE if _missing_bytes(info) else None)
     if note:
         _images_cut[disk] = True
-    elif not info.get("source_waiting"):
+    elif _whole_list(info.get("volumes"), info.get("source_waiting")):
         _images_cut.pop(disk, None)
     return note
 
