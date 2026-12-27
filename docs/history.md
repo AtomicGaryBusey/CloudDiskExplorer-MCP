@@ -7272,3 +7272,7 @@ export roots) brought up to date.
   gone too early. Reproduced as reported (Codex had it from the source; no real cdexp was seen to answer so). Now only a whole list (`_whole_list`) takes anything off. Codex offered
   changing nothing for any other list; here such a list still adds what it reports, and never lowers a count, as a problem that is told should not be dropped. `image_incomplete` had
   the same fault with an odd list, and goes by the same check. `tests/test_1227_volumes_not_read.py`, `tests/test_1227_image_cut.py`: 10 cases failed before; 14 mutants, all caught.
+- **Not built, decided: a list's `journal_not_replayed: false` still clears the journal warning, whether or not the source answers (2026-12-27).** cdexp's session checked its code: the list gives what the finished index
+  recorded when it read the journal; an index whose source did not answer is not kept, a damaged journal gives null, and an unread one no field (`_journal_told` takes no absent field for
+  false). So a false is never a failed read. What is left: the value is as old as the index, and cdexp_volume_info reads the volume now, so on the disk of a running machine a
+  list read after it can clear a newer warning. An image or a snapshot does not change, and there the two agree. To be looked at again if live disks are examined.
