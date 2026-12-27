@@ -680,7 +680,7 @@ async def test_into_images_is_offered_where_a_side_holds_images(monkeypatch):
     monkeypatch.setattr(srv, "_images_sized", sized)
     options = {"other_disk": "b", "other_volume": "2", "root_a": "/vm"}
     out = await srv._into_images_offer("a", "1", options)
-    assert out["into_images_note"] == srv.INTO_IMAGES_NOTE.format(n=1)
+    assert out["into_images_note"] == srv.INTO_IMAGES_NOTE.format(n=1) + srv.INTO_IMAGES_CHANGED  # tests/test_ad1a27c1.py
     assert out["into_images_call"]["arguments"]["options"] == {**options, "into_images": True}
     assert seen == [("a", "1", "/vm"), ("b", "2", None)]
 

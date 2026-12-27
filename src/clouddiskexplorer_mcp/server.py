@@ -19908,9 +19908,9 @@ _help_more("diff", (  # cdexp 164023eb
 _help_more("diff", (  # cdexp c8d81e8a (round r1229: "modified" rows inside a VM image rested on size and time alone)
     "hash_changed: true (feature diff-hash-changed, cdexp c8d81e8a+, refused without it, and with hash): hashes only the files whose "
     "entries differ already with the same size, and moved ones, inside images too with into_images. Far less to read than "
-    "hash, but a file whose contents alone changed is not listed, and no move is matched by contents. A changed image is then not hashed "
+    "hash, but a file whose contents alone changed is not listed, and no move is matched by contents. A changed image of the same size is then not hashed "
     "itself: its hash cell begins \"not hashed: an image\" and says whether its largest file system was compared inside or not "
-    "even that. Its cost is asked for as hash's is (a confirm_cost or a fetch_limit where a side is remote)."))
+    "even that (one whose size changed says \"sizes differ\", as any file). Its cost is asked for as hash's is (a confirm_cost or a fetch_limit where a side is remote)."))
 _help_more("diff", (  # cdexp 35d3314b
     "fetch_limit: bytes, 0 or more (feature diff-fetch-limit, cdexp 35d3314b+, refused without it): the diff ends before it asks its remote "
     "sources for more than that, each try of each request counted (0: only what the cache holds already). With one of at most 4 GiB a "
@@ -21005,8 +21005,11 @@ INTO_IMAGES_NOTE = ("into_images_note: {n} disk image file(s) lie under this dif
 INTO_IMAGES_UNHASHED = ("; hashed inside the images it would be refused for its cost, so the call leaves hash and "
                         "hash_max_size out (sizes and times still compare): hash the changed files it lists with "
                         "cdexp_hash_files")
-INTO_IMAGES_CHANGED = (", or add hash_changed: true and a fetch_limit (bytes) to the call: it hashes the changed files inside "
-                       "the images too, and ends before it fetches more than the limit")
+# Tried on round r1229's USB case (2026-12-26): both sides and the VM inside them in under 90 s, about 260 MB fetched, 161 files hashed.
+INTO_IMAGES_LIMIT = 1 << 30
+INTO_IMAGES_CHANGED = (". into_images_hashed_call does both: it also hashes the files whose entries differ already with the same size, inside the images too "
+                       "(hash_changed), so that a modified row says whether the contents differ. It ends before it fetches more than its fetch_limit "
+                       "(bytes): one stopped so is not whole")
 
 
 def _hashes(options: dict[str, Any]) -> bool:
@@ -21041,10 +21044,15 @@ async def _into_images_offer(disk: str, volume: str, options: dict[str, Any]) ->
     if refused:
         wider = {k: v for k, v in wider.items() if k not in ("hash", "hash_changed", "hash_max_size")}
         note += INTO_IMAGES_UNHASHED
-        if await _declared(DIFF_HASH_CHANGED_FEATURE) and await _declared(DIFF_FETCH_LIMIT_FEATURE):
-            note += INTO_IMAGES_CHANGED
-    return {"into_images_note": note, "into_images_call": {
-        "tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "diff", "options": wider}}}
+    def offered(asked: dict[str, Any]) -> dict[str, Any]:
+        return {"tool": "cdexp_run_analysis", "arguments": {"disk": disk, "volume": volume, "kind": "diff", "options": asked}}
+
+    calls = {"into_images_call": offered(wider)}
+    if not _hashes(wider) and await _declared(DIFF_HASH_CHANGED_FEATURE) and await _declared(DIFF_FETCH_LIMIT_FEATURE):
+        note += INTO_IMAGES_CHANGED
+        cap = {k: options[k] for k in ("hash_max_size",) if options.get(k) is not None}
+        calls["into_images_hashed_call"] = offered({**wider, **cap, "hash_changed": True, FETCH_LIMIT: INTO_IMAGES_LIMIT})
+    return {"into_images_note": note, **calls}
 
 
 # cdexp 164023eb (diff-hash-estimate): this gate counts every file of both sides, where a hashed diff reads only the files

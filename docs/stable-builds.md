@@ -100,7 +100,7 @@ Since mcp-stable-20261226 (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 0dbc224, cdexp pinned at 3c6d4728, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,612 passed, 0 failed, 88 skipped (exit 0) | 6 min 26 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,577 passed, 0 failed, 123 skipped (each part exit 0; the same skips as the pair before) | 10 min 32 s |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX) | 2 | 11,606 passed, 0 failed, 94 skipped (exit 0; the same skips as the pair before) | 21 min 59 s |
 | Linux ARM64 (ZGX) | 2 | 11,605 passed, 0 failed, 95 skipped (exit 0; the same skips as the pair before) | 15 min 39 s |
 
 Deployed on this Mac (13:01 PST): both tags good; no Google Cloud reader among the saved sources; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
@@ -108,6 +108,7 @@ server_info gave cdexp 3c6d4728 (dirty false) and mcp_server {tag mcp-stable-202
 Windows 11 x64 (the laptop, reported the same day): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; an export through the deployed server had the expected SHA-256.
 Its search of the user folder and the drives D:, E: and F: found 777 cdexp-manifest.csv files, 3 of them carves' (all its own tests'), none with "source http" (11 folders could not be listed).
 Linux ARM64 (ZGX, reported the same day): both tags good; no dependency changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the same pair, both dirty false; the export check verified 2 of 2 files. cdexp's own whole run there: 8,960 passed, 0 failed; sweep 938 of 938.
+Windows 11 ARM64 (RTX, reported the same day): both tags good, checked again just before the swap; doctor exit 0 (21 ok, 2 missing, 0 warnings, 3 not on this platform); server_info gave the same pair, both dirty false; an index built again gave the same 1,443 names; one export verified. cdexp's own whole run there: 8,946 passed, 0 failed, 135 skipped. Not tried by hand there: a carve, and a hashed diff with fetch_limit.
 
 **Known fault, found after it: `cdexp gcp open` starts the reader VM with the evidence attached** (reported by cdexp's session; so of every earlier cdexp too). Evidence made from the same public image as the reader could start in place of the reader's own system. It is the likely cause of a failed test on Google Cloud, not a shown one.
 The evidence is attached read-only and is not changed, but a system made to do so could run on the reader, with the reader's token, in the project's network. AWS and Azure are not affected. Until a pair with cdexp 8fe761ed and 5ee9e0a0 (a running reader proves its key again before it gets another disk; readers started by this build or an earlier one are refused): no `cdexp gcp open` of a snapshot whose system is not trusted.

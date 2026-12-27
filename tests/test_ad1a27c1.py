@@ -100,9 +100,7 @@ async def test_an_older_cdexp_is_not_sent_it(call, monkeypatch):
                    options={"other_disk": "ntfs", "other_volume": "0", "hash_changed": True})
 
 
-@pytest.mark.parametrize("asked", ["hash", "hash_changed"])
-@pytest.mark.parametrize("lacking", [(), (CHANGED,), (srv.DIFF_FETCH_LIMIT_FEATURE,)])
-async def test_the_offer_inside_images_names_hash_changed_with_a_limit(monkeypatch, asked, lacking):
+def _images(monkeypatch, refusal, lacking=()):
     async def declared(feature):
         return feature not in lacking
 
@@ -110,14 +108,43 @@ async def test_the_offer_inside_images_names_hash_changed_with_a_limit(monkeypat
         return 1, 5 * GIB, 0
 
     async def refused(*_a, **_k):
-        return "too much"
+        return refusal
 
     for name, fn in (("_declared", declared), ("_images_sized", sized), ("_diff_hash_refusal", refused)):
         monkeypatch.setattr(srv, name, fn)
-    out = await srv._into_images_offer("a", "1", {"other_disk": "b", "other_volume": "1", asked: True, "hash_max_size": 9})
-    assert out["into_images_call"]["arguments"]["options"] == {"other_disk": "b", "other_volume": "1", "into_images": True}
-    assert srv.INTO_IMAGES_UNHASHED in out["into_images_note"]
+
+
+PLAIN = {"other_disk": "b", "other_volume": "1"}
+
+
+@pytest.mark.parametrize("asked", [{"hash": True, "hash_max_size": 9}, {"hash_changed": True, "hash_max_size": 9}, {}])
+@pytest.mark.parametrize("lacking", [(), (CHANGED,), (srv.DIFF_FETCH_LIMIT_FEATURE,)])
+async def test_a_diff_unhashed_inside_the_images_is_offered_hashed_with_a_limit(monkeypatch, asked, lacking):
+    _images(monkeypatch, "too much", lacking)
+    out = await srv._into_images_offer("a", "1", {**PLAIN, **asked})
+    assert out["into_images_call"]["arguments"]["options"] == {**PLAIN, "into_images": True}
+    assert (srv.INTO_IMAGES_UNHASHED in out["into_images_note"]) is bool(asked)
     assert (srv.INTO_IMAGES_CHANGED in out["into_images_note"]) is (not lacking)
+    if lacking:
+        assert "into_images_hashed_call" not in out
+        return
+    cap = {"hash_max_size": 9} if asked else {}
+    assert out["into_images_hashed_call"] == {"tool": "cdexp_run_analysis", "arguments": {"disk": "a", "volume": "1", "kind": "diff", "options": {
+        **PLAIN, "into_images": True, **cap, "hash_changed": True, "fetch_limit": srv.INTO_IMAGES_LIMIT}}}
+    srv._check_options("diff", out["into_images_hashed_call"]["arguments"]["options"], {"a", "b"})  # one that can be sent as it is
+    assert srv.INTO_IMAGES_LIMIT <= srv.COST_LARGE  # so that no confirm_cost is asked for
+
+
+@pytest.mark.parametrize("asked", ["hash", "hash_changed"])
+async def test_a_diff_that_is_hashed_inside_already_gets_no_second_offer(monkeypatch, asked):
+    _images(monkeypatch, None)
+    out = await srv._into_images_offer("a", "1", {**PLAIN, asked: True})
+    assert out["into_images_call"]["arguments"]["options"] == {**PLAIN, asked: True, "into_images": True}
+    assert "into_images_hashed_call" not in out and srv.INTO_IMAGES_CHANGED not in out["into_images_note"]
+
+
+def test_the_help_says_what_an_image_of_another_size_gets():
+    assert "changed image of the same size" in srv.ANALYSIS_HELP["diff"] and 'says "sizes differ"' in srv.ANALYSIS_HELP["diff"]
 
 
 async def test_cdexp_hashes_what_changed(call, indexed_ntfs):
