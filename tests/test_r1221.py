@@ -215,7 +215,7 @@ def test_usb_volume_is_never_cut():
 async def test_doc_metas_refusal_of_deleted_names_its_options(call):
     from conftest import ToolFailed
     with pytest.raises(ToolFailed) as refused:
-        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="doc-meta", options={"deleted": True})
+        await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="doc-meta", options={"deleted": False})
     text = str(refused.value)
     assert srv.DOC_META_DELETED in text
     assert ("doc-meta's options: by_content (true or false), path (a path or a list of them), "

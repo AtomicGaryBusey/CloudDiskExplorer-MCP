@@ -193,7 +193,7 @@ async def test_one_store_keeps_bare_identifiers(call, monkeypatch):
 
 @pytest.mark.parametrize("kind, options, words", [
     ("check-archive", {"path": ["/a.zip", "/b.zip"]}, "one check-archive call per archive"),
-    ("doc-meta", {"path": "/Users", "deleted": "include"}, "recovered: true reads the documents"),
+    ("doc-meta", {"path": "/Users", "deleted": "only"}, "recovered: true adds the documents"),
 ])
 def test_option_errors_say_what_to_do(kind, options, words):
     with pytest.raises(srv.ToolError, match=words):

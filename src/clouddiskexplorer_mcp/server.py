@@ -18190,9 +18190,10 @@ def _texts_option(kind: str, key: str, options: dict[str, Any], words: str) -> N
 # Round r1217, item 10: two option errors met in USB r1, said in words that lead to the call that does it.
 CHECK_ARCHIVE_LIST = ("check-archive's path is one archive file: run one check-archive call per archive (each a job of "
                       "its own)")
-DOC_META_DELETED = ("doc-meta takes no deleted: recovered: true reads the documents a recovery found (fat-orphans, "
-                    "udf-history, ext-deleted) by their data; deleted documents the index lists are read by path "
-                    "like any other")
+DOC_META_DELETED = ("doc-meta cannot leave deleted documents out: it reads the live and the deleted ones the index lists, and "
+                    "each row's deleted says which it is (cdexp_job_results: where {\"deleted\": false} shows the live "
+                    "ones). Leave deleted out; recovered: true adds the documents a recovery found (fat-orphans, "
+                    "udf-history, ext-deleted)")
 
 
 def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
@@ -18372,7 +18373,7 @@ def _check_options(kind: str, options: dict[str, Any], saved: set[str]) -> None:
         if isinstance(options["path"], list):  # round r1217, item 10 (USB r1): a list, refused in words
             raise ToolError(CHECK_ARCHIVE_LIST)
         raise _option_error(CHECK_ARCHIVE_OPTIONS + ": path is one file's path, a string", options["path"])
-    if kind == "doc-meta" and "deleted" in options:  # round r1217, item 10 (USB r1 #24-#27)
+    if kind == "doc-meta" and "deleted" in options:  # round r1217, item 10; true is what it does (cdexp_run_analysis)
         # Round r1221, item 9 (USB r1 #23); round r1229 (USB r1 #49-#52: preview: true tried next, twice): with their types
         raise ToolError(DOC_META_DELETED + "; doc-meta's options: " + _typed_names(kind, ANALYSIS_OPTIONS[kind]))
     unknown = sorted(set(options) - allowed)
@@ -19569,7 +19570,7 @@ _help_more("prefetch", (
     "run_counts: true with list (feature prefetch-list-run-counts, cdexp 2f88cfa7+): each listed .pf file's run count, "
     "read from its header only."))
 _help_more("doc-meta", (
-    "It takes no deleted option: deleted documents the index lists are read anyway, and recovered is for the rest. "
+    "It takes no deleted: false: deleted documents the index lists are read anyway, and recovered is for the rest. "
     "preview: N (feature doc-meta-preview, cdexp f7f254e6+): text_preview's length, 1 to 65,536 characters (default "
     "300); the row's note says why a document gives none."))
 _help_more("ext-deleted", (
@@ -22160,6 +22161,11 @@ OPTIONS_READ_AS_NOTE = ("options_read_as: options given under another name, or i
                         "passed to cdexp as the names it reads: the job ran with those")
 BLANK_PATH_IGNORED_NOTE = ("path was left out: it named nothing (blank), so the Recycle Bin folders were read, as "
                            "with no path")
+# Rounds r1226 to r1230 (USB): deleted: true was refused in 7 calls, and is what doc-meta does anyway (cdexp's _artifact_files).
+DOC_META_DELETED_NOTE = ("deleted was left out: doc-meta reads the deleted documents the index lists with the live ones, and each "
+                         "row's deleted says which it is. Where path names one file that is both live and deleted, only the "
+                         "live one is read. recovered: true adds the documents a recovery found (fat-orphans, "
+                         "udf-history, ext-deleted)")
 KEEP_UNRESOLVED_IGNORED_NOTE = ("keep_unresolved was left out: it keeps records whose folder the journal no longer "
                                 "places only within under, and without under every record is listed, unresolved ones "
                                 "too")
@@ -22220,6 +22226,9 @@ async def cdexp_run_analysis(
         # nothing; an older cdexp ignores path. Left out, so that both read the Recycle Bin folders.
         del options["path"]
         left_aside.append("path")
+    if kind == "doc-meta" and (options.get("deleted") is True or options.get("deleted") == "include"):  # find's word
+        options = {k: v for k, v in options.items() if k != "deleted"}
+        left_aside.append("deleted")
     if kind == "diff" and "noise" in options:
         options, noise_read_as = _diff_noise(options, DIFF_NOISE_FEATURE in (await _features() or []))
         read_as += noise_read_as
@@ -22502,8 +22511,8 @@ async def cdexp_run_analysis(
                                         *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
-        started = {**started, "ignored": left_aside, "ignored_note": BLANK_PATH_IGNORED_NOTE if kind == "recycle-bin"
-                   else KEEP_UNRESOLVED_IGNORED_NOTE}
+        started = {**started, "ignored": left_aside, "ignored_note": {
+            "recycle-bin": BLANK_PATH_IGNORED_NOTE, "doc-meta": DOC_META_DELETED_NOTE}.get(kind, KEEP_UNRESOLVED_IGNORED_NOTE)}
     return {**started, "formats": formats} if isinstance(started, dict) else started
 
 

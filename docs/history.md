@@ -7152,3 +7152,8 @@ export roots) brought up to date.
   the finished run's rows, whose sizes are known, this server types and hashes the few small items itself, within a limit of
   bytes, and says which it left out. Not done. (Also looked at: a lease time on an adapter without an address already has cdexp's note
   beside it, "no DHCP lease recorded".)
+- **doc-meta takes `deleted: true` (rounds r1226 to r1230, 2026-12-26).** 7 calls of the USB case gave it and were refused, though it is what doc-meta does
+  anyway: cdexp's `_artifact_files` takes the live and the deleted files the index lists. It (and `"include"`, find's word) is left out of the request and named
+  in `ignored` with a note, as journal's keep_unresolved is. `deleted: false` is still refused, and the refusal now gives the filter
+  that shows the live rows; its old words, "read by path like any other", were wrong for a run without a path. Not done: `preview: true`
+  (given 5 times, refused with the number it takes). `tests/test_1226_doc_meta_deleted.py`; 9 mutants, all caught.
