@@ -3843,9 +3843,10 @@ def _page(rows: list[dict[str, Any]], offset: int, limit: int, full: bool,
 # Round r1204, item 1: page-budget friction moved from job pages (rows_as table, r1203) to cdexp_find and cdexp_ls (11
 # runs). rows_as "table" there gives entry_columns once and each entry a list in that order; entries are fitted by their
 # list form. A page whose first entry alone does not fit as a list stays objects, with ROWS_AS_ENTRIES_NOTE.
-RowsAs = Annotated[Literal["objects", "table"], Field(description=(
+RowsAs = Annotated[Literal["objects", "table", "names"], Field(description=(
     "objects (the default): each entry an object; table: the field names once, in entry_columns, and each entry a list "
-    "of its values in that order (null where an entry has no such field), so a page holds more entries"))]
+    "of its values in that order (null where an entry has no such field), so a page holds more entries; names: only the "
+    "names, for a complete list of a large folder (without limit, as many as fit)"))]
 ROWS_AS_ENTRIES_NOTE = ("rows_as table: this page's first entry alone was too large for a table page, so its entries "
                         "come as objects")
 
@@ -3863,7 +3864,13 @@ FIND_NAMES_NOTE = ("each folder's path once, with the names of the entries in it
 FIND_NAMES_OFFER = ("the same find with rows_as: \"names\" lists the {n} matches by name alone, under each folder's path given "
                     "once: many more on a page, for a complete list")
 FIND_NAMES_REFUSED = "rows_as names gives names only: leave out fields and full, or use rows_as table"
+# Round r1231 (Linux r3): an agent gave cdexp_ls the rows_as that cdexp_find takes, and was refused.
+LS_NAMES_NOTE = FIND_NAMES_NOTE.replace("each folder's path once, with the names of the entries in it that this find matches",
+                                        "the folder's path once, with the names of the entries in it").replace("same find", "same listing")
+LS_NAMES_OFFER = ("the same listing with rows_as: \"names\" gives the names alone: many more on a page, for a complete list")
+LS_NAMES_REFUSED = "rows_as names gives names only: leave out fields, full and types, or use rows_as table"
 FIND_NAMES_ROOM = 1500  # bytes kept for its note, stopped and next_offset
+LS_NAMES_ROOM = PAGE_BUDGET - FIND_NAMES_ROOM
 
 
 FIND_NAMES_LIST = 80  # bytes of a list's or a folder's own lines, those of its escaped forms' too
@@ -4108,6 +4115,12 @@ async def cdexp_ls(
     counts them on every page past the indexed entries (total_at_least where cdexp capped them), slack_state says
     whether the folder's blocks were read, and not_read comes from cdexp's own flag."""
     segments = ("disks", disk, "volumes", volume, "ls")
+    names = rows_as == "names"
+    if names and (fields or full or types):
+        raise ToolError(LS_NAMES_REFUSED)
+    if names and limit == LS_DEFAULT:
+        limit = LS_MAX
+    by_name: list[dict[str, Any]] = []
     typed = {"types": 1} if types else {}
     if types:
         await _require("file-types", "a21ac27")
@@ -4128,7 +4141,11 @@ async def cdexp_ls(
         else:
             raise ToolError(f"{path} has more than {scanned} entries, too many to scan for deleted ones; use "
                             "cdexp_find with a pattern narrow enough to match fewer than 5000")
-        page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
+        if names:
+            by_name, taken = _names_by_folder(rows[offset:offset + limit], LS_NAMES_ROOM)
+            page, next_offset = rows[offset:offset + taken], offset + taken if offset + taken < len(rows) else None
+        else:
+            page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
         stop = _budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table", page)
         total = len(rows)
         shown = rows[offset:offset + len(page)]  # the rows the page shows (rows holds every deleted one found)
@@ -4138,6 +4155,7 @@ async def cdexp_ls(
         if len(rows) == 1 and rows[0].get("kind") != "dir" and _same_path(rows[0].get("path", ""), path):
             # A file's path: cdexp answers with the entry itself, whatever the offset.
             page, next_offset, total = _fit([_shape(rows[0], full, fields)]), None, 1
+            by_name, _ = _names_by_folder(rows, LS_NAMES_ROOM)
             stop = {}
             shown = rows[:1]
         else:
@@ -4146,7 +4164,11 @@ async def cdexp_ls(
                 # Backlog item 23: cdexp 34eda16 (ls-slack-paged) pages the slack names itself, at the offsets after
                 # the indexed entries and within limit, so offset + the entries returned is its next page as is.
                 rows = await _past_slack(rows, segments, path, offset)
-            page = _fit_entries([_shape(r, full, fields) for r in rows[:limit]], rows_as == "table")
+            if names:
+                by_name, taken = _names_by_folder(rows[:limit], LS_NAMES_ROOM)
+                page = rows[:taken]
+            else:
+                page = _fit_entries([_shape(r, full, fields) for r in rows[:limit]], rows_as == "table")
             stop = _budget_stop(len(page), len(rows[:limit]), rows_as == "table", page)
             more = headers.get("X-Cdexp-Truncated") == "1" or len(page) < len(rows)
             next_offset = offset + len(page) if more else None
@@ -4157,7 +4179,9 @@ async def cdexp_ls(
                if any(headers.get(h) is not None for h in SLACK_HEADERS) and await _declared(LS_SLACK_COUNTS) else {})
     await _journal_look(disk, volume)
     out = {"_untrusted": UNTRUSTED, "path": path, "deleted": deleted, "offset": offset, "count": len(page),
-           "total": total, **counted, **stop, "next_offset": next_offset, "entries": page, **_mail_note(rows),
+           "total": total, **counted, **({"stopped": "page_budget"} if stop and names else stop), "next_offset": next_offset,
+           **({"names_note": LS_NAMES_OFFER} if next_offset is not None and not offset and not names else {}),
+           **({"entries_by_folder_note": LS_NAMES_NOTE, "entries_by_folder": by_name} if names else {"entries": page}), **_mail_note(rows),
            **_shared_inodes(shown), **_deleted_types(shown), **await _lost_folders(shown, disk, volume), **await _xfs_slack(shown, disk, volume),
            **await _exfat_unchecked(shown, disk, volume),  # backlog item 88
            **await _burn_note_at(rows, disk, volume), **await _udf_folder_pointer(disk, volume, shown),

@@ -7234,3 +7234,8 @@ export roots) brought up to date.
   about folders not read, without the reason that the job had given. It now gives `unreadable_why` there as well, from what this server kept of the job, else by listing
   the first three folders (only where all are damaged on the volume). This ends the "Not done" of the entry two above, except for an index built before this server started:
   nothing is known of its gaps until cdexp_disk_info or cdexp_ls says them. `tests/test_1227_unread_why.py`; 6 mutants, all caught.
+- **cdexp_ls takes rows_as "names", as cdexp_find does (round r1231, Linux r3; 2026-12-27).** An agent gave cdexp_ls the value that cdexp_find takes and was refused. It
+  now gives the folder's names alone, files, folders, streams and deleted ones apart (`entries_by_folder`), as many as fit where no limit is given: a made-up
+  folder of 2,500 names comes on two to four pages. A first page of objects that is not the whole folder says so (`names_note`). fields, full and types are refused with it, since
+  they would be dropped without a word; the listing's own notes (carved names, not_read, the index's gaps) come as before. This ends the "Not done" of that round's record.
+  `tests/test_1227_ls_names.py`; 19 mutants: 17 caught, two after a case was added.
