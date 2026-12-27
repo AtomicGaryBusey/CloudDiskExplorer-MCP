@@ -24450,6 +24450,10 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "reiserfs-deleted": {"sha256": ("data",), "data_runs": ("data",), "name": ("name_note",), "path": ("name_note",)},
     "xfs-log": {"sha256": ("blocks_state",)}, "xfs-deleted": {"blocks_sha256": ("blocks_state", "note")},
     "hashset": {"verdict": ("note",), "sha256": ("note",), "sha1": ("note",), "md5": ("note",)},
+    # Round r1230 (USB r2: text_preview null for 5 of 6 live documents, and no word why on the page): note says why there is none,
+    # and where the document's own times disagree; recovery, whether a deleted document's bytes are still its own.
+    "doc-meta": {"text_preview": ("note", "recovery"), "created": ("note",), "last_saved": ("note",),
+                 "title": ("recovery",), "author": ("recovery",), "last_saved_by": ("recovery",)},
     # cdexp 22147afd: a deleted row's null can mean that more than one reading fits, which only its note says.
     "sqlite": {"values": ("note",)},
     # cdexp 3bd61328: whether a recovered file ends as its type does tests what contents assumes (one contiguous run)
@@ -24532,6 +24536,10 @@ COLUMNS_ADDED_NOTES = {
                 "was last seen: such a file was not wholly recycled; "
                 "path_before_delete is where a file was before Windows 10 or later renamed it into /$Extend/$Deleted to "
                 "delete it: report that path, not the one of digits (null: not such a file, or not traced)"),
+    "doc-meta": ("columns_added: columns not asked for, added because a column asked for is read with them: note says why "
+                 "text_preview is null (no text, only pictures, or not read: null is not an empty document) and where the "
+                 "document's own times disagree; recovery says whether a deleted document's bytes are still its own, or "
+                 "may be another file's"),
     "sqlite": ("columns_added: columns not asked for, added because a column asked for is read with them: note says "
                "what of a row's values is not certain (a deleted row whose table or first values are a guess, a null "
                "that stands for more than one possible value, a value cut where its page ends)"),

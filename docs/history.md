@@ -7166,3 +7166,9 @@ export roots) brought up to date.
   longer piece. Looked at in the same error list, no change: cdexp_disk_info refused 5 times in r1230 as cdexp had not
   listed its disks, all in the first second of a run, before _learn_limit left cdexp's start out of its time.
   `tests/test_1226_piece_row.py`; 13 mutants, all caught.
+- **A doc-meta page brings why a text is missing (round r1230, 2026-12-26).** A page of the USB case chose columns without note and showed
+  text_preview null for 5 of 6 live documents; notes_left_out counted the notes, but nothing said that null is not an empty document. Asking for
+  text_preview brings note and recovery now, the dates bring note (the document's own times can disagree), and title and the people
+  bring recovery (a deleted document's bytes can be another file's). Read in the same friction logs, no change: "the summary is sent
+  again on every page" (measured: about 870 characters on each later page), and cdexp_export_results refusing a diff (cdexp gives it csv since;
+  all 12 later calls worked). Not done: leaving one column out of max_cell_chars. `tests/test_1226_doc_meta_why.py`; 7 mutants, all caught.
