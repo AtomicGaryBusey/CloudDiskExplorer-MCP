@@ -109,6 +109,7 @@ Tried by hand on the disks of round r1229: `hash_changed` with `into_images`, an
 Deployed on this Mac (18:14 PST): both tags good; no package changes; no Google Cloud reader among the saved sources; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
 server_info gave cdexp ad1a27c1 (dirty false) and mcp_server {tag mcp-stable-20261226c, commit fe9eb3c, dirty false}, carving off, no export root. To go back: mcp-stable-20261226b with stable-20261226b, which brings its two known faults back.
 The caution about `cdexp gcp open` ends on a machine once this pair is live there. Readers started by an earlier build are refused: close them (`cdexp gcp close NAME`) and open again.
+Windows 11 x64 (the laptop, reported the same day): both tags good; no package changes; no open Google Cloud reader before it; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; an export through the deployed server, in a separate check, had the expected SHA-256.
 
 ### mcp-stable-20261226b: 0dbc224 (named 2026-12-26, tag object 9ccefd6a)
 
