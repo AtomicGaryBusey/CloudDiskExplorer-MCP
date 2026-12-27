@@ -81,6 +81,40 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261227: 611af50 (named 2026-12-27, tag object f41a43cb)
+
+cdexp: `stable-20261227` (00a50b40, tag object 623780e9).
+
+Since mcp-stable-20261226d (each with its reasons and tests in docs/history.md):
+- **cdexp_flagged names a change journal's absence only where cdexp can tell it from damage** (Codex's review, Medium). This ends that known fault of mcp-stable-20261226d, with cdexp's own part (060839f8, c0593042).
+- doc-meta runs with `deleted: true` and `preview: true`, which is what it does anyway, and says why a document's text is missing.
+- cdexp_decode_text names the rows that hold different payloads, and decodes one by `row`.
+- cdexp_accounts counts the sudo rules that match no account.
+- A page with cut cells says how to keep one column whole.
+- cdexp: damaged HFS+, UFS, QNX, F2FS, EROFS and JFFS2 volumes say what could not be read, which ends the second known fault there; APFS, HFS+, UFS, QNX6 and UDF are opened by the copies they keep where the start is damaged, and the change journal is read by its own file record where $Extend is.
+
+**Volumes of APFS, HFS+, UFS, QNX, F2FS, EROFS and JFFS2 are indexed again** at their next use.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 611af50, cdexp pinned at 00a50b40, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,878 passed, 0 failed, 88 skipped (exit 0) | 5 min 0 s (the longest part) |
+| Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,843 passed, 0 failed, 123 skipped (the same skips as the pair before) | 9 min 6 s |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+cdexp's own whole runs: 9,063 passed, 0 failed on this Mac, sweep 942 of 942; 9,099 passed, 0 failed, 147 skipped on Windows x64.
+
+**Known faults, fixed after it** (the first three are cdexp's, and older than this pair):
+- One damaged number in a UFS superblock ends the listing of all the disk's volumes with an error.
+- A false UFS superblock at 64 KiB has a whole volume listed as empty.
+- A damaged address on F2FS can have a folder listed with another folder's names, with no word.
+- cdexp: where $Extend is damaged, a volume's problems say "not read, the change journal", though kind journal then reads it.
+- cdexp_flagged does not say that a volume's index has problems (b20c814 does). cdexp_disk_info does: read `problems` there before a report.
+
+Deployed on this Mac (03:58 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
+server_info gave cdexp 00a50b40 (dirty false) and mcp_server {tag mcp-stable-20261227, commit 611af50, dirty false}, carving off, no export root. To go back: mcp-stable-20261226d with stable-20261226d, which brings its known faults back.
+
 ### mcp-stable-20261226d: ebbf119 (named 2026-12-26, tag object 63b26739)
 
 cdexp: `stable-20261226d` (1a1f6942, tag object ca35476b).
