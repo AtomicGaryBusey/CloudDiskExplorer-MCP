@@ -7190,3 +7190,7 @@ export roots) brought up to date.
   warning; `no_change_journal` needs cdexp's feature `journal-absence-known` (its session's name for it: the words of 060839f8, said only where $Extend was
   read and lists no journal), and its note says what the volume has now, not what happened on it. No why where reads failed or folders are missing
   from the index, as before. mcp-stable-20261226d keeps the fault. `tests/test_1226_refused_why.py`, with that build's own message; 7 mutants, all caught.
+- **The journal's absence, checked with a real cdexp on both sides of the change (2026-12-27; cdexp c0593042 has the feature
+  `journal-absence-known`).** `tests/test_1227_journal_absence.py` runs a journal job on an NTFS volume that has no change journal, and on one whose journal's own
+  file record is overwritten. With stable-20261226d (1a1f6942) both end in the same words, and both get `journal_not_found_or_unreadable`. With 00a50b40
+  the first gets `no_change_journal`; of the second cdexp says that it is not known, and it gets no why. No source changed.
