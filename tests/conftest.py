@@ -7,6 +7,7 @@ elsewhere, as cdexp's own GUI sweep (tests/gui/sweep.py) does.
 from __future__ import annotations
 
 import gzip
+import http.server
 import io
 import json
 import re
@@ -29,6 +30,10 @@ from mcp import Client
 
 import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp.process import CdexpServer
+
+# The tests' own web servers let 128 connections wait, not Python's 5: on a busy Mac the next one was reset, and a test of
+# cdexp's that counts requests failed by one (its session's finding, 2026-12-26; its commit 37b35958).
+http.server.ThreadingHTTPServer.request_queue_size = 128
 
 # Which cdexp the tests run against (backlog item 61). By default cdexp's live working tree and its editable venv, as
 # CLAUDE.md's Upstream section says. CDEXP_TEST_CDEXP_SRC names another checkout instead (a git worktree at a pushed
