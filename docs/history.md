@@ -7145,3 +7145,10 @@ export roots) brought up to date.
   for any error in looking it up, damage included (its session, told of it, saw it in 8 of 11 damaged copies of a disk; fixed in
   060839f8, whose other words for it get no why). So the note says that none was found to read, never that there was none. `tests/test_1226_refused_why.py`; 11
   mutants, all caught.
+- **Measured in round r1230, not built: recycle-bin without contents_info (2026-12-26).** For items on the volume the call that types and
+  hashes them is listed only in cdexp_flagged, and 2 of the 6 runs that had it there took it; for items only in a shadow
+  copy it is on the job's page too, and none of 3 took it. Turning contents_info on by itself at the start is not safe: the sizes of
+  items that only a shadow copy holds are not known before the run, and over a network they can be gigabytes. What could be built: from
+  the finished run's rows, whose sizes are known, this server types and hashes the few small items itself, within a limit of
+  bytes, and says which it left out. Not done. (Also looked at: a lease time on an adapter without an address already has cdexp's note
+  beside it, "no DHCP lease recorded".)
