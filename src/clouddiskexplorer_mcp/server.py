@@ -29360,15 +29360,41 @@ NOT_FINISHED_NOT_KEPT = (". fetch_limit_not_kept on one: what it asks a remote s
                          "higher one would end the same way, so run it without one, or without hash")
 
 
+# Rounds r1226 and r1230: two of cdexp's refusals stood in not_finished under a note that says to run them again, which ends
+# the same way. Told by cdexp's fixed words (analyses/ntfs.py run_journal, replayed.py), never shown. The first is not said where
+# reads of the source failed, or folders are missing from the index: the journal may be there.
+NO_JOURNAL_SAID = "this volume has no change journal: "
+OTHER_VIEW_SAID = " reads what is left of deleted files, from the volume as it lies: run it on volume "
+NOT_FINISHED_WHY = {
+    "no_change_journal": (". why no_change_journal on one: cdexp found no change journal on that volume, so the same run would end the same "
+                          "way. Say in the report that there was none to read, not that nothing was renamed or deleted; an older "
+                          "snapshot or a shadow copy may hold one"),
+    "not_on_replayed": (". why not_on_replayed on one: that analysis reads the volume as it lies, never a replayed view: run it on the "
+                        "same label without " + REPLAYED_SUFFIX),
+}
+
+
+def _refused_why(job: dict[str, Any]) -> str | None:
+    said = job.get("message") if job.get("status") == "error" else None
+    if not isinstance(said, str):
+        return None
+    if said.startswith(NO_JOURNAL_SAID) and job.get("analysis") == "journal":
+        sure = job.get("read_failures") in (None, 0) and job.get("source_failures") is None
+        return "no_change_journal" if sure else None
+    return "not_on_replayed" if OTHER_VIEW_SAID in said and str(job.get("volume")).endswith(REPLAYED_SUFFIX) else None
+
+
 def _not_finished(jobs: Any, generation: Any) -> list[dict[str, Any]]:
     """The analyses this server started that ended without a result and that no later finished run covers: job ID, kind
-    and status only (a status cdexp's own list does not have reads as unknown), never cdexp's message."""
+    and status only (a status cdexp's own list does not have reads as unknown), with a fixed word for why where a rerun would
+    end the same way (_refused_why), never cdexp's message."""
     listed = [job for job in (jobs if isinstance(jobs, list) else [])
               if isinstance(job, dict) and job.get("kind") == "analysis"]
     return [{"job_id": f"{generation}-{job.get('id')}", "kind": job.get("analysis"),
              "status": job["status"] if job.get("status") in ("error", "cancelled") else "unknown",
              **({stopped: True} if (stopped := _stopped_by(job)) else {}),
              **({"read_failures": failed} if (failed := _count(job.get("read_failures"))) else {}),
+             **({"why": why} if (why := _refused_why(job)) else {}),
              **({"index_folders": short} if (short := _source_failures(job.get("source_failures")).get("index_folders")) else {})}
             for job in listed if job.get("status") not in ("done", "running") and not (_partial(job) and job["partial_rows"])
             and f"{generation}-{job.get('id')}" in _runs and _superseding(job, listed, generation, read=False) is None]
@@ -29541,7 +29567,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
             NOT_FINISHED_INDEX if any("index_folders" in job for job in ended) else "") + (
             NOT_FINISHED_PATTERN if any(PATTERN_TIMEOUT in job for job in ended) else "") + (
             NOT_FINISHED_LIMIT if any(FETCH_LIMIT in job for job in ended) else "") + (
-            NOT_FINISHED_NOT_KEPT if any(LIMIT_NOT_KEPT in job for job in ended) else ""))
+            NOT_FINISHED_NOT_KEPT if any(LIMIT_NOT_KEPT in job for job in ended) else "") + "".join(
+            words for why, words in NOT_FINISHED_WHY.items() if any(job.get("why") == why for job in ended)))
     offered = await _offered_not_run()  # round 38, item 1
     if offered:
         out.update(offered_not_run=offered, offered_not_run_note=OFFERED_NOT_RUN_NOTE + (

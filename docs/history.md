@@ -7138,3 +7138,9 @@ export roots) brought up to date.
   as "no event". eq and in still compare whole values; `where_same_second` now counts the cells read in that second, also
   beside rows that matched, and its note gives the gte and lte that finds them. `tests/test_1226_same_second.py`; 11 mutants, 10
   caught; the other writes the same check another way.
+- **cdexp_flagged says where a job that failed would fail again (rounds r1226 and r1230, 2026-12-26).** `not_finished` told the reader
+  to run each failed job again, also a journal job on a volume with no change journal, and ext-deleted on a replayed view. Such
+  a job now has `why` (no_change_journal, not_on_replayed), told by cdexp's fixed words, which are not shown, and the note says what to do
+  in its place. No why where reads failed or folders are missing from the index: the journal may be there. Not done: cdexp says
+  "no change journal" for any error in looking it up, damage included (told to its session). `tests/test_1226_refused_why.py`; 11
+  mutants, all caught.
