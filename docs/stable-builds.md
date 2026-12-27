@@ -100,7 +100,7 @@ Since mcp-stable-20261226d (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 611af50, cdexp pinned at 00a50b40, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,878 passed, 0 failed, 88 skipped (exit 0) | 5 min 0 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,843 passed, 0 failed, 123 skipped (the same skips as the pair before) | 9 min 6 s |
-| Windows 11 ARM64 (RTX) | 2 | 11,872 passed, 0 failed, 94 skipped; cdexp's own run (pending) | 23 min 12 s |
+| Windows 11 ARM64 (RTX) | 2 | 11,872 passed, 0 failed, 94 skipped | 23 min 12 s |
 | Linux ARM64 (ZGX) | 2 | 11,871 passed, 0 failed, 95 skipped | 15 min 59 s |
 
 cdexp's own whole runs: 9,063 passed, 0 failed on this Mac, sweep 942 of 942; 9,099 passed, 0 failed, 147 skipped on Windows x64.
@@ -116,7 +116,7 @@ Deployed on this Mac (03:58 PST): both tags good; no package changes; this sessi
 server_info gave cdexp 00a50b40 (dirty false) and mcp_server {tag mcp-stable-20261227, commit 611af50, dirty false}, carving off, no export root. To go back: mcp-stable-20261226d with stable-20261226d, which brings its known faults back.
 Windows 11 x64 (the laptop, reported the same morning): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through a separate server of the same install had the expected SHA-256.
 Linux ARM64 (tier 2, reported the same morning): 11,871 passed, 0 failed, 95 skipped, total 11,966, in 15 min 59 s; cdexp's own run 9,117 passed, 0 failed, sweep 942 of 942. Deployed: both tags good; no package changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the same pair, both dirty false; an export of two files was verified.
-Windows 11 ARM64 (tier 2, reported the same morning): the MCP suite gave 11,872 passed, 0 failed, 94 skipped, total 11,966, in 23 min 12 s; both tags good. cdexp's own run there waits for free memory, and 20261226d stays live until it has passed.
+Windows 11 ARM64 (tier 2, reported the same morning): the MCP suite gave 11,872 passed, 0 failed, 94 skipped, total 11,966, in 23 min 12 s; cdexp's own run 9,103 passed, 0 failed, 135 skipped, sweep 942 of 942, in 2 h 9 min. Deployed (08:14 PST): both tags good; doctor exit 0 (21 ok, 2 missing, 0 warnings, 3 not on this platform); server_info gave the same pair, both dirty false; an export of one file was verified. Not tested there: indexing a real volume of the kinds above again, and real damaged volumes.
 
 ### mcp-stable-20261226d: ebbf119 (named 2026-12-26, tag object 63b26739)
 
