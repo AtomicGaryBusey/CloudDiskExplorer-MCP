@@ -1682,10 +1682,16 @@ def _cut_problems(volumes: Any) -> bool:
 # agent calls before its report, said nothing of them. Their number is kept as cdexp's volume lists are read. Not the journal's,
 # which has a flag of its own, nor those of a replayed view, whose note says how it was made.
 _volume_problems: dict[tuple[str, str], int] = {}
+# 2026-12-27: a volume that cdexp recognised and could not read (both superblocks damaged, say) was listed, with why at its
+# description's end, and cdexp_flagged said nothing of it. gui-api.md, volumes[].description: "(not readable yet: REASON)" with a
+# null fs_type; an APFS container whose volumes cannot be listed says so in the second form. Free space and swap say neither.
+_volumes_unread: dict[tuple[str, str], bool] = {}
+_VOLUME_UNREAD = re.compile(r"\bnot readable yet: |\(APFS container, its volumes not listed: ")
 
 
 def _problems_listed(disk: str, volumes: Any) -> None:
-    """How many problems cdexp's volume list gives each volume, remembered for cdexp_flagged; one with none is forgotten."""
+    """How many problems cdexp's volume list gives each volume, and which it could not read, remembered for cdexp_flagged; one with
+    none is forgotten."""
     for v in volumes if isinstance(volumes, list) else ():
         if not isinstance(v, dict) or not isinstance(v.get("label"), str) or v["label"].endswith(REPLAYED_SUFFIX):
             continue
@@ -1696,6 +1702,11 @@ def _problems_listed(disk: str, volumes: Any) -> None:
             _volume_problems[disk, v["label"]] = count
         else:
             _volume_problems.pop((disk, v["label"]), None)
+        said = v.get("description")
+        if v.get("fs_type") is None and isinstance(said, str) and _VOLUME_UNREAD.search(said):
+            _volumes_unread[disk, v["label"]] = True
+        else:
+            _volumes_unread.pop((disk, v["label"]), None)
 
 
 async def _index_problems(disk: str, volume: str) -> dict[str, Any]:
@@ -26303,7 +26314,8 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
     kept = {key for key in {*_incomplete, *_prefetch_stopped, *_index_beside_seen}
             if generation is not None and built_in(key) == str(generation)}
     for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen, _journal_behind,
-                   _journal_unknown, _journal_clean, _journal_looked, _replayed_views, _volume_problems):
+                   _journal_unknown, _journal_clean, _journal_looked, _replayed_views, _volume_problems,
+                   _volumes_unread):
         for key in [k for k in memory if k[0] == disk and k not in kept]:
             memory.discard(key) if isinstance(memory, set) else memory.pop(key)
 
@@ -27980,6 +27992,10 @@ FLAG_NOTES["volume_problems"] = (
     "harmless; with some, files are missing from every listing, or are what the volume held before it was formatted again. "
     "cdexp_disk_info gives each volume's problems: read them, say in the report what bears on it, and report nothing "
     "as absent from the volume without saying so")
+FLAG_NOTES["volumes_not_read"] = (
+    "volumes_not_read: count is how many of this disk's volumes cdexp recognised and could not read (their description in "
+    "cdexp_disk_info ends with why: damaged, encrypted or of a kind it does not read): no analysis or search here covers their files. Say so "
+    "in the report, with each volume's label, size and reason")
 
 
 def _journal_flags() -> list[dict[str, Any]]:
@@ -27989,7 +28005,9 @@ def _journal_flags() -> list[dict[str, Any]]:
         {"flag": "journal_unknown", "disk": disk, "volume": volume}
         for disk, volume in sorted(_journal_unknown, key=lambda k: (str(k[0]), str(k[1])))] + [
         {"flag": "volume_problems", "disk": disk, "volume": volume, "count": count}
-        for (disk, volume), count in sorted(_volume_problems.items(), key=lambda i: (str(i[0][0]), str(i[0][1])))]
+        for (disk, volume), count in sorted(_volume_problems.items(), key=lambda i: (str(i[0][0]), str(i[0][1])))] + [
+        {"flag": "volumes_not_read", "disk": disk, "count": count}
+        for disk, count in sorted(Counter(disk for disk, _ in _volumes_unread).items())]
 
 
 def _note_sudo_accounts(disk: str, volume: str, out: dict[str, Any]) -> None:
@@ -29604,7 +29622,8 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     4616 records, sign-in or sign-up pages visited, form POSTs in a capture, failed logins, packages installed by hand,
     recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments, disc burns, known-bad files,
     Recycle Bin items purged at once, an analysis that could not read its source, and a cancelled analysis's kept rows (its flags then marked partial);
-    first, volumes whose journal was not replayed (files can be missing from their listings), and those whose index has problems;
+    first, volumes whose journal was not replayed (files can be missing from their listings), those whose index has problems, and
+    how many volumes could not be read;
     and from tools, Linux accounts other than root that sudo names (cdexp_accounts) and hashes found in more than one
     job (cdexp_match_hashes). unread lists the finished jobs with rows that no cdexp_job_results call has read
     (superseded those a later, wider run read in their place), not_finished those that failed or were cancelled with

@@ -7210,3 +7210,10 @@ export roots) brought up to date.
   is not a log's line number. Tests: `tests/test_1226_piece_row.py`; 11 mutants: 10 caught, and the one that lost `lenient` after a case was added.
   Not done: `rows_as: "names"` on cdexp_ls (one run; the error names the two values it takes). The round itself: 25.5 of 26 asked (98.1%;
   r1230 25.33), 2.5 of 4 unasked, 307.3 turns, with mcp-stable-20261227.
+- **cdexp_flagged says how many volumes could not be read (2026-12-27).** A hand trial of cdexp 6d96a89b with both superblocks of a UFS volume damaged: the
+  volume is listed with a null fs_type, and its description ends with why; cdexp_flagged, asked before a report, said nothing of it, so a whole volume could go
+  unmentioned. Its flag `volumes_not_read` gives the disk and how many of its volumes cdexp recognised and could not read: those with a null
+  fs_type whose description says "not readable yet: " (gui-api.md, `volumes[].description`; a pool's too) or that an APFS container's volumes
+  are not listed. Free space, swap and a volume that waits for its password say neither and are not counted. Numbers only: the description can hold a partition's
+  name. Kept as cdexp's volume lists are read, so nothing more is asked of cdexp. `tests/test_1227_volumes_not_read.py`, with a real disk (cdexp 00a50b40 and 6d96a89b);
+  13 mutants, 12 caught there; the other, the look after an index build, is a line shared with `volume_problems` and caught by its tests.
