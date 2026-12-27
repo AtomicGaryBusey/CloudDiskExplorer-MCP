@@ -1319,7 +1319,10 @@ def _job_out(job: Any, generation: int) -> Any:
         if job.get("source_trying"):  # cdexp e4f55937 (job-source-trying)
             job["source_trying_note"] = JOB_TRYING_NOTE
         if job.get("kind") == "index":
+            why = job.pop("unreadable_why", None)  # cdexp's text, evidence's names: shown by _unread_why alone
             job.update(_index_seen(job))
+            if why and isinstance(why, dict):
+                _index_jobs[job["id"]]["why"] = why
         if job.get("analysis") == "check-archive" and job.get("status") == "error" \
                 and _ARCHIVE_LIST_ENCRYPTED.search(str(job.get("message"))):
             job["encrypted_note"] = ARCHIVE_LIST_ENCRYPTED_NOTE
@@ -1815,28 +1818,41 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
 
 # Round r1231 (cdexp's session, 2026-12-27): cdexp keeps why a folder was not read, or only in part, and gives it where the folder is
 # listed. An index job gives the paths alone, so two of three runs reported an earlier FAT's wiped root as damage of unknown cause.
-UNREAD_WHY_FOLDERS, UNREAD_WHY_CHARS = 3, 600
+# cdexp accbf144 (unreadable-why) gives them with the job, by path, those that the source did not answer for too: no listing is asked for.
+UNREAD_WHY_FOLDERS, UNREAD_WHY_GIVEN, UNREAD_WHY_CHARS = 3, 8, 600
 UNREAD_WHY_NOTE = ("unreadable_why: what cdexp found in the first of unreadable_paths, as cdexp_ls of each says it (its note); of the "
                    "others, list them to see it")
 
 
 async def _unread_why(job: Any) -> dict[str, Any]:
-    """unreadable_why for a done index job (as _index_seen left it) whose unread folders are all damaged on the volume: cdexp's own
-    note on the first few. {} where it says nothing of them. Never the reason a call fails."""
-    if not isinstance(job, dict) or job.get("incomplete_note") not in (INDEX_PART_NOTE, INDEX_DAMAGED_NOTE):
+    """unreadable_why for a done index job (as _job_out left it): cdexp's reason for the first few of its unread folders, given with the
+    job, else (an older cdexp, where all are damaged on the volume) from its note on each. {} where it says nothing. Never the
+    reason a call fails."""
+    if not isinstance(job, dict) or not job.get("incomplete"):
         return {}
-    why = []
+    given = (_index_jobs.get(str(job.get("id"))) or {}).get("why")
+    if given:
+        found = [(_visible(_scrub(path))[:UNREADABLE_PATH_CHARS], note) for path, note in given.items() if isinstance(note, str)][:UNREAD_WHY_GIVEN]
+    else:
+        found = await _unread_notes(job) if job.get("incomplete_note") in (INDEX_PART_NOTE, INDEX_DAMAGED_NOTE) else []
+    why = [{"path": path, "note": said[:UNREAD_WHY_CHARS] + ("..." if len(said) > UNREAD_WHY_CHARS else "")}
+           for path, said in ((path, _scrub(_visible(note))) for path, note in found)]
+    return {"unreadable_why": why, "unreadable_why_note": UNREAD_WHY_NOTE} if why else {}
+
+
+async def _unread_notes(job: dict[str, Any]) -> list[tuple[str, str]]:
+    """The first few unread folders of an index job and cdexp's note on each, by listing it; one that cannot be is left out."""
+    found = []
     for path in job["unreadable_paths"][:UNREAD_WHY_FOLDERS]:
         try:
             _, headers = await client.get("disks", str(job.get("disk")), "volumes", str(job.get("volume")), "ls",
                                           params={"path": path, "deleted": False, "limit": 1, "offset": 0})
             note = headers.get("X-Cdexp-Note")
             if note and await _not_read(headers.get(UNREAD_HEADER), note):
-                said = _scrub(_visible(unquote(note)))
-                why.append({"path": path, "note": said[:UNREAD_WHY_CHARS] + ("..." if len(said) > UNREAD_WHY_CHARS else "")})
+                found.append((path, unquote(note)))
         except (CdexpApiError, CdexpStartError):
             continue
-    return {"unreadable_why": why, "unreadable_why_note": UNREAD_WHY_NOTE} if why else {}
+    return found
 
 
 ETC_DOUBT_NOTE = ("this index may not have read /etc ({why}): an absence here can be the index's gap, not the "

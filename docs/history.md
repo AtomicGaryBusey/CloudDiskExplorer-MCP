@@ -7225,3 +7225,8 @@ export roots) brought up to date.
   by one short listing each. Only where every unread folder is damaged on the volume: where the source did not answer, the advice is to build again. A
   listing that fails costs only its own note. `tests/test_1227_unread_why.py`, with a real floppy image whose root is wiped; 16 mutants: 14 caught, one was
   a check that nothing needed (removed), one was caught after its case was added. Not done: a reused index (built before, no job) gives no reason; cdexp_ls does.
+- **The reasons that cdexp gives with an index job are used (cdexp accbf144, feature unreadable-why, 2026-12-27).** The same day cdexp began to give, with a finished
+  index job, `unreadable_why`: an object, by path, of why each of its unreadable_paths was not read. It has the name of this server's own list (the
+  entry above), and it would have taken its place in cdexp_job_status, unscrubbed (a source that did not answer is named in it). It is now taken
+  off the job as it is read, so cdexp_list_jobs does not carry it, and shown in this server's form, visible and scrubbed: at most 8 folders,
+  those that the source did not answer for too, with no listing asked for. An older cdexp's are looked up as before. `tests/test_1227_unread_why.py`; 20 mutants, all caught.
