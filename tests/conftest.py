@@ -449,6 +449,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_lnk_pace", {})  # backlog items 27 and 33: paces kept from finished jobs
     monkeypatch.setattr(srv, "_journal_pace", {})  # round r1218, item 9
     monkeypatch.setattr(srv, "_journal_behind", set())
+    monkeypatch.setattr(srv, "_volume_problems", {})
     monkeypatch.setattr(srv, "_journal_looked", set())
     monkeypatch.setattr(srv, "_replayed_views", {})
     monkeypatch.setattr(srv, "_nonzero_pace", {})

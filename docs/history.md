@@ -7194,3 +7194,10 @@ export roots) brought up to date.
   `journal-absence-known`).** `tests/test_1227_journal_absence.py` runs a journal job on an NTFS volume that has no change journal, and on one whose journal's own
   file record is overwritten. With stable-20261226d (1a1f6942) both end in the same words, and both get `journal_not_found_or_unreadable`. With 00a50b40
   the first gets `no_change_journal`; of the second cdexp says that it is not known, and it gets no why. No source changed.
+- **cdexp_flagged names the volumes whose index has problems (2026-12-27, for cdexp 00a50b40).** That cdexp opens a file system by a copy where its start
+  is damaged (APFS by a checkpoint; HFS+, UFS and QNX6 by the second superblock), and says that, if the volume was formatted again, this is what it held before.
+  cdexp_disk_info, cdexp_index_volume and cdexp_triage showed it, and cdexp_flagged, which every run of rounds r1220 to r1230 called, did not. Its flag
+  `volume_problems` gives the disk, the volume and the number of problems cdexp lists for it (journals apart, which have a flag of their own, and not of a
+  replayed view), never their text, and says where to read them. The number is kept as cdexp's volume lists are read, so nothing more is asked of cdexp. Problems had been shown in
+  36 of those 198 runs, 15 of them only of a journal and its view. `tests/test_1227_volume_problems.py`, with a real APFS container whose first block is overwritten; 11 mutants, all caught
+  (one after its case was added).

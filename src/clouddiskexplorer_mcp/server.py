@@ -1615,6 +1615,7 @@ async def _journal_look(disk: str, volume: str) -> None:
             return
         info, _ = await client.get("disks", disk)
         _views_listed(disk, info.get("volumes"))
+        _problems_listed(disk, info.get("volumes"))
         listed = next((v for v in info.get("volumes") or [] if isinstance(v, dict) and v.get("label") == volume), {})
         told, key = _journal_told(disk, listed), (disk, volume)
         if not listed and _AT_ALONE.fullmatch(volume) and key not in _journal_behind and key not in _journal_clean:
@@ -1677,12 +1678,33 @@ def _cut_problems(volumes: Any) -> bool:
     return any_said
 
 
+# 2026-12-27: a volume's problems were shown where its disk was looked at and its index built, and cdexp_flagged, which every
+# agent calls before its report, said nothing of them. Their number is kept as cdexp's volume lists are read. Not the journal's,
+# which has a flag of its own, nor those of a replayed view, whose note says how it was made.
+_volume_problems: dict[tuple[str, str], int] = {}
+
+
+def _problems_listed(disk: str, volumes: Any) -> None:
+    """How many problems cdexp's volume list gives each volume, remembered for cdexp_flagged; one with none is forgotten."""
+    for v in volumes if isinstance(volumes, list) else ():
+        if not isinstance(v, dict) or not isinstance(v.get("label"), str) or v["label"].endswith(REPLAYED_SUFFIX):
+            continue
+        said = v["problems"] if isinstance(v.get("problems"), list) else []
+        journal = sum(1 for p in said if isinstance(p, str) and _JOURNAL_SAID.match(p))
+        count = max(_count(v.get("problem_count")) or 0, len(said)) - journal
+        if count > 0:
+            _volume_problems[disk, v["label"]] = count
+        else:
+            _volume_problems.pop((disk, v["label"]), None)
+
+
 async def _index_problems(disk: str, volume: str) -> dict[str, Any]:
     """problem_count and problems of one volume's index, as cdexp's volume list gives them; {} where there are none."""
     try:
         info, _ = await client.get("disks", disk)
     except (CdexpApiError, CdexpStartError):
         return {}
+    _problems_listed(disk, info.get("volumes") if isinstance(info, dict) else None)
     return _problems_of(info, volume)
 
 
@@ -3211,6 +3233,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     data = _blind_info(data)
     behind, unknown = [], []
     _views_listed(disk, data.get("volumes"))
+    _problems_listed(disk, data.get("volumes"))
     views = {of: view for (name, of), view in _replayed_views.items() if name == disk}
     for v in data.get("volumes") or []:
         if isinstance(v, dict):
@@ -26270,7 +26293,7 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
     kept = {key for key in {*_incomplete, *_prefetch_stopped, *_index_beside_seen}
             if generation is not None and built_in(key) == str(generation)}
     for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen, _journal_behind,
-                   _journal_unknown, _journal_clean, _journal_looked, _replayed_views):
+                   _journal_unknown, _journal_clean, _journal_looked, _replayed_views, _volume_problems):
         for key in [k for k in memory if k[0] == disk and k not in kept]:
             memory.discard(key) if isinstance(memory, set) else memory.pop(key)
 
@@ -27941,13 +27964,22 @@ FLAG_NOTES["journal_not_replayed"] = ("journal_not_replayed: " + JOURNAL_WARNING
                                      "view of the volume with its journal replayed: look there too")
 FLAG_NOTES["journal_unknown"] = "journal_unknown: " + JOURNAL_UNKNOWN_WARNING
 
+FLAG_NOTES["volume_problems"] = (
+    "volume_problems: count is what cdexp noted when it built this volume's index, its journal apart: for example a part that could "
+    "not be read, a damaged record or folder, or a file system opened by a copy because its start is damaged. Some of it can be "
+    "harmless; with some, files are missing from every listing, or are what the volume held before it was formatted again. "
+    "cdexp_disk_info gives each volume's problems: read them, say in the report what bears on it, and report nothing "
+    "as absent from the volume without saying so")
+
 
 def _journal_flags() -> list[dict[str, Any]]:
     return [{"flag": "journal_not_replayed", "disk": disk, "volume": volume,
              **({"replayed_volume": _replayed_views[disk, volume]} if (disk, volume) in _replayed_views else {})}
             for disk, volume in sorted(_journal_behind, key=lambda k: (str(k[0]), str(k[1])))] + [
         {"flag": "journal_unknown", "disk": disk, "volume": volume}
-        for disk, volume in sorted(_journal_unknown, key=lambda k: (str(k[0]), str(k[1])))]
+        for disk, volume in sorted(_journal_unknown, key=lambda k: (str(k[0]), str(k[1])))] + [
+        {"flag": "volume_problems", "disk": disk, "volume": volume, "count": count}
+        for (disk, volume), count in sorted(_volume_problems.items(), key=lambda i: (str(i[0][0]), str(i[0][1])))]
 
 
 def _note_sudo_accounts(disk: str, volume: str, out: dict[str, Any]) -> None:
@@ -29562,7 +29594,7 @@ async def cdexp_flagged(offset: Annotated[int, Field(ge=0, description=(
     4616 records, sign-in or sign-up pages visited, form POSTs in a capture, failed logins, packages installed by hand,
     recovered documents, recovered files whose type does not fit their name, mail sent or recovered with attachments, disc burns, known-bad files,
     Recycle Bin items purged at once, an analysis that could not read its source, and a cancelled analysis's kept rows (its flags then marked partial);
-    first, volumes whose journal was not replayed (files can be missing from their listings);
+    first, volumes whose journal was not replayed (files can be missing from their listings), and those whose index has problems;
     and from tools, Linux accounts other than root that sudo names (cdexp_accounts) and hashes found in more than one
     job (cdexp_match_hashes). unread lists the finished jobs with rows that no cdexp_job_results call has read
     (superseded those a later, wider run read in their place), not_finished those that failed or were cancelled with
