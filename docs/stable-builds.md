@@ -81,6 +81,37 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261226d: ebbf119 (named 2026-12-26, tag object 63b26739)
+
+cdexp: `stable-20261226d` (1a1f6942, tag object ca35476b).
+
+Since mcp-stable-20261226c (each with its reasons and tests in docs/history.md):
+- cdexp's own start is not counted in the time a blind examination gives its list of disks, so a first call is not refused for it.
+- A diff whose rows hold mail stores offers mail-diff of the same two sides.
+- udf-history says when a file or folder got another name, and a listing gives each deleted UDF folder's time of naming.
+- A `where` test for a time to the second no longer calls that time absent where rows have it with a fraction.
+- cdexp_flagged says where a failed job would fail the same way again, and what to do in its place.
+- cdexp: a damaged ISO 9660 disc is read as far as it can be; two files of one name in a folder are two entries; a raw CD image is known by sectors 16 to 18 where its first are damaged; dynamic disks and ZFS pools are read by the copies at the disk's end where the start is damaged; fat-orphans looks at the first part of what lies outside the partitions.
+
+**Changed:** on an ISO image made on a Mac without UDF, volume `0:joliet` is volume `0` now, and the other tree is `0:rockridge`.
+**Carving is off in this pair** unless the examiner sets `CDEXP_MCP_CARVE=1`.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at ebbf119, cdexp pinned at 1a1f6942, the test files in five parts at once, each its own `--basetemp`) | 1 | 11,823 passed, 0 failed, 88 skipped (exit 0) | 4 min 11 s (the longest part) |
+| Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 11,788 passed, 0 failed, 123 skipped (each part exit 0; the same skips as the pair before) | 8 min 52 s |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+cdexp's own whole runs: 8,972 passed, 0 failed on this Mac, sweep 942 of 942; 9,008 passed, 0 failed, 147 skipped on Windows x64.
+
+**Known faults, all in cdexp and fixed after it:**
+- `journal` says "this volume has no change journal" also where damage kept it from being looked up (8 of 11 damaged copies of a test disk, by its session). cdexp_flagged's note says that none was found to read, never that there was none. Fixed in 060839f8.
+- Names can be missing with no word from damaged HFS+, UFS, QNX, F2FS and EROFS folders, and from a JFFS2 volume with a false node size. Fixed by 4f768316.
+
+Deployed on this Mac (23:49 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings);
+server_info gave cdexp 1a1f6942 (dirty false) and mcp_server {tag mcp-stable-20261226d, commit ebbf119, dirty false}, carving off, no export root. To go back: mcp-stable-20261226c with stable-20261226c, which has the journal fault too.
+
 ### mcp-stable-20261226c: fe9eb3c (named 2026-12-26, tag object 3eca5b53)
 
 cdexp: `stable-20261226c` (ad1a27c1, tag object 38bebfc9).
