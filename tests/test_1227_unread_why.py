@@ -104,6 +104,15 @@ async def test_an_index_that_has_no_gaps_gives_none(monkeypatch):
     assert (await _out(GIVEN, incomplete=False))[1] == {}
 
 
+@pytest.mark.parametrize("why, unanswered, looked_up", [(GIVEN, 1, []), (None, 0, ["/a"]), (None, 1, [])])
+async def test_an_index_built_before_says_it_again(monkeypatch, why, unanswered, looked_up):
+    asked = _notes(monkeypatch, {"/a": GIVEN["/a"]})
+    assert await srv._known_unread_why("pc", "1") == {}  # none seen built with gaps
+    srv._job_out({**JOB, "id": 4, "unreadable_why": why, "unanswered_dirs": unanswered}, 1)
+    out = await srv._known_unread_why("pc", "1")
+    assert asked == looked_up and [w["path"] for w in out.get("unreadable_why", [])] == (list(why) if why else looked_up)
+
+
 @pytest.mark.parametrize("followed", [False, True])
 async def test_a_wiped_root_is_said_where_the_index_is_built(call, cdexp_env, tmp_path, followed):
     image = bytearray(gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "floppy-1440.img.gz").read_bytes()))
@@ -119,4 +128,6 @@ async def test_a_wiped_root_is_said_where_the_index_is_built(call, cdexp_env, tm
         out = await call("cdexp_job_status", job_id=out["job"]["id"])
     (why,) = out["unreadable_why"]
     assert "unreadable_why" not in out.get("job", {})
+    again = await call("cdexp_index_volume", disk=disk, volume=volume)
+    assert again["reused"] is True and again["unreadable_why"] == out["unreadable_why"]
     assert why["path"] == "/" and "it reads as zeros" in why["note"] and "overwritten or wiped" in why["note"]

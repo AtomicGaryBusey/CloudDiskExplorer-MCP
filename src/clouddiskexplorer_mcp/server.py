@@ -1840,6 +1840,13 @@ async def _unread_why(job: Any) -> dict[str, Any]:
     return {"unreadable_why": why, "unreadable_why_note": UNREAD_WHY_NOTE} if why else {}
 
 
+async def _known_unread_why(disk: str, volume: str) -> dict[str, Any]:
+    """unreadable_why for an index that this server saw built with gaps (_incomplete), asked for again."""
+    known = _incomplete.get((disk, volume))
+    return await _unread_why({"id": known["index_job"], "disk": disk, "volume": volume, "incomplete": True, "unreadable_paths": known["paths"],
+                              "incomplete_note": INDEX_DAMAGED_NOTE if known.get("damaged") else None}) if known else {}
+
+
 async def _unread_notes(job: dict[str, Any]) -> list[tuple[str, str]]:
     """The first few unread folders of an index job and cdexp's note on each, by listing it; one that cannot be is left out."""
     found = []
@@ -3581,7 +3588,8 @@ async def cdexp_index_volume(disk: Disk, volume: Volume, rebuild: Annotated[bool
                                                 body={"rebuild": True} if rebuild else {}))
     if isinstance(started, dict) and started.get("indexed") and not started.get("job"):
         # cdexp answers job null and indexed true only when it kept a complete index; a job always builds anew.
-        started = {**started, "reused": True, "reused_note": INDEX_REUSED_NOTE, **_index_warning(disk, volume)}
+        started = {**started, "reused": True, "reused_note": INDEX_REUSED_NOTE, **_index_warning(disk, volume),
+                   **await _known_unread_why(disk, volume)}
         for job_id, lost in list(_jobs_started.items()):  # a build whose end nothing saw had finished: not lost
             if (lost["kind"], lost["disk"], lost["volume"]) == ("index", disk, volume):
                 del _jobs_started[job_id]

@@ -7230,3 +7230,7 @@ export roots) brought up to date.
   entry above), and it would have taken its place in cdexp_job_status, unscrubbed (a source that did not answer is named in it). It is now taken
   off the job as it is read, so cdexp_list_jobs does not carry it, and shown in this server's form, visible and scrubbed: at most 8 folders,
   those that the source did not answer for too, with no listing asked for. An older cdexp's are looked up as before. `tests/test_1227_unread_why.py`; 20 mutants, all caught.
+- **An index asked for again says why its folders are damaged, too (2026-12-27).** cdexp_index_volume on a volume already indexed (`reused`) gave the warning
+  about folders not read, without the reason that the job had given. It now gives `unreadable_why` there as well, from what this server kept of the job, else by listing
+  the first three folders (only where all are damaged on the volume). This ends the "Not done" of the entry two above, except for an index built before this server started:
+  nothing is known of its gaps until cdexp_disk_info or cdexp_ls says them. `tests/test_1227_unread_why.py`; 6 mutants, all caught.
