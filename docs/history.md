@@ -7366,3 +7366,7 @@ export roots) brought up to date.
 - **A split Windows image (X.swm, X2.swm) is read whole where it is the disk (cdexp 134980be; 2026-12-28; text and test).** cdexp now joins the parts beside the first of a saved disk. One stored inside a disk still opens part by part (tried on
   DISM's own split set: the first part alone gives only some of its files, and both give all with the right hashes), so check-archive's help now says which is which; it said that such files are never read. The parts' names are hidden
   in a blind examination by the pattern that hides other sets'. Test: tests/test_1228_wim.py.
+- **A split set stored inside a disk opens whole (cdexp 400d4665 with f202c8b1, asked for from here; 2026-12-28).** cdexp_open_inner of X.001, a split zip, RAR or cabinet set, or X.swm now has the other parts of the same folder; before, it opened the first part
+  alone, and only an archive's own words told. The texts say so (check-archive with `path` still reads one part, so its help gives the way round it). A set that lacks a part in the middle is read up to the gap: `image_incomplete_note` now comes with
+  cdexp_open_inner's own answer, not first with cdexp_disk_info, and cdexp_flagged has it from then on. The parts' names are hidden in a blind examination, as a saved disk's are. This replaces what the entry above says of a set inside a disk.
+  Tests: tests/test_1228_wim.py (6 mutants, all caught; a check that cdexp gives a name was removed, as it always does).

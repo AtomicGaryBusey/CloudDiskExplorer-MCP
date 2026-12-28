@@ -3341,6 +3341,12 @@ async def _image_look(disk: str) -> None:
         pass
 
 
+def _image_cut_told(disk: str, info: Any) -> dict[str, str]:
+    """_image_cut's note, under the name that cdexp_disk_info and cdexp_open_inner give it; {} where there is none."""
+    cut = _image_cut(disk, info)
+    return {"file_system_larger_note" if cut is FILE_SYSTEM_LARGER_NOTE else "image_incomplete_note": cut} if cut else {}
+
+
 def _blind_parts(text: str) -> str:
     """cdexp's text with the names of an image's own files hidden: a split set's parts, a VMDK's extents, the file a
     Hyper-V VHD Set reads now. The image names the last two, so they need not be the source's."""
@@ -3446,8 +3452,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         data["erofs_note"] = EROFS_NOTE
     data.update(_zips_beside(data.get("volumes") or []))
     data.update(_mft_search_calls(disk, data.get("volumes")))
-    if cut := _image_cut(disk, {**data, "image": image}):
-        data["file_system_larger_note" if cut is FILE_SYSTEM_LARGER_NOTE else "image_incomplete_note"] = cut
+    data.update(_image_cut_told(disk, {**data, "image": image}))
     if VHD_BY_COPY in image:
         data["image_cut_note"] = VHD_BY_COPY_NOTE
     if not data.get("source_waiting"):
@@ -17087,8 +17092,9 @@ async def cdexp_open_inner(
         "VHD/VHDX, qcow2 v2 and v3 (cdexp faab46c+), qcow v1 (cdexp def9491+), VirtualBox VDI dynamic or fixed (cdexp 7322186+), raw image, E01, "
         "Ex01 (cdexp e53c0fa+), AFF (cdexp a3a9583+), AFF4, an AFF4 logical image (cdexp ec01170+), ISO, DMG, a Windows image (.wim, cdexp 36d4cbba+) or any other image or archive cdexp reads, stored on a saved disk. The "
         "files it needs (a snapshot's or differencing disk's parent, a qcow2's backing file, a descriptor's extents, an E01's "
-        "other segments) are found by their names in the same folder of the same volume (cdexp 66822fe3+), never on this "
-        "computer; where one is not there the image is refused, saying what it needs. A VirtualBox snapshot names its parent "
+        "other segments; with cdexp f202c8b1+ the other parts of a split set given by its first: X.001, a zip, RAR, cabinet or X.swm) are found by their names in the same folder of the same volume (cdexp 66822fe3+), never on this "
+        "computer; where one is not there the image is refused, saying what it needs (a split set is read as far as it goes: "
+        "image_incomplete_note). A VirtualBox snapshot names its parent "
         "by ID alone and is refused. An ESXi -delta or -sesparse file is opened through the .vmdk that names it. An encrypted "
         "image answers image_locked with the disk name to give cdexp_unlock"))],
 ) -> dict[str, Any]:
@@ -17106,8 +17112,10 @@ async def cdexp_open_inner(
         raise ToolError(NESTED_REFUSED)
     # Review of 9be56b7: the layout cdexp answers with holds the inner image's line and evidence (an AFF's command,
     # an E01's labels): blinded as cdexp_disk_info's are.
-    opened = _blind_info(await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path}))
+    raw = await client.post("disks", disk, "volumes", volume, "open-inner", body={"path": path})
+    opened = _blind_info(raw)
     result = {"_untrusted": UNTRUSTED, **opened,
+              **_image_cut_told(raw["name"], raw),
               "note": f"use disk={opened.get('name')!r} with the other tools; it is not saved, and is forgotten "
                       "when cdexp gui stops or with cdexp_close_inner",
               "times_note": ("times inside this image were written by its own system's clock (a virtual machine's "
@@ -35018,8 +35026,8 @@ _help_more("check-archive", (
     "cdexp 36d4cbba+ reads Windows images (.wim: install.wim, winre.wim, what DISM or ImageX captured), each file against the "
     "SHA-1 the image records. Several images in one are the folders 1, 2 and so on. \"[data of no image]\" holds data that no image "
     "refers to, named by its SHA-1, as deleting an image leaves it: its names and times are not there. \"[lists of files]/N\" is image "
-    "N's own list. Not read: an .esd (LZMS), and in one part of a split set (X.swm, X2.swm) stored on a disk the files whose data is "
-    "in another part: each part opens by itself there. A set that a person added as a disk is read whole (cdexp 134980be+)."))
+    "N's own list. Not read: an .esd (LZMS), and in one part of a split set (X.swm, X2.swm) given as path the files whose data is in "
+    "another part (unchecked): open X.swm with cdexp_open_inner and check the disk that it gives, which is the whole set (cdexp f202c8b1+)."))
 for _kind, _state in (("xfs-log", "\"committed; in the active log: replayed on the next mount\""), ("ext-journal", "\"in the log\"")):
     _help_more(_kind, (  # cdexp 71a30f1a
         f"For a volume with journal_warning (not unmounted cleanly): rows whose state has {_state} are changes Linux would "

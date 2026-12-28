@@ -109,7 +109,7 @@ cdexp's own whole runs: 9,564 passed, 0 failed on this Mac, sweep 962 of 962; 9,
 The automatic security reviews of cdexp's last two commits found nothing, as cdexp's session reports; that of the ones before found three faults in the new filter and the new reader, fixed before ec4fbf1e.
 
 **Known faults, in the pair before too** (all corrected since, for the next pair). HFS+: hard links made by Linux or by macOS before 10.5, and the other names of a hard-linked folder (Time Machine's), are listed as empty files, with nothing said.
-UDF written by Linux: the end of a file that grew inside its last block is given as zeros. A crafted POSIX mode of more than 16 bits (Btrfs, ZFS, archives) makes the listing of its folder fail with an error. In this server, cdexp_find's text says that `mode` is for ext and XFS only: it works on HFS+, APFS and the other file systems that keep a POSIX mode.
+A split set (X.001, a split zip, RAR or cabinet set, X.swm) that lies inside a disk opens as its first part only; of a raw X.001 nothing says so. UDF written by Linux: the end of a file that grew inside its last block is given as zeros. A crafted POSIX mode of more than 16 bits (Btrfs, ZFS, archives) makes the listing of its folder fail with an error. In this server, cdexp_find's text says that `mode` is for ext and XFS only: it works on HFS+, APFS and the other file systems that keep a POSIX mode.
 
 Deployed on this Mac on 2026-12-28 at 06:08 PST: both tags good, server_info gave the pair with both dirty false, doctor exit 0 (23 ok, 2 missing).
 

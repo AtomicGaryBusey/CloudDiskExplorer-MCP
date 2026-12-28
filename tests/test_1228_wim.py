@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import tarfile
@@ -124,10 +125,49 @@ async def test_a_split_set_is_whole_as_a_disk_and_one_part_inside_one(call, wims
     wanted = {f["path"]: f["sha256"] for f in want["split"] if "sha256" in f}
     got = (await call("cdexp_hash_files", paths=list(wanted), **whole))["items"]
     assert len(wanted) >= 9 and sum(item.get("sha256") == wanted[item["path"]] for item in got) == len(wanted)
-    alone = await _inside(call, place, "/split.swm")
-    got = (await call("cdexp_hash_files", paths=list(wanted), **alone))["items"]
-    assert 0 < sum(item.get("sha256") == wanted[item["path"]] for item in got) < len(wanted)
-    assert "each part opens by itself there" in json.dumps(await call("cdexp_analysis_help", kind="check-archive"))
     monkeypatch.setenv("CDEXP_MCP_HIDE_SOURCES", "1")
     hidden = await call("cdexp_disk_info", disk="swmset")
     assert "split into 2 parts" in hidden["image"] and "split.swm" not in json.dumps(hidden)
+
+
+async def test_a_split_set_inside_a_disk_is_whole_and_its_parts_are_not_named_blind(call, wims, monkeypatch):
+    place, want = wims
+    opened = await call("cdexp_open_inner", path="/split.swm", **place)
+    if "split into" not in opened["image"]:
+        pytest.skip("this cdexp reads the first part alone")  # before f202c8b1
+    assert "image_incomplete_note" not in opened
+    whole = {"disk": opened["name"], "volume": opened["volumes"][0]["label"]}
+    await call("cdexp_index_volume", wait_seconds=60, **whole)
+    wanted = {f["path"]: f["sha256"] for f in want["split"] if "sha256" in f}
+    got = (await call("cdexp_hash_files", paths=list(wanted), **whole))["items"]
+    assert len(wanted) >= 9 and sum(item.get("sha256") == wanted[item["path"]] for item in got) == len(wanted)
+
+    async def checked(options, **where):
+        job = await call("cdexp_run_analysis", kind="check-archive", options=options, wait_seconds=100, **where)
+        return {r["status"] for r in (await call("cdexp_job_results", job_id=job["job"]["id"], limit=100))["rows"]}
+
+    assert "unchecked" in await checked({"path": "/split.swm"}, **place) and await checked({}, **whole) == {"ok"}
+    assert "check the disk that it gives" in json.dumps(await call("cdexp_analysis_help", kind="check-archive"))
+    monkeypatch.setenv("CDEXP_MCP_HIDE_SOURCES", "1")
+    hidden = (await call("cdexp_open_inner", path="/split.swm", **place))["image"]
+    assert "split into 2 parts (part names hidden" in hidden and "(split.swm" not in hidden
+
+
+@pytest.mark.parametrize("blind", ["", "1"])
+async def test_an_opened_set_that_lacks_a_part_says_so_at_once(call, cdexp_env, tmp_path, monkeypatch, blind):
+    with tarfile.open(tmp_path / "gap.tar", "w") as tar:
+        for n in (1, 2, 4):
+            info = tarfile.TarInfo(f"img.00{n}")
+            info.size = 65536
+            tar.addfile(info, io.BytesIO(bytes([n]) * 65536))
+    name = f"gapset{blind}"
+    subprocess.run([str(CDEXP), "add", name, str(tmp_path / "gap.tar")], env=cdexp_env, check=True, capture_output=True)
+    place = {"disk": name, "volume": (await call("cdexp_disk_info", disk=name))["volumes"][0]["label"]}
+    await call("cdexp_index_volume", wait_seconds=60, **place)
+    monkeypatch.setenv("CDEXP_MCP_HIDE_SOURCES", blind)
+    opened = await call("cdexp_open_inner", path="/img.001", **place)
+    if "split into" not in opened["image"]:
+        pytest.skip("this cdexp reads the first part alone")
+    assert opened["image_incomplete_note"] == srv.IMAGE_INCOMPLETE_NOTE and opened["size"] == 2 * 65536
+    assert srv._images_cut[opened["name"]] == "image_incomplete"
+    assert ("img.003" in opened["image"]) is not bool(blind)
