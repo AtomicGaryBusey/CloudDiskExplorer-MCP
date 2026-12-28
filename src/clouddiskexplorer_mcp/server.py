@@ -151,7 +151,7 @@ Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "Firefox's caches, never their history, nor Office's and Outlook's copies, nor Windows Defender's scan store, "
     "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
-                     "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl"]
+                     "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl", "compressed-end"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
 # Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
 # named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400). On ext and XFS
@@ -8264,8 +8264,11 @@ async def _find_filters_server_side(disk: str, volume: str) -> bool:
 
 FIND_XATTRS_FEATURE = "find-xattrs"  # cdexp bde8fb83: with ea on ext and XFS too, and user-ea and acl there; Btrfs, F2FS and EROFS since 437ec63b
 FIND_WITH_LINUX = ("user-ea", "acl")
+# cdexp ec4fbf1e: the NTFS-compressed files whose contents every cdexp before 9f449d0f gave wrong, with no warning (their last 64 KiB part
+# still compressed): what an examiner needs to know which earlier hashes to make again.
+FIND_COMPRESSED_FEATURE = "find-compressed-end"
 FIND_WITH_ANYWHERE = ("truncated-times",)
-FIND_WITH_CUT = ("not every entry is answered for: more than 5000 match, or cdexp stopped reading attributes before the last entry (note "
+FIND_WITH_CUT = ("not every entry is answered for: more than 5000 match, or cdexp stopped looking into the entries before the last one (note "
                  "says how many were not looked at): narrow the pattern or add under, kind or exclude")
 
 
@@ -8274,6 +8277,8 @@ async def _find_with(disk: str, volume: str, with_: list[str]) -> str | None:
     44ddcc35 on refuses it itself. One before gave an empty list, which reads as "no file here has one"."""
     if any(name in FIND_WITH_LINUX for name in with_):
         await _require(FIND_XATTRS_FEATURE, "bde8fb83")
+    if "compressed-end" in with_:
+        await _require(FIND_COMPRESSED_FEATURE, "ec4fbf1e")
     if "mixed-utc-offsets" in with_:
         await _require("utc-offsets", "d9a71cf")  # said before the file system: no volume has it there
     if await _declared(FIND_XATTRS_FEATURE):
@@ -8957,7 +8962,8 @@ async def cdexp_find(
         "written since), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
         "name), truncated-times (any file system: created, modified and accessed at whole seconds or milliseconds but "
         "changed not: what SetFileTime-based timestomping leaves), mixed-utc-offsets (exFAT: times recorded with "
-        "different UTC offsets, cdexp d9a71cf+). With filters, streams are not matched"))] = None,
+        "different UTC offsets, cdexp d9a71cf+), compressed-end (cdexp ec4fbf1e+: files compressed by NTFS whose contents, and so hashes, cdexp gave "
+        "wrong before 2026-12-28; they are read right now, so hash those again that an earlier result or report gave: cdexp_hash_files; slower than the others on a large volume, as it reads the records of many files). With filters, streams are not matched"))] = None,
     deleted: Deleted = "include",
     under: Annotated[str, Field(description="Only entries inside this folder (at any depth, not the folder "
                                             "itself), for example /Users")] = "/",
@@ -9042,7 +9048,7 @@ async def cdexp_find(
     if with_note and not rows:
         result["with_note"] = with_note
     if incomplete:
-        by_attribute = any(name in ("ea", *FIND_WITH_LINUX) for name in with_ or []) and await _declared(FIND_XATTRS_FEATURE)
+        by_attribute = any(name in ("ea", "compressed-end", *FIND_WITH_LINUX) for name in with_ or []) and await _declared(FIND_XATTRS_FEATURE)
         result["warning"] = (FIND_WITH_CUT if by_attribute else
                              "more than 5000 entries match: narrow the pattern or add under, kind or exclude"
                              if server_side else
