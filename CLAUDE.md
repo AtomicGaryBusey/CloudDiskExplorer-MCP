@@ -313,6 +313,8 @@ before relying on it. When it was created, it matched an independent `ast` count
   checked: the MCP server still works), and the real-world one refuses an OUTDIR inside this repository.
 - **Saving a job's results (owner decision, 2026-12-24, by pop-up): "Yes, export folder only".** `cdexp_export_results` saves a
   finished analysis's whole CSV under the export root, never overwriting, logged as the other exports are.
+- **Saving a find's list (owner decision, 2026-12-28, by pop-up): "Yes, export folder only".** `cdexp_export_find` saves every match
+  of a `cdexp_find` as CSV by the same rules: names and details, never contents. One that cdexp cut off is refused.
 - **Still not offered:** cp, collect with an output, and `--extract*`. If one is added, it goes through the same root.
 - Index builds write only cdexp's cache, but can be large (~400 MB for a macOS system volume) and
   slow. Analyses write their rows to `CDEXP_CONFIG/gui/results/*.jsonl`, which cdexp removes when it

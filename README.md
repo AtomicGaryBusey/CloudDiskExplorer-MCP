@@ -9,7 +9,7 @@ It reads evidence and never changes it. A few tools write or change state, each 
 
 | Tool | What it writes or changes | Gate |
 |---|---|---|
-| `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_carve` | files and provenance logs in a new folder (`cdexp_carve`: PhotoRec's carved files, cdexp's manifest and, while it runs, a copy of the disk or volume) | only inside `CDEXP_MCP_EXPORT_ROOT`, a folder a person sets that is private to this account; unset, export is refused |
+| `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_export_find`, `cdexp_carve` | files and provenance logs in a new folder (`cdexp_carve`: PhotoRec's carved files, cdexp's manifest and, while it runs, a copy of the disk or volume) | only inside `CDEXP_MCP_EXPORT_ROOT`, a folder a person sets that is private to this account; unset, export is refused |
 | `cdexp_case_note`, `cdexp_bookmark` | a line in the open case's examination record, marked as an agent's | only where a person sets `CDEXP_MCP_CASE_WRITE=1`; off by default |
 | `cdexp_open_secret_disk`, `cdexp_unlock` | a disk opened, or a volume unlocked, with a secret from 1Password | `CDEXP_MCP_SECRET_PREFIX`, and a person's approval of each use in a macOS dialog |
 | `cdexp_clear_jobs` | forgets finished jobs in cdexp's GUI | refused while any job runs or has unread rows, unless asked with `even_unread` |
@@ -92,7 +92,7 @@ saved disk, for `cdexp_open_inner`.
 |---|---|
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
-| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range`, `cdexp_export_results` and `cdexp_carve` may write into. Unset (the default): export is off |
+| `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_export_find` and `cdexp_carve` may write into. Unset (the default): export is off |
 | `CDEXP_MCP_STATE_DIR` | A folder, by absolute path, for the record of the job numbers given out (`job-numbers.sqlite`), so that no two servers give one job ID. Default: `.clouddiskexplorer-mcp` in the home folder. A folder that is not there is made, but not the ones above it. As with the export root, no other account may be able to change it. cdexp is not started where it cannot be written, or where it is damaged: it is never begun again by itself, as the numbers given out would not be known. Then name a new folder here for all servers. Do not delete the record, and give all servers the same folder |
 | `CDEXP_MCP_CARVE` | `1` turns on `cdexp_carve` (PhotoRec under the export root). Unset or anything else (the default): carving is refused |
 | `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://VAULT/cdexp-`. Unset (the default): secrets are off |
@@ -141,6 +141,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_carve` | Carve files by their contents with PhotoRec (cdexp 521cb983+ with `carve-output-identity`), from a whole disk or one volume, into a new folder under the export root: refused where the disk's or volume's size would not fit with 1 GiB free, the request recorded in both provenance logs before cdexp is asked (one after the other: where the second append fails, the request stays in the first alone and is not sent), the job or outcome after it, each carved file with its hashes and how the job ended as best-effort records; each carved file is hashed again and compared with cdexp's manifest (`carve_check`); cdexp checks the folder before and after PhotoRec, which writes its own files by path. Off unless `CDEXP_MCP_EXPORT_ROOT` is set and `CDEXP_MCP_CARVE` is `1` |
 | `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file), or `runs` as `cdexp_hash_range` takes them (a recovered file in several pieces), as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
+| `cdexp_export_find` | Save everything a `cdexp_find` matches as one CSV file (names, sizes, times and the other fields; never contents) into a new export folder, by the same rules. A search cut off at 5000 matches is refused. Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_export_results` | Save all rows of a finished analysis as one CSV file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_decode_text` | Decode encoded text found in evidence (base64, base64url, URL, hex, quoted-printable), locally, given as text or taken from a job's own row by a short piece of it; the output is marked untrusted |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
@@ -234,6 +235,13 @@ rules, and logs it the same way (the `export` and `file` records name the job, i
 - the rows in the file are counted and compared with the job's own count, and the written file is hashed again;
 - text the server hides (a secret in use; in a blind examination, the disks' sources) is replaced in the file too;
 - a cancelled job's file holds only the rows it kept, and the result and the log say so.
+
+`cdexp_export_find` does the same for everything that a `cdexp_find` matches, one line for each entry, with these differences:
+- the CSV is this server's own, with the same `'` before what a spreadsheet would run. A name with characters that hide or
+  reorder text has its escaped form beside it (`path_display`), and FAT times say in the file that they are local, not UTC;
+- a search that cdexp cuts off (more than 5000 matches) makes no file: narrow it, and save the parts;
+- what `cdexp_find` says about the search, such as a folder that could not be read, is in the result and the log
+  (`search_notes`), not in the file.
 
 ## Secrets
 

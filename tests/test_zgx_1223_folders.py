@@ -136,9 +136,11 @@ def test_open_folder_checks_the_folder_it_made(root, typed, monkeypatch):
 
 
 @pytest.mark.parametrize("folder", ["case/new", "case\\new"])
-@pytest.mark.parametrize("tool", ["cdexp_export", "cdexp_export_range", "cdexp_export_results", "cdexp_carve"])
+@pytest.mark.parametrize("tool", ["cdexp_export", "cdexp_export_range", "cdexp_export_results", "cdexp_export_find", "cdexp_carve"])
 async def test_each_tool_checks_the_folders_before_it_makes_anything(call, export_root, typed,  # noqa: F811
                                                                      monkeypatch, tool, folder):
+    if tool in ("cdexp_export", "cdexp_export_results", "cdexp_export_find"):
+        await call("cdexp_index_volume", disk="ntfs", volume="0", wait_seconds=60)
     if tool == "cdexp_carve":
         _cdexp(monkeypatch)
         arguments = {"disk": "pc", "volume": "1"}
@@ -147,6 +149,8 @@ async def test_each_tool_checks_the_folders_before_it_makes_anything(call, expor
     elif tool == "cdexp_export_results":
         job = await call("cdexp_run_analysis", disk="ntfs", volume="0", kind="index-slack", wait_seconds=60)
         arguments = {"job_id": job["job"]["id"]}
+    elif tool == "cdexp_export_find":
+        arguments = {"disk": "ntfs", "volume": "0", "search": {}}
     else:
         arguments = {"disk": "hidden", "offset": 0, "length": 512}
     (export_root / "case").mkdir(mode=0o700)

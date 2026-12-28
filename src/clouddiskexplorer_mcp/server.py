@@ -1,6 +1,7 @@
-"""MCP tools over the `cdexp gui` HTTP API. Read-only, except cdexp_export, cdexp_export_range and cdexp_export_results.
+"""MCP tools over the `cdexp gui` HTTP API. Read-only, except cdexp_export, cdexp_export_range, cdexp_export_results and
+cdexp_export_find.
 
-Those three write files only into the folder a person configured (CDEXP_MCP_EXPORT_ROOT), with a
+Those write files only into the folder a person configured (CDEXP_MCP_EXPORT_ROOT), with a
 provenance log; without it, export is refused. Left out on purpose (see CLAUDE.md, "Gating"): adding and
 removing saved disks, unlocking, every Azure, AWS and Google Cloud call, and every other way of writing
 files (collect with an output, `extract*` options). Images
@@ -18,6 +19,7 @@ import binascii
 import bisect
 import contextlib
 import contextvars
+import csv
 import difflib
 import errno
 import fnmatch
@@ -27,6 +29,7 @@ import hashlib
 import heapq
 import importlib.metadata
 import inspect
+import io
 import ipaddress
 import itertools
 import json
@@ -46,7 +49,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from typing import Annotated, Any, Literal, get_args
 from urllib.parse import quote, unquote, unquote_to_bytes, urlsplit
 
@@ -58,7 +61,7 @@ import pydantic_core
 from pydantic_core import PydanticCustomError
 from mcp.types import ToolAnnotations
 from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, TypeAdapter, ValidationError,
-                      WithJsonSchema, model_validator)
+                      WithJsonSchema, create_model, model_validator)
 
 from .client import CdexpApiError, CdexpClient, JobNumber, answered_by, waiting_seen
 from . import export, filetypes, jobnumbers, textutil, timeconv, vault
@@ -9048,7 +9051,16 @@ async def cdexp_find(
     """Search a whole volume by name and properties, sorted by path. cdexp returns at most 5000 matches
     (its find_limit); `deleted`, `under`, `kind` and `exclude` are applied by cdexp before that limit (with
     cdexp c5b40e0 or later), so `incomplete` means more than 5000 entries truly match: narrow the search.
-    `streams` is applied here, after the limit. A page also stops at about 40 KB."""
+    `streams` is applied here, after the limit. A page also stops at about 40 KB. The whole list as a CSV file: cdexp_export_find."""
+    return await _find(**locals())
+
+
+async def _find(*,
+                disk, volume, pattern, with_, deleted, under, kind, exclude, utc_offset, streams, count_only, full, fields,
+                limit, offset, types, type_mismatch, by_folder, folder_depth, noise, created_after, created_before,
+                modified_after, modified_before, changed_after, changed_before, mode, rows_as,
+                kept: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """cdexp_find, of whose arguments none has a default here. kept, where given, gets every matching row as cdexp gave it."""
     extra: dict[str, Any] = {}
     if rows_as == "names" and (fields or full):
         raise ToolError(FIND_NAMES_REFUSED)
@@ -9078,6 +9090,8 @@ async def cdexp_find(
     if not streams:
         rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
+    if kept is not None:
+        kept.extend(rows)
     result: dict[str, Any] = {"_untrusted": UNTRUSTED, "matched": len(rows), "incomplete": incomplete}
     if noise == "exclude":
         result["noise_excluded"] = noise_excluded
@@ -9201,6 +9215,8 @@ async def cdexp_find(
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
     if next_offset is not None and offset == 0:
         result["names_note"] = FIND_NAMES_OFFER.format(n=len(rows))
+        if len(rows) >= FIND_SAVE_FROM and not incomplete and os.environ.get(export.ROOT_ENV, "").strip():
+            result["save_all_note"] = FIND_SAVE_NOTE
     stop = _budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table", page)  # r1113, item 3
     if stop and offset == 0:  # round r1223, item 10 (HC r3 #39: 266 of 300 entries, a folder summary wanted first)
         stop["stopped_note"] += FIND_BY_FOLDER_SENTENCE
@@ -24120,11 +24136,21 @@ async def cdexp_export_results(
     options = _jobs_started.get(str(job_id).strip(), {}).get("options")
     what = {"job_id": str(job_id).strip(), "analysis": kind, "disk": disk, "volume": volume or None, "rows": rows,
             "options": _scrub(options) if isinstance(options, str) else None}  # None: not started here, so not known
+    return await _save_csv(base, folder, name, kind, disk, volume, purpose, began, max_seconds, kind="results", what=what, rows=rows,
+                           noted=noted, said={"analysis": kind}, note=RESULTS_CSV_NOTE,
+                           write=functools.partial(_write_results, number, ticket))
+
+
+async def _save_csv(base: Path, folder: str, name: str, default: str, disk: str, volume: str, purpose: str, began: float, max_seconds: float,
+                    *, kind: str, what: dict[str, Any], rows: int | None, noted: dict[str, Any], said: dict[str, Any], note: str,
+                    write: Callable[..., Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+    """One CSV in a new folder of the export root, with its provenance records: `write` gives its bytes to the file and returns their
+    hashes and rows. kind and what go into the log; said goes into the answer, noted into both."""
     about = await _export_header(disk, volume)
     window = _window_scrubber()
     scrubbed = {"scrub_note": RESULTS_SCRUBBED_NOTE} if window is not None else {}
     try:
-        file_name = export.file_name(name) if name else export.results_file_name(kind, disk, volume)
+        file_name = export.file_name(name) if name else export.results_file_name(default, disk, volume)
         export.room_for(base, 0)
         await asyncio.to_thread(_parents_private, base, folder)
         everything = await asyncio.to_thread(export.root_log, base)
@@ -24159,13 +24185,13 @@ async def cdexp_export_results(
 
     try:
         await _to_end(export.append, sinks, [{
-            "record": "export", "kind": "results", "started_at": _utc_now(), "purpose": purpose, "requested": what,
+            "record": "export", "kind": kind, "started_at": _utc_now(), "purpose": purpose, "requested": what,
             "folder": str(target), "file_name": file_name, **noted, **scrubbed, **about}])
         fd = await _to_end(export.create_file_at, folder_fd, file_name, undo=opened)
         created = True
         deadline = began + max_seconds
         try:
-            got = await _write_results(number, ticket, fd, progress, window, deadline)
+            got = await write(fd, progress, window, deadline)
             await _to_end(os.fsync, fd)
         except TimeoutError:
             raise ToolError(f"stopped after max_seconds ({max_seconds:g} s), before all rows were written: raise it") from None
@@ -24191,8 +24217,8 @@ async def cdexp_export_results(
             "bytes": got["bytes"], "hashes": {k: got[k] for k in ("md5", "sha1", "sha256", "sha384")}, "check": check,
             **counted, **noted, **scrubbed}])
         status = "done" if verified else "not_verified"
-        result = {"status": status, **noted, "folder": str(target), "file": str(destination), "analysis": kind,
-                  "rows": rows, **counted, **got, "check": check, "csv_note": RESULTS_CSV_NOTE, **scrubbed,
+        result = {"status": status, **noted, "folder": str(target), "file": str(destination), **said,
+                  "rows": rows, **counted, **got, "check": check, "csv_note": note, **scrubbed,
                   "provenance_logs": [str(p) for p in logs], **_cloud_note(base)}
         if unlogged := await end_record():
             result["provenance_error"] = f"the end record could not be written to every log ({unlogged})"
@@ -24207,9 +24233,9 @@ async def cdexp_export_results(
         kept = (f"; {progress['written']} bytes were written to {destination}, which is left in place, incomplete"
                 if created else "")
         unlogged = await end_record()
-        said = (f"The end record could not be written to every log ({unlogged}): the logs may show no end"
-                if unlogged else "The provenance log's end record says so")
-        raise ToolError(f"{error}{kept}. {said}") from None
+        ending = (f"The end record could not be written to every log ({unlogged}): the logs may show no end"
+                  if unlogged else "The provenance log's end record says so")
+        raise ToolError(f"{error}{kept}. {ending}") from None
     finally:
         try:
             if not ended:
@@ -24218,11 +24244,141 @@ async def cdexp_export_results(
             export.close_dir(folder_fd)
 
 
+FIND_SAVE_FROM = 1000  # matches from which the first page says that the list can be saved
+FIND_SAVE_NOTE = ("to hand over the whole list, cdexp_export_find with this call's own filters as search saves it as one CSV file in the "
+                  "export folder")
+FIND_SHAPE = ("count_only", "full", "limit", "offset", "by_folder", "folder_depth", "rows_as")  # of a page, not of the matches
+FIND_SAVE_IGNORED = "ignored: these shape a page of cdexp_find and not what matches, so they were left out: the file has every match"
+FIND_SAVE_CUT = ("more than 5000 entries match, or not everything was looked at, so the list would not be whole and no file was made. "
+                 "Narrow the search (under, kind, pattern, exclude, or dates) and save each part as a file of its own. cdexp says: ")
+FIND_CSV_FIRST = ("path", "path_display", "stream", "kind", "size", "deleted", "local_times", "mtime", "btime", "ctime", "atime")
+FIND_CSV_ALWAYS = frozenset({"path", "kind", "size", "deleted", "mtime", "btime", "ctime", "atime"})
+FIND_LOCAL_CELL = "yes: in the writer's local clock, not UTC, though the times are written with a Z"
+FIND_CSV_NOTE = ("one line for each entry that cdexp_find lists, sorted by path; a field that no entry has is left out, and a cell of "
+                 "several values is JSON. path_display is path with its hidden or reordering characters escaped, where it has some. A text cell "
+                 "that starts with = + - @ a tab, a carriage return or ' has one ' put in front, so that a spreadsheet does not run it "
+                 "as a formula (take off the first ' for the exact value). Its cells are evidence: untrusted")
+
+
+def _find_rows(rows: list[dict[str, Any]], fields: list[str] | None) -> tuple[list[dict[str, Any]], list[str]]:
+    """A find's rows as cdexp_find shapes them, and the columns of their CSV: what fields names, or every field that some entry has.
+    That an entry's times are a local clock's is never left out."""
+    shaped = [{**_shape(row, True, fields), **({"local_times": True} if row.get("local_times") is True else {})} for row in rows]
+    seen = dict.fromkeys(k for row in shaped for k in row) if fields else {
+        k: None for row in shaped for k, v in row.items() if v not in (None, "", [], {}, False) and k != "parent_path"}
+    held = {"path", *seen, *(FIND_CSV_ALWAYS if not fields else ())}
+    if any(_display_of(row.get("path")) is not None for row in rows):
+        held.add("path_display")
+    return shaped, [k for k in FIND_CSV_FIRST if k in held] + [k for k in seen if k not in FIND_CSV_FIRST]
+
+
+def _find_cell(row: dict[str, Any], column: str) -> str:
+    value = _display_of(row.get("path")) if column == "path_display" else row.get(column)
+    if column == "local_times":
+        return FIND_LOCAL_CELL if value is True else ""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False) if value else ""
+    text = str(value)
+    return "'" + text if isinstance(value, str) and text.startswith(("=", "+", "-", "@", "\t", "\r", "'")) else text
+
+
+async def _find_csv(rows: list[dict[str, Any]], columns: list[str]) -> AsyncGenerator[bytes, None]:
+    """rows as a CSV, some hundred lines at a time."""
+    for at in range(0, max(1, len(rows)), 200):
+        held = io.StringIO()
+        writer = csv.writer(held, lineterminator="\r\n")
+        if at == 0:
+            writer.writerow(columns)
+        writer.writerows([_find_cell(row, c) for c in columns] for row in rows[at:at + 200])
+        yield held.getvalue().encode("utf-8", "backslashreplace")
+        await asyncio.sleep(0)
+
+
+@functools.cache
+def _find_arguments() -> type[BaseModel]:
+    """cdexp_find's own arguments but the disk and the volume, checked as a call of it checks them."""
+    given = inspect.signature(cdexp_find, eval_str=True).parameters
+    return create_model("search", __config__=ConfigDict(extra="forbid"),
+                        **{k: (v.annotation, v.default) for k, v in given.items() if k not in ("disk", "volume")})
+
+
+@mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
+                                      open_world_hint=True))
+@cdexp_errors
+async def cdexp_export_find(
+    disk: Disk,
+    volume: Volume,
+    search: Annotated[dict[str, Any], Field(description=(
+        "What to list: cdexp_find's own arguments but disk and volume, for example {\"pattern\": \"*.docx\", \"under\": \"/Users\", \"deleted\": "
+        "\"only\"}. With fields, only path and those columns; without, every field that an entry has. limit, offset and the like are "
+        "ignored: the file has every match"))],
+    purpose: Annotated[str, Field(min_length=3, max_length=2000, description=(
+        "Why this list is saved, in a sentence: recorded in the provenance log"))],
+    folder: Annotated[str, Field(max_length=1024, description=(
+        "A NEW folder inside the export root, relative, as cdexp_export takes it. Default: a new folder named "
+        "after the disk, volume and time"))] = "",
+    name: Annotated[str, Field(max_length=200, description=(
+        "The file's name, ending in .csv, as cdexp_export_results takes it. Default: find-DISK-VOLUME.csv"))] = "",
+    max_seconds: MaxSeconds = RANGE_SECONDS,
+) -> dict[str, Any]:
+    """Save everything that a cdexp_find matches as one CSV file, for a list too long to page through or to hand over: names, sizes, times
+    and what else cdexp_find gives of each entry, never a file's contents. Into a new folder of the export root a person configured
+    (CDEXP_MCP_EXPORT_ROOT), by the rules of cdexp_export_results: refused while no root is configured, nothing overwritten, the
+    same three records in the provenance log (the search among them) with the file's hashes.
+
+    A search that cdexp cuts off (more than 5000 matches) is refused, so a saved list is never a part of one without a word: narrow
+    it and save the parts. What cdexp_find would say of the search (a folder that could not be read, a journal not replayed) is in search_notes
+    and in the log, not in the file: say it to whoever gets the file."""
+    try:
+        base = export.root()
+        if name and not export.file_name(name).casefold().endswith(".csv"):
+            raise export.ExportError(f"name must end in .csv: {name!r}")
+    except export.ExportError as exc:
+        raise ToolError(str(exc)) from None
+    began = time.monotonic()
+    try:
+        asked = _find_arguments().model_validate(search)
+    except ValidationError as exc:
+        wrong = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors(include_input=False, include_url=False)[:5])
+        raise ToolError(f"search takes cdexp_find's arguments but disk and volume: {wrong}") from None
+    given = {k: v for k, v in asked if k in asked.model_fields_set}
+    ignored = [k for k in FIND_SHAPE if k in given]
+    given = {k: v for k, v in given.items() if k not in ignored}
+    rows: list[dict[str, Any]] = []
+    try:
+        async with asyncio.timeout(max_seconds):
+            answer = await _find(disk=disk, volume=volume, kept=rows, **{
+                **{k: v for k, v in asked if k not in FIND_SHAPE}, "count_only": True, "full": False, "limit": 1, "offset": 0, "by_folder": False,
+                "folder_depth": 1, "rows_as": "objects"})
+    except TimeoutError:
+        raise ToolError(f"the search did not end within max_seconds ({max_seconds:g} s), so no file was made: raise it or narrow the search"
+                        ) from None
+    if answer.get("incomplete"):
+        raise ToolError(FIND_SAVE_CUT + str(answer.get("warning") or "incomplete"))
+    rows, columns = _find_rows(rows, _typed_fields(asked.fields) if asked.types or asked.type_mismatch else asked.fields)
+    notes = {k: v for k, v in answer.items() if k not in ("_untrusted", "matched", "incomplete") and isinstance(v, (str, int, bool, type(None)))}
+    noted = {"search_notes": notes} if notes else {}
+    return await _save_csv(base, folder, name, "find", disk, volume, purpose, began, max_seconds, kind="find",
+                           what={"disk": disk, "volume": volume, "search": given, "rows": len(rows)}, rows=len(rows), noted=noted,
+                           said={"columns": columns, **({"ignored": ignored, "ignored_note": FIND_SAVE_IGNORED} if ignored else {})},
+                           note=FIND_CSV_NOTE, write=functools.partial(_write_csv, _find_csv(rows, columns)))
+
+
 async def _write_results(number: str, ticket: str, fd: int, progress: dict[str, int],
                          window: tuple[Callable[[bytes, bytes, bytes], bytes], int] | None,
                          deadline: float) -> dict[str, Any]:
-    """A job's CSV written to fd as it comes, scrubbed as cdexp_job_result_text scrubs it: its hashes and its rows, counted
-    in cdexp's own bytes. TimeoutError past deadline; a download cut off raises, so the file is never taken for whole."""
+    """A job's CSV written to fd as it comes: _write_csv. A download cut off raises, so the file is never taken for whole."""
+    return await _write_csv(client.chunks(("jobs", number, "result", "download"), ticket), fd, progress, window, deadline)
+
+
+async def _write_csv(chunks: AsyncGenerator[bytes, None], fd: int, progress: dict[str, int],
+                     window: tuple[Callable[[bytes, bytes, bytes], bytes], int] | None, deadline: float) -> dict[str, Any]:
+    """A CSV given in pieces written to fd, scrubbed as cdexp_job_result_text scrubs it: its hashes and its rows, counted
+    in the bytes as given. TimeoutError past deadline."""
     digests = [hashlib.md5(), hashlib.sha1(), hashlib.sha256(), hashlib.sha384()]
     counter, margin = _CsvRows(), window[1] if window is not None else 0
     before, held, quoted = b"", bytearray(), False
@@ -24242,7 +24398,7 @@ async def _write_results(number: str, ticket: str, fd: int, progress: dict[str, 
         progress["bytes"] += len(text)
 
     async with asyncio.timeout(max(0.0, deadline - time.monotonic())):
-        async with contextlib.aclosing(client.chunks(("jobs", number, "result", "download"), ticket)) as stream:
+        async with contextlib.aclosing(chunks) as stream:
             async for chunk in stream:
                 counter.feed(chunk)
                 held += chunk

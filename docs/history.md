@@ -6836,7 +6836,7 @@ export roots) brought up to date.
   `ignored`, the note and `owners_error`; one still running gives its job. Tests: tests/test_1226_round.py, tests/test_lists1.py and a real volume in tests/test_tools.py (9 mutants, all caught).
 - **A page of entries takes the last few where they cost no more than saying they are left out (round r1226, item 8; 2026-12-24).** Two runs' cdexp_find pages stopped one entry short of the end, and round r1225's note then took some 500
   bytes to say so. A cdexp_find or cdexp_ls page whose rest fits in 500 bytes more (`PAGE_END_ROOM`, no more than the stop fields it saves) now holds it. Tests: tests/test_1226_round.py (6 mutants, all caught). The same for
-  a job's rows: not built, decided (measured on 2026-12-25). Not done: a find's whole list as a file.
+  a job's rows: not built, decided (measured on 2026-12-25). A find's whole list as a file: `cdexp_export_find`, 2026-12-28.
 - **A test's follower ends with its test (2026-12-24).** A suite failed in tests/test_r1110.py (cdexp_clear_jobs refused: "still following an export or a carve"): the tests share one event loop, and the follower of a job that tests/test_carve.py made up
   went on looking for it. Which files share a process decides whether that shows. conftest's _per_test_memory now cancels and forgets the followers of exports and carves after each test. The server is not changed.
 - **Kind `mft-search` (cdexp d47f30c2, feature mft-search; 2026-12-24).** The NTFS file records found anywhere on a volume: for one whose `$MFT` is lost, and for what is left from before a format. No options, no index, any volume.
@@ -7370,3 +7370,11 @@ export roots) brought up to date.
   alone, and only an archive's own words told. The texts say so (check-archive with `path` still reads one part, so its help gives the way round it). A set that lacks a part in the middle is read up to the gap: `image_incomplete_note` now comes with
   cdexp_open_inner's own answer, not first with cdexp_disk_info, and cdexp_flagged has it from then on. The parts' names are hidden in a blind examination, as a saved disk's are. This replaces what the entry above says of a set inside a disk.
   Tests: tests/test_1228_wim.py (6 mutants, all caught; a check that cdexp gives a name was removed, as it always does).
+- **A find's whole list saved as a file: `cdexp_export_find` (owner decision by pop-up, 2026-12-28: "Yes, export folder only"; asked for by two runs of r1232, and in r1226).** It takes cdexp_find's own arguments as `search`, checked by cdexp_find's own signature, runs
+  that search and writes every match as one CSV. The writing, the new folder, the three log records, the re-hash and the failures are cdexp_export_results' (now `_save_csv`, which both call), so the rules are the same. What differs, and why:
+  - cdexp gives at most 5,000 matches. A list that it cut off is refused before anything is made: once handed over, a file could not say that it is a part.
+  - The CSV is made here, cell by cell: the same `'` before what a spreadsheet would run; `path_display` where a name hides characters; and `local_times` says in words that FAT times are not UTC, as a file has no note beside it.
+  - fields choose the columns; without them, every field that some entry has. What shapes a page (limit, offset, count_only and the like) is named in `ignored`.
+  - What cdexp_find would warn of is in `search_notes`, in the answer and in the log. Not in the file, which stays a plain table.
+  - cdexp_find's first page offers it from 1,000 matches, where a person has set an export root and the list is whole.
+  Tests: tests/test_1228_export_find.py (34 mutants, all caught after five got a case). Not done: more than 5,000 matches in one file, which needs a find of cdexp's without its limit.
