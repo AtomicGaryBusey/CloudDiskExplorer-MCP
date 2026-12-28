@@ -7363,3 +7363,6 @@ export roots) brought up to date.
 - **cdexp_stat no longer says "owner: null" of an archive's file whose owner is recorded (cdexp 7920964d, 29b7e5cf; 2026-12-28).** cdexp now gives the owner, group and access list of a file in a Windows image among its archive details, as it
   long gave the owner of one in a tar or RAR file; its own `owner` is ext's only, and its null beside them read as "no owner recorded". Where the archive details name an owner, that null is left out and `owner_note` says where it is. A detail
   over 12,000 characters (`ARCHIVE_DETAIL_SHOWN`; a crafted access list, which cdexp cuts at 100 entries) is cut, with its length. Tests: tests/test_1228_wim.py (9 mutants, all caught, after one got a case).
+- **A split Windows image (X.swm, X2.swm) is read whole where it is the disk (cdexp 134980be; 2026-12-28; text and test).** cdexp now joins the parts beside the first of a saved disk. One stored inside a disk still opens part by part (tried on
+  DISM's own split set: the first part alone gives only some of its files, and both give all with the right hashes), so check-archive's help now says which is which; it said that such files are never read. The parts' names are hidden
+  in a blind examination by the pattern that hides other sets'. Test: tests/test_1228_wim.py.

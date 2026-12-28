@@ -35018,7 +35018,8 @@ _help_more("check-archive", (
     "cdexp 36d4cbba+ reads Windows images (.wim: install.wim, winre.wim, what DISM or ImageX captured), each file against the "
     "SHA-1 the image records. Several images in one are the folders 1, 2 and so on. \"[data of no image]\" holds data that no image "
     "refers to, named by its SHA-1, as deleting an image leaves it: its names and times are not there. \"[lists of files]/N\" is image "
-    "N's own list. Not read: an .esd (LZMS), and in a split set (.swm) the files whose data is in another part."))
+    "N's own list. Not read: an .esd (LZMS), and in one part of a split set (X.swm, X2.swm) stored on a disk the files whose data is "
+    "in another part: each part opens by itself there. A set that a person added as a disk is read whole (cdexp 134980be+)."))
 for _kind, _state in (("xfs-log", "\"committed; in the active log: replayed on the next mount\""), ("ext-journal", "\"in the log\"")):
     _help_more(_kind, (  # cdexp 71a30f1a
         f"For a volume with journal_warning (not unmounted cleanly): rows whose state has {_state} are changes Linux would "

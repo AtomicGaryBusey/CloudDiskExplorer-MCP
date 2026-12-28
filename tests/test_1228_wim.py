@@ -107,3 +107,27 @@ def test_a_very_long_archive_detail_is_cut_with_its_length():
     most = srv.ARCHIVE_DETAIL_SHOWN
     out = srv._stat_archive({"archive": [["access", "a" * most], ["audited", "b" * (most + 1)]]})
     assert out == {"archive": [["access", "a" * most], ["audited", "b" * most + f"... (cut: {most + 1} characters in all)"]]}
+
+
+async def test_a_split_set_is_whole_as_a_disk_and_one_part_inside_one(call, wims, cdexp_env, tmp_path, monkeypatch):
+    place, want = wims
+    with tarfile.open(FIXTURE) as tar:
+        for name in ("split.swm", "split2.swm"):
+            (tmp_path / name).write_bytes(tar.extractfile(name).read())
+    subprocess.run([str(CDEXP), "add", "swmset", str(tmp_path / "split.swm")], env=cdexp_env, check=True, capture_output=True)
+    info = await call("cdexp_disk_info", disk="swmset")
+    if "split into" not in info["image"]:
+        pytest.skip("this cdexp reads the first part alone")  # before 134980be
+    assert "split into 2 parts (split.swm ...)" in info["image"]
+    whole = {"disk": "swmset", "volume": info["volumes"][0]["label"]}
+    await call("cdexp_index_volume", wait_seconds=60, **whole)
+    wanted = {f["path"]: f["sha256"] for f in want["split"] if "sha256" in f}
+    got = (await call("cdexp_hash_files", paths=list(wanted), **whole))["items"]
+    assert len(wanted) >= 9 and sum(item.get("sha256") == wanted[item["path"]] for item in got) == len(wanted)
+    alone = await _inside(call, place, "/split.swm")
+    got = (await call("cdexp_hash_files", paths=list(wanted), **alone))["items"]
+    assert 0 < sum(item.get("sha256") == wanted[item["path"]] for item in got) < len(wanted)
+    assert "each part opens by itself there" in json.dumps(await call("cdexp_analysis_help", kind="check-archive"))
+    monkeypatch.setenv("CDEXP_MCP_HIDE_SOURCES", "1")
+    hidden = await call("cdexp_disk_info", disk="swmset")
+    assert "split into 2 parts" in hidden["image"] and "split.swm" not in json.dumps(hidden)
