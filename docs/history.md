@@ -7378,3 +7378,7 @@ export roots) brought up to date.
   - What cdexp_find would warn of is in `search_notes`, in the answer and in the log. Not in the file, which stays a plain table.
   - cdexp_find's first page offers it from 1,000 matches, where a person has set an export root and the list is whole.
   Tests: tests/test_1228_export_find.py (34 mutants, all caught after five got a case). Not done: more than 5,000 matches in one file, which needs a find of cdexp's without its limit.
+- **Solid Windows images (.esd) and split sets named by path (cdexp a67968ff, 2026-12-28).** cdexp_ls of an .esd points at check-archive, as for a .wim; cdexp declares no feature for it, so `rock-ridge-owner`, the newest one before it, stands for it
+  (a cdexp between the two is pointed at a check that refuses the file by name: no wrong answer). The help says that such a read is slow, and that check-archive's path to X.swm (or X.zip, X.part1.rar) now reads the parts beside it: the
+  advice to open the set first is gone. A set can have thousands of parts, so each archive's `parts` in the summary is cut to five with `parts_total`. The parts' names are not hidden in a blind examination: they are files of the evidence's own
+  volume, which cdexp_ls lists; what is hidden is a disk's own source. The limits hold for a slow first read (600 s for one request to cdexp). Tests: tests/test_1228_wim.py (10 mutants, all caught).

@@ -10,6 +10,8 @@ import tarfile
 import pytest
 from conftest import CDEXP, CDEXP_SRC
 
+from test_round26 import _job
+
 import clouddiskexplorer_mcp.server as srv
 
 FIXTURE = CDEXP_SRC / "tests" / "fixtures" / "wim-dism.tar.xz"
@@ -56,7 +58,7 @@ async def test_ls_of_one_points_at_its_check_which_runs(call, wims):
 
 
 @pytest.mark.parametrize("name, features, pointed", [
-    ("a.WIM", True, True), ("a.swm", True, True), ("a.wim", False, False), ("a.swm", False, False), ("a.zip", False, True), ("a.esd", True, False)])
+    ("a.WIM", True, True), ("a.swm", True, True), ("a.wim", False, False), ("a.swm", False, False), ("a.zip", False, True), ("a.esd", False, False)])
 async def test_an_older_cdexp_gets_no_pointer_to_what_it_cannot_read(monkeypatch, name, features, pointed):
     async def declared():
         return [srv.CHECK_ARCHIVE_PATH_FEATURE, *([srv.WIM_SINCE_FEATURE] if features else [])]
@@ -64,6 +66,47 @@ async def test_an_older_cdexp_gets_no_pointer_to_what_it_cannot_read(monkeypatch
     monkeypatch.setattr(srv, "_features", declared)
     out = await srv._archive_pointer("d", "1", "/" + name, [{"name": name, "kind": "file"}])
     assert bool(out) is pointed
+
+
+@pytest.mark.parametrize("newest, pointed", [(srv.ESD_SINCE_FEATURE, True), (srv.WIM_SINCE_FEATURE, False)])
+async def test_an_esd_is_pointed_at_where_it_is_read(monkeypatch, newest, pointed):
+    async def declared():
+        return [srv.CHECK_ARCHIVE_PATH_FEATURE, srv.WIM_SINCE_FEATURE, newest]
+
+    monkeypatch.setattr(srv, "_features", declared)
+    assert bool(await srv._archive_pointer("d", "1", "/a.ESD", [{"name": "a.ESD", "kind": "file"}])) is pointed
+
+
+def _reads_esd():
+    return (CDEXP_SRC / "cdexp" / "lzms.py").exists()  # a67968ff
+
+
+async def test_an_esd_opens_and_checks_as_any_other(call, wims):
+    if not _reads_esd():
+        pytest.skip("this cdexp does not read them")
+    place, want = wims
+    inside = await _inside(call, place, "/solid.esd")
+    wanted = {f["path"]: f["sha256"] for f in want["first"] if "sha256" in f}
+    got = (await call("cdexp_hash_files", paths=list(wanted), **inside))["items"]
+    assert len(wanted) == 8 and {item["path"]: item.get("sha256") for item in got} == wanted
+    out = await call("cdexp_ls", path="/solid.esd", **place)
+    job = await call("cdexp_run_analysis", wait_seconds=100, **out["check_archive_call"]["arguments"])
+    assert {r["status"] for r in (await call("cdexp_job_results", job_id=job["job"]["id"], limit=100))["rows"]} == {"ok"}
+
+
+def test_a_long_list_of_parts_is_cut_with_its_count():
+    most = srv.ARCHIVE_PARTS_SHOWN
+    kept = [{"path": "/a", "parts": ["x"] * most}, {"path": "/b"}, {"path": "/c", "parts": None}, "odd"]
+    out = srv._archive_parts_cut({"counts": {"ok": 1}, "archives": [*kept, {"path": "/d", "parts": [f"/{i}" for i in range(most + 1)]}]})
+    assert out == {"counts": {"ok": 1}, "archives": [*kept, {"path": "/d", "parts": [f"/{i}" for i in range(most)], "parts_total": most + 1}]}
+    for other in (None, {}, {"archives": None}, {"archives": {}}):
+        assert srv._archive_parts_cut(other) == other
+
+
+async def test_a_page_of_check_archive_gives_the_cut_list(call, monkeypatch):
+    _job(monkeypatch, [{"status": "ok", "archive": "/a.zip", "path": "/m"}], "check-archive", ["check-archive"],
+               summary={"archives": [{"path": "/a.zip", "parts": ["/p"] * 9}]})
+    assert (await call("cdexp_job_results", job_id="1-1"))["summary"]["archives"][0]["parts_total"] == 9
 
 
 async def test_stat_gives_a_files_owner_and_access_list(call, cdexp_env):
@@ -146,8 +189,9 @@ async def test_a_split_set_inside_a_disk_is_whole_and_its_parts_are_not_named_bl
         job = await call("cdexp_run_analysis", kind="check-archive", options=options, wait_seconds=100, **where)
         return {r["status"] for r in (await call("cdexp_job_results", job_id=job["job"]["id"], limit=100))["rows"]}
 
-    assert "unchecked" in await checked({"path": "/split.swm"}, **place) and await checked({}, **whole) == {"ok"}
-    assert "check the disk that it gives" in json.dumps(await call("cdexp_analysis_help", kind="check-archive"))
+    assert await checked({}, **whole) == {"ok"}
+    if _reads_esd():  # the same commit's: a path to the first part reads the others too
+        assert await checked({"path": "/split.swm"}, **place) == {"ok"}
     monkeypatch.setenv("CDEXP_MCP_HIDE_SOURCES", "1")
     hidden = (await call("cdexp_open_inner", path="/split.swm", **place))["image"]
     assert "split into 2 parts (part names hidden" in hidden and "(split.swm" not in hidden

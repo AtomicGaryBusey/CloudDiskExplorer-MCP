@@ -8799,13 +8799,28 @@ def _ext_slack_other(row: Any) -> bool:
 # path listed is one live file named as an archive cdexp reads (archive/__init__.py's kinds, by name here; cdexp itself
 # reads them by content), and cdexp declares check-archive-path, the call that reads its members, with the agent's own
 # path. An image file (VHD, E01, ...) opens with cdexp_open_inner, which the note names.
-ARCHIVE_NAME = re.compile(r"\.(zip|7z|rar|cab|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|ad1|l01|lx01|wim|swm)\Z", re.IGNORECASE)
+ARCHIVE_NAME = re.compile(r"\.(zip|7z|rar|cab|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|ad1|l01|lx01|wim|swm|esd)\Z", re.IGNORECASE)
 # A Windows image is read since cdexp 36d4cbba, which declares no feature for it: one that came after it, 1433f7ab's, stands for it.
 WIM_NAME = re.compile(r"\.(wim|swm)\Z", re.IGNORECASE)
 WIM_SINCE_FEATURE = "linux-xattr-download"
+ESD_NAME = re.compile(r"\.esd\Z", re.IGNORECASE)  # the same with solid blocks: read since a67968ff, of no feature either
+ESD_SINCE_FEATURE = "rock-ridge-owner"  # 3186ae96's, the newest before it
 ARCHIVE_LS_NOTE = ("this path is an archive file, so ls gives its own entry, not its members: check_archive_call lists "
                    "and verifies them (each member's path, size and hashes); cdexp_open_inner opens a disk image "
                    "inside it")
+
+
+ARCHIVE_PARTS_SHOWN = 5
+
+
+def _archive_parts_cut(summary: Any) -> Any:
+    """check-archive's summary with the first files alone of each split set under archives (a set can have thousands), and their number."""
+    archives = summary.get("archives") if isinstance(summary, dict) else None
+    if not isinstance(archives, list):
+        return summary
+    return {**summary, "archives": [
+        {**a, "parts": a["parts"][:ARCHIVE_PARTS_SHOWN], "parts_total": len(a["parts"])}
+        if isinstance(a, dict) and isinstance(a.get("parts"), list) and len(a["parts"]) > ARCHIVE_PARTS_SHOWN else a for a in archives]}
 
 
 async def _archive_pointer(disk: str, volume: str, path: str, rows: list[Any]) -> dict[str, Any]:
@@ -8816,6 +8831,8 @@ async def _archive_pointer(disk: str, volume: str, path: str, rows: list[Any]) -
         if not await _declared(CHECK_ARCHIVE_PATH_FEATURE):
             return {}
         if WIM_NAME.search(path.rstrip("/")) and not await _declared(WIM_SINCE_FEATURE):
+            return {}
+        if ESD_NAME.search(path.rstrip("/")) and not await _declared(ESD_SINCE_FEATURE):
             return {}
     except Exception:  # noqa: BLE001 - never the reason a call fails
         return {}
@@ -17106,7 +17123,7 @@ async def cdexp_open_inner(
         "The image file on the volume: a VMDK (monolithicSparse or streamOptimized, with cdexp 5eb7a61 or later; a "
         "descriptor with flat or split extents beside it, or a snapshot over its parent, with cdexp 2ea72b4 or later), "
         "VHD/VHDX, qcow2 v2 and v3 (cdexp faab46c+), qcow v1 (cdexp def9491+), VirtualBox VDI dynamic or fixed (cdexp 7322186+), raw image, E01, "
-        "Ex01 (cdexp e53c0fa+), AFF (cdexp a3a9583+), AFF4, an AFF4 logical image (cdexp ec01170+), ISO, DMG, a Windows image (.wim, cdexp 36d4cbba+) or any other image or archive cdexp reads, stored on a saved disk. The "
+        "Ex01 (cdexp e53c0fa+), AFF (cdexp a3a9583+), AFF4, an AFF4 logical image (cdexp ec01170+), ISO, DMG, a Windows image (.wim, cdexp 36d4cbba+; .esd, cdexp a67968ff+) or any other image or archive cdexp reads, stored on a saved disk. The "
         "files it needs (a snapshot's or differencing disk's parent, a qcow2's backing file, a descriptor's extents, an E01's "
         "other segments; with cdexp f202c8b1+ the other parts of a split set given by its first: X.001, a zip, RAR, cabinet or X.swm) are found by their names in the same folder of the same volume (cdexp 66822fe3+), never on this "
         "computer; where one is not there the image is refused, saying what it needs (a split set is read as far as it goes: "
@@ -32109,6 +32126,8 @@ async def cdexp_job_results(
             del extra["shadow_note"]  # complete-lists runs, item 12: as burn_note
     end = offset + len(rows)
     summary = _scrub_all(page.get("summary"))
+    if page.get("analysis") == "check-archive":
+        summary = _archive_parts_cut(summary)
     if page.get("analysis") == "diff" and isinstance(summary, dict) and isinstance(summary.get("unread_directories"), dict):
         summary, unread = _unread_cut(summary, offset)
         extra.update(unread)
@@ -35182,8 +35201,9 @@ _help_more("check-archive", (
     "cdexp 36d4cbba+ reads Windows images (.wim: install.wim, winre.wim, what DISM or ImageX captured), each file against the "
     "SHA-1 the image records. Several images in one are the folders 1, 2 and so on. \"[data of no image]\" holds data that no image "
     "refers to, named by its SHA-1, as deleting an image leaves it: its names and times are not there. \"[lists of files]/N\" is image "
-    "N's own list. Not read: an .esd (LZMS), and in one part of a split set (X.swm, X2.swm) given as path the files whose data is in "
-    "another part (unchecked): open X.swm with cdexp_open_inner and check the disk that it gives, which is the whole set (cdexp f202c8b1+)."))
+    "N's own list. An .esd (LZMS, solid blocks) is read since cdexp a67968ff: slowly, as a file there costs the decompression of what lies "
+    "before it in its block, so that the first read of one can take some 20 seconds. A path to the first part of a split set (X.swm, X.zip with "
+    "X.z01, X.part1.rar) reads the parts beside it too (cdexp a67968ff+; before, that part alone): archive says of how many."))
 for _kind, _state in (("xfs-log", "\"committed; in the active log: replayed on the next mount\""), ("ext-journal", "\"in the log\"")):
     _help_more(_kind, (  # cdexp 71a30f1a
         f"For a volume with journal_warning (not unmounted cleanly): rows whose state has {_state} are changes Linux would "
