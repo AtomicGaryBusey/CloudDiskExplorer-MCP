@@ -79,7 +79,9 @@ async def test_photorec_writes_in_cdexps_cache_and_never_in_the_export_folder(ca
     saw = json.loads(seen.read_text(encoding="utf-8"))
     # "PhotoRec worked in a private folder of cdexp's cache, never in this one": its output, its log and its input copy
     assert _inside(saw["told"], tmp_path / "cache") and not _inside(saw["told"], export_root) and _inside(saw["cwd"], tmp_path / "cache")
-    assert _inside(saw["image"], tmp_path / "cache")  # the tool's text: cdexp copies the disk or volume into its cache first
+    # The tool's text: a copy in cdexp's cache, or (cdexp 4633ff7f+) a whole plain local raw image itself, which stays as it was
+    assert _inside(saw["image"], tmp_path / "cache") or (not volume and os.path.samefile(saw["image"], tmp_path / "carved.img"))
+    assert (tmp_path / "carved.img").read_bytes() == image
     assert set(saw["before"]) == {f"place/{export.LOG_NAME}", f"{export.PRIVATE}/{export.LOG_NAME}"} and saw["after"] == saw["before"]
     carved = {name: digest for name, digest in saw["staging"].items() if name.endswith(".png")}
     assert hashlib.sha256(_png(3)).hexdigest() in carved.values() and any(n.endswith("report.xml") for n in saw["staging"])

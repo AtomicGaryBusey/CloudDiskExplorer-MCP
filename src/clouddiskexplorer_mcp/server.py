@@ -23686,7 +23686,7 @@ async def cdexp_carve(
     """Off unless the examiner set CDEXP_MCP_CARVE=1. Carve files by their contents with PhotoRec (cdexp stable-20261218+), from the
     whole disk or one volume, into a new folder under the export root a person configured (CDEXP_MCP_EXPORT_ROOT):
     files a file system no longer lists, found by their signatures. Refused while no root is configured. cdexp first copies the
-    disk or volume into its cache, and the job fails where that does not fit there. Runs as a background
+    disk or volume into its cache (with cdexp 4633ff7f+ not a whole plain local raw image, which PhotoRec then reads itself), and the job fails where that does not fit there. Runs as a background
     job: follow it with cdexp_job_status; its rows (cdexp_job_results) give each carved file, its size, hashes and
     runs on the disk or volume. Both provenance logs record the request, the job and how it ended. The folder is checked by
     cdexp before and after PhotoRec, which never writes in it (custody_note)."""
