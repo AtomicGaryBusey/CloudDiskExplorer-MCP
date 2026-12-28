@@ -348,7 +348,7 @@ DIFF_ESTIMATE_FEATURE = "diff-hash-estimate"  # cdexp 164023eb: what a hashed di
 DIFF_FETCH_LIMIT_FEATURE = "diff-fetch-limit"  # cdexp 35d3314b: a diff that ends before it asks remote sources for more than that
 DIFF_HASH_CHANGED_FEATURE = "diff-hash-changed"  # cdexp c8d81e8a: hashes only the files whose entries differ already
 DIFF_HASH_MAX_FEATURE = "diff-hash-max-size"  # cdexp 9eab2a64, 49af5d50: hash only files up to N bytes
-FIND_MODE_FEATURE = "find-mode"  # cdexp 0161e57b, d7f55df1: find's mode (ext and XFS; cdexp's 400 elsewhere)
+FIND_MODE_FEATURE = "find-mode"  # cdexp 0161e57b, d7f55df1: find's mode (cli.POSIX_MODE_FS, and Rock Ridge since 3186ae96; cdexp's 400 elsewhere)
 DIFF_BY_FOLDER_FEATURE = "diff-by-folder"  # cdexp 5fbcffc: folder_depth and summary.by_folder
 ANALYSIS_PARTIAL_FEATURE = "analysis-partial"  # cdexp 2f07dd5: a cancelled analysis keeps its rows
 RECYCLE_REMOVED_FEATURE = "recycle-bin-removed"  # cdexp 979739e: recycle-bin's removed and removed_how
@@ -9034,7 +9034,8 @@ async def cdexp_find(
         "FAT), which a forger setting the other times often leaves: ISO 8601 as for created_after, cdexp 3bb37a7+"))] = "",
     changed_before: Annotated[str, Field(max_length=40, description="As changed_after, exclusive")] = "",
     mode: Annotated[str, Field(max_length=32, description=(
-        "ext and XFS only (cdexp d7f55df1+, feature find-mode): entries whose POSIX mode has every bit named: setuid, "
+        "Entries whose POSIX mode has every bit named, on file systems that keep one (HFS+, APFS, ext, XFS, Btrfs, ZFS, UFS and others; "
+        "an ISO's Rock Ridge tree, cdexp 3186ae96+; not NTFS or FAT; cdexp d7f55df1+, feature find-mode): setuid, "
         "setgid, sticky, world-writable, or octal bits such as 4000"))] = "",
     rows_as: FindRowsAs = "objects",
 ) -> dict[str, Any]:
