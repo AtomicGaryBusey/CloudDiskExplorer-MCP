@@ -7177,8 +7177,7 @@ export roots) brought up to date.
 - **cdexp_accounts counts the sudo rules that match no account (round r1230, 2026-12-26).** `sudo_rules: 3` stood beside two rules under the
   users of the Linux case, and the third read as missing: cdexp counts every rule of the sudoers files, and one can name a group with no member. Each
   Linux finding with such rules has `sudo_rules_unmatched` now, counted over all its users before the page is cut, with a note of what
-  they can be and where to read them; none where cdexp stopped matching rules. Not done: the rules themselves (cdexp gives their
-  number alone). `tests/test_1230_sudo_rules.py`; 10 mutants, all caught (one after its case was made able to fail).
+  they can be and where to read them; none where cdexp stopped matching rules. The rules themselves came with cdexp fef7609d (`sudo_unmatched`, 2026-12-28). `tests/test_1230_sudo_rules.py`; 10 mutants, all caught (one after its case was made able to fail).
 - **Decided against: this server typing and hashing a Recycle Bin's small items itself (2026-12-27).** Looked at what the runs did after
   recycle-bin in rounds r1229 (its third set) and r1230, four runs of each of three cases. USB: the recycled item was one path of a cdexp_hash_files call
   for 6 files, wanted anyway (2 of 4 runs hashed it again beside one other file). Data Leakage PC: one cdexp_file_types call for all 17 paths. Windows 10: one of
@@ -7208,7 +7207,7 @@ export roots) brought up to date.
   `row_note` (that the row asked for does not); if they hold different ones, the error says so and names two rows to choose between, as it
   does without `row`. A piece that the row does hold, but over a payload's end, keeps its own error. The parameter's description says that it
   is not a log's line number. Tests: `tests/test_1226_piece_row.py`; 11 mutants: 10 caught, and the one that lost `lenient` after a case was added.
-  Not done: `rows_as: "names"` on cdexp_ls (one run; the error names the two values it takes). The round itself: 25.5 of 26 asked (98.1%;
+  `rows_as: "names"` on cdexp_ls (one run asked) came the same day (`tests/test_1227_ls_names.py`). The round itself: 25.5 of 26 asked (98.1%;
   r1230 25.33), 2.5 of 4 unasked, 307.3 turns, with mcp-stable-20261227.
 - **cdexp_flagged says how many volumes could not be read (2026-12-27).** A hand trial of cdexp 6d96a89b with both superblocks of a UFS volume damaged: the
   volume is listed with a null fs_type, and its description ends with why; cdexp_flagged, asked before a report, said nothing of it, so a whole volume could go
@@ -7286,7 +7285,7 @@ export roots) brought up to date.
   `journal_not_replayed` is cdexp's own true and false (two images) and no field (not indexed). A real one was never seen to change its mind of a volume, so the tests put the
   flags there themselves. With c3b322c0's loop the test fails: that fault did show with a real answer of cdexp's, not only with made-up ones. 7 mutants, all caught. A
   null verdict and lists with odd entries stay made up.
-- **Corrected (2026-12-27):** cdexp 8ce18221 gives `missing_bytes` for QNX6 and UDF too, except write-once UDF discs; QNX4 and JFFS2 still have none. Not done yet: a partition made smaller than its file system
+- **Corrected (2026-12-27):** cdexp 8ce18221 gives `missing_bytes` for QNX6 and UDF too, except write-once UDF discs; QNX4 and JFFS2 still have none. Done later the same day (`file_system_larger`): a partition made smaller than its file system
   (offset + size + missing_bytes within the disk) also sets `image_incomplete`, whose words are too strong for it; the note names that cause.
 - **check-image on a DMG (cdexp 3d2d9295, feature check-image-dmg; 2026-12-27): said for what it is.** A finished check with `verified: true` was told as "the MD5 or SHA-1 stored at acquisition matched", which would
   have been false of a DMG: it keeps CRC-32s, which show damage and not whether somebody changed the image. A DMG's result (told by `partition checksums` in the summary)
@@ -7330,7 +7329,7 @@ export roots) brought up to date.
 - **Evaluation round r1232 (2026-12-27; mcp-stable-20261228 with stable-20261228, three sets).** Asked rows 26 of 26 in every set (r1231: 25.5), unasked 2.17 (2.5); mean 309 turns and 36.2 minutes a set. The gain is within what rounds differ by, and is not shown to come from the build.
   The score is in the evaluation data folder (r1232). Fixed from its friction logs, item 1: **the refusal of a diff with `hash_changed` opened as that of `hash` does** ("can read every file's data on both sides"), and said that it likely reads far less some 1,800 characters on; an agent took
   the 287 minutes for its cost. It now opens with that, and with hash_estimate as the way to know; the gate and its figures are the same. Not done, each named by an agent: a find's list as a file (two runs; new export scope, the owner's decision); the text of sudoers' unmatched rules in
-  cdexp_accounts; the refusal's opening where a side's size is not known.
+  cdexp_accounts, and the refusal's opening where a side's size is not known (both done on 2026-12-28).
 - **Looked at from r1232, no change (2026-12-27): cdexp_flagged on the Linux case's packages.** In all three sets it gave the packages job as unread (2,071 rows, no page of them asked for: cdexp_system gives the installs typed by hand, not the rows) and packages on the other view of the volume as
   not run, with `ran_on_other_view`. Both were true, and its notes say that a reason in the report settles them. The text of the sudoers rules that match nobody was asked of cdexp, which gives their number alone. cdexp_owner takes a disk's offsets
   (disk_offset), and the search's result that an agent converted by hand says so.
@@ -7356,3 +7355,4 @@ export roots) brought up to date.
   The evaluation was checked with cdexp 4c3303a2 on copies of a run's caches: the laptop's volume holds 212 such files, the desktop's three hold 3 (OneDrive logs), the PC's two none (its shadow copy was not searched). No kept run's call named one, and no result or report gives a hash near one's path; only three names appear, in listings. The key's hashes are the publishers'.
 - **cdexp_stat's `xattrs_from` (2026-12-28): every extended attribute of a file, page by page.** Where a file's attributes did not fit, an agent had neither the names nor a way to those left out, and thousands of `user.` ones are a place to hide data. `xattrs_from: 0`, then each answer's `xattrs_next`, gives them in cdexp's order,
   without the entry and the values (`cdexp_read_file` with variant `ea` reads those); a meaning over 2,000 characters is cut and says so. `xattrs_problems` counts what cdexp could not read, since the total then counts only those listed. `tests/test_1227_linux_xattrs.py`.
+- **HFS+ hard links as cdexp gives them since e33f32c0 (2026-12-28; test only).** Every name of a file gives its data (they were empty files), and another name of a folder, as Time Machine makes them, is a symlink with an entry_note: cdexp_find under it says that nothing was searched and names the target, and cdexp_ls of the target lists the files. No source change was needed. The whole suite passed with cdexp 4e34d0d1. `tests/test_1228_hfs_links.py`, skipped with an older cdexp.
