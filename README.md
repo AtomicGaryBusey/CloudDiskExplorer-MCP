@@ -557,6 +557,8 @@ It was last checked against cdexp `8302027`.
 | `cdexp_stat`: the extended attributes of a file on ext or XFS (`xattrs`) | `9ec4f956` (feature `linux-xattrs`) |
 | `cdexp_read_file` with variant `ea` on ext and XFS | `1433f7ab` (feature `linux-xattr-download`) |
 | `cdexp_find` `with_` `user-ea` and `acl`, and `ea` on ext and XFS | `bde8fb83` (feature `find-xattrs`; refused without it) |
+| `cdexp_accounts`: the sudo rules that match no account (`sudo_unmatched`) | `fef7609d` (feature `linux-sudo-unmatched`; older builds: how many there are) |
+| `journal`: `overwritten_before_delete` on `lifecycles` rows; `fat-orphans`: `summary.volume_geometry` | `3f0d3183`, `5655b4e0` (features `journal-overwritten-before-delete`, `fat-orphans-volume-geometry`; older builds do not give them) |
 | `check-volume` on XFS: quota records checked too; on FAT and exFAT, the finding `folder` | `b8ea249a`, `c717b954` (no feature) |
 | `persistence` on ext and XFS: programs with file capabilities | `371367a5` (feature `persistence-capabilities`) |
 

@@ -15513,7 +15513,7 @@ async def _windows_findings(disk: str, volume: str, route: str, times: frozenset
 # Round r1224, item 9 (Linux r1, r2 item 6: groups cut to 29 of 58, with no way to the rest): a list cut to fit the page
 # is read on with section and offset. deleted_records is macOS's; sudoers_times cdexp d3a9561b's: each sudoers file read.
 # clock_times: the times judged with clock_corrected, which that section implies.
-AccountsSection = Literal["users", "groups", "notes", "sudoers", "deleted_records", "sudoers_times", "clock_times"]
+AccountsSection = Literal["users", "groups", "notes", "sudoers", "deleted_records", "sudoers_times", "clock_times", "sudo_unmatched"]
 ACCOUNTS_REST_NOTE = ("rest_calls: this call again for the items each cut list left out (section names the list, offset "
                       "is counted in it; with several findings it is the first not shown in any, so another's items can "
                       "repeat). A page read with section gives that list only, not the finding's others")
@@ -15558,9 +15558,14 @@ SUDO_UNMATCHED_NOTE = ("sudo_rules_unmatched counts the rules of the sudoers fil
 
 
 def _sudo_unmatched(data: dict[str, Any]) -> bool:
-    """Put sudo_rules_unmatched in each Linux finding that has any; whether one has."""
+    """Put sudo_rules_unmatched in each Linux finding that has any; whether one has whose rules are not there to read. cdexp fef7609d
+    (linux-sudo-unmatched) lists them in sudo_unmatched, with a note of its own: null where they are not known."""
     said = False
     for finding in data.get("found") or []:
+        if "sudo_unmatched" in finding:
+            if isinstance(finding["sudo_unmatched"], list) and finding["sudo_unmatched"]:
+                finding["sudo_rules_unmatched"] = len(finding["sudo_unmatched"])
+            continue
         users, total = finding.get("users"), finding.get("sudo_rules")
         if not isinstance(users, list) or type(total) is not int or not all(isinstance(u, dict) for u in users) or any(
                 str(note).startswith(SUDO_NOT_MATCHED) for user in users for note in user.get("notes") or []):
@@ -15588,7 +15593,7 @@ async def cdexp_accounts(
     profile path, Microsoft account, password hint; per group its member SIDs. Password hashes are never
     read. Times are ns since 1970 UTC, also given as RFC 3339 in *_utc. A Linux root adds a finding with
     system "linux" (cdexp 0751703+): users from /etc/passwd with uid, gid, groups, home, shell, login_shell; sudo
-    rules (file, line, rule, nopasswd); from shadow only the hash's algorithm and state (locked, empty, set),
+    rules (file, line, rule, nopasswd; sudo_unmatched: those that name no account here); from shadow only the hash's algorithm and state (locked, empty, set),
     never the hash, with last_change and expires as YYYY-MM-DD and *_days in days; with accounts-backup (cdexp
     f040280+) each user's since_backup against /etc/passwd- (and shadow-, group-: added, or the fields changed, a
     password only as "password"), and the finding's backup (both files' times, accounts removed since, group changes):
@@ -19102,7 +19107,10 @@ ANALYSIS_HELP: dict[str, str] = {
         'quick renames, five or more to new names of one length, that a tool such as SDelete or Eraser makes before it '
         'deletes a file; null does not say that a file was not wiped. summary.wipe_renames counts them; null there: not '
         'looked for in some or all files, as a note says (cdexp c5f06e05+ gathers 1,000,000 files, and says where a count is '
-        'the least there are).'
+        'the least there are). overwritten_before_delete (journal-overwritten-before-delete, cdexp 3f0d3183+), on lifecycles: the '
+        'contents were written over in place and the next record is the delete, within 2 s, as SDelete leaves a file that it does '
+        'not rename. A mark to look at, not a verdict: Windows and other programs do it to databases, logs and temporary files '
+        'of their own. summary.overwritten_before_delete counts them; null there: none is among the records listed, or not every file was gathered.'
     ),
     "evtx": (
         'evtx (Windows event logs, any file system; with evtx-evt also NT to XP\'s .evt, chunk then '
@@ -34875,7 +34883,9 @@ _help_more("fat-orphans", (  # cdexp 42e72ada
     "unplaced directories: a row names the volume (at:OFFSET:SIZE) that opens the file system it fits, and "
     "summary.unplaced_boot_sectors lists each one tried (offset, fs, volume, cluster_size, data_start, directories: how many fit it, 0 for "
     "one tried that does not), unplaced_boot_sectors_more counting those not listed. From cdexp 3ef5f53c its bytes_not_looked_at says how much outside the partitions was not looked at (above 0, [] does not mean that there is none: check-disk reads it all). null: they were not looked for, and a note says why. "
-    "earlier_volumes here gives the call that indexes each one that fits."))
+    "earlier_volumes here gives the call that indexes each one that fits. With fat-orphans-volume-geometry (cdexp 5655b4e0+) "
+    "summary.volume_geometry is this volume's own cluster_size and data_start, from the same byte as theirs, and a row that none fits "
+    "says how many were tried."))
 _help_more("check-disk", (
     "With check-disk-placed (cdexp f367459d+), placed says where a region lies in a FAT or exFAT file system the partition "
     "table does not list: that file system's offset, the region's bytes within its at:OFFSET:SIZE volume, and the areas "

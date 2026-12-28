@@ -74,6 +74,10 @@ NEWER_NAMES.update({("udf-history", n): "7f270b2f" for n in ("renamed", "renamed
 NEWER_FEATURES.update({(kind, kind): commit for kind, commit in NEWER_KIND.items()})
 NEWER_FEATURES["check-image", "check-image-dmg"] = "3d2d9295"
 NEWER_FEATURES["persistence", "persistence-capabilities"] = "371367a5"
+NEWER_FEATURES["journal", "journal-overwritten-before-delete"] = "3f0d3183"
+NEWER_FEATURES["fat-orphans", "fat-orphans-volume-geometry"] = "5655b4e0"
+NEWER_NAMES["journal", "overwritten_before_delete"] = "3f0d3183"
+NEWER_NAMES["fat-orphans", "volume_geometry"] = "5655b4e0"
 NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"
 NEWER_FEATURES["hashset", "floppy-never-read"] = "ba47d8a6"
 NEWER_FEATURES["check-volume", "check-volume-xfs"] = "f5f5a81d"

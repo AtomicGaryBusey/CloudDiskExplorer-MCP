@@ -42,6 +42,37 @@ async def test_nothing_is_said_where_there_is_none_or_it_is_not_known(call, monk
     assert "sudo_rules_unmatched" not in str(out)
 
 
+LISTED = [{"file": "/etc/sudoers", "line": n, "who": ["%admin"], "rule": "ALL=(ALL) ALL", "nopasswd": False,
+           "membership_incomplete": False} for n in (23, 24)]
+
+
+@pytest.mark.parametrize("given, count", [(LISTED, 2), ([], None), (None, None)])
+async def test_the_rules_that_cdexp_lists_are_counted_and_not_sent_for(call, monkeypatch, given, count):
+    # cdexp fef7609d (round r1232's ask): the third rule of STOCK would be counted here without its list
+    _accounts_of(monkeypatch, [{**_linux(STOCK, 3), "sudo_unmatched": given}])
+    out = await call("cdexp_accounts", disk="srv", volume="1")
+    assert out["found"][0]["sudo_unmatched"] == given and out["found"][0].get("sudo_rules_unmatched") == count
+    assert "sudo_rules_unmatched_note" not in out
+
+
+async def test_a_long_list_of_them_is_read_on(call, monkeypatch):
+    many = [{**LISTED[0], "line": n, "rule": "x" * 200} for n in range(400)]
+    _accounts_of(monkeypatch, [{**_linux(STOCK, 402), "sudo_unmatched": many}])
+    out = await call("cdexp_accounts", disk="srv", volume="1")
+    got, seen = out["found"][0]["sudo_unmatched"], 0
+    assert out["found"][0]["sudo_rules_unmatched"] == 400
+    while True:
+        assert got == many[seen:seen + len(got)] and got
+        seen += len(got)
+        calls = [c["arguments"] for c in out.get("rest_calls", []) if c["arguments"]["section"] == "sudo_unmatched"]
+        if not calls:
+            break
+        assert calls[0]["offset"] == seen
+        out = await call("cdexp_accounts", **calls[0])
+        got = out["found"][0]["sudo_unmatched"]
+    assert seen == 400
+
+
 def test_what_it_rests_on_is_cdexps():
     text = (CDEXP_SRC / "cdexp" / "linuxusers.py").read_text()
     assert f'f"{srv.SUDO_NOT_MATCHED}: more than' in text and '"sudo_rules": len(rules)' in text
