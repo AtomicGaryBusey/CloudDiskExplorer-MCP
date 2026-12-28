@@ -154,7 +154,8 @@ FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recall
                      "odd-short-name", "truncated-times", "mixed-utc-offsets"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
 # Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
-# named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400).
+# named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400). On ext and XFS
+# since cdexp 1433f7ab (feature linux-xattr-download); one before it answers 400 there, so nothing is asked first.
 EA_FEATURE = "download-ea"
 
 
@@ -163,7 +164,7 @@ async def _ea_variant(variant: str, stream: str) -> None:
     if variant != "ea":
         return
     if not stream:
-        raise ToolError("variant ea reads one NTFS extended attribute: give its name (cdexp_stat lists them) in stream")
+        raise ToolError("variant ea reads one extended attribute (NTFS, ext, XFS): give its name (cdexp_stat lists them) in stream")
     await _require(EA_FEATURE, "30413110")
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
@@ -8120,7 +8121,8 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     0751703+) owner has uid and gid with their names from the volume's /etc/passwd and /etc/group, mode,
     permissions (as ls -l), file_type, links and dtime; for a deleted entry, the inode as it is now. NTFS
     extended attributes (ntfs.eas; feature ea-values, cdexp 63b2f70+) give each value's sha256, and value_hex
-    whole up to 4 KiB (cdexp_read_file with variant ea reads a whole value). A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
+    whole up to 4 KiB (cdexp_read_file with variant ea reads a whole value). On ext and XFS (cdexp 9ec4f956+) xattrs
+    has them, with a program's capabilities or an ACL in words (meaning) and what could not be read (problems). A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
     0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC."""
     if deleted:
         await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and gives the live file
@@ -8184,20 +8186,50 @@ STAT_NOTE_ROOM = 400
 
 
 def _fit_stat(out: dict[str, Any]) -> dict[str, Any]:
-    """A stat result within PAGE_BUDGET: EA values (value_hex) left out, the longest first, until it fits."""
-    ntfs = out["entry"].get("ntfs") if isinstance(out.get("entry"), dict) else None
-    eas = ntfs.get("eas") if isinstance(ntfs, dict) else None
-    if not isinstance(eas, list) or _sent_bytes(out) <= PAGE_BUDGET:
+    """A stat result within PAGE_BUDGET: EA values (value_hex) left out, the longest first, until it fits; then, on ext and XFS,
+    where one file can have thousands, whole attributes."""
+    entry = out.get("entry") if isinstance(out.get("entry"), dict) else {}
+    ntfs, xattrs = entry.get("ntfs"), entry.get("xattrs")
+    lists = [held for held in (ntfs.get("eas") if isinstance(ntfs, dict) else None,
+                               xattrs.get("attributes") if isinstance(xattrs, dict) else None) if isinstance(held, list)]
+    if not lists or _sent_bytes(out) <= PAGE_BUDGET:
         return out
     left = 0
-    for ea in sorted((e for e in eas if isinstance(e, dict) and isinstance(e.get("value_hex"), str)),
+    over = _sent_bytes(out) + STAT_NOTE_ROOM - PAGE_BUDGET
+    for ea in sorted((e for held in lists for e in held if isinstance(e, dict) and isinstance(e.get("value_hex"), str)),
                      key=lambda e: len(e["value_hex"]), reverse=True):
-        del ea["value_hex"]
+        over -= _sent_bytes({"value_hex": ea.pop("value_hex")})
         left += 1
-        if _sent_bytes(out) + STAT_NOTE_ROOM <= PAGE_BUDGET:
+        if over <= 0 and (over := _sent_bytes(out) + STAT_NOTE_ROOM - PAGE_BUDGET) <= 0:
             break
     if left:
         out.update(ea_values_left_out=left, ea_values_note=EA_VALUES_NOTE)
+    return _fit_xattrs(out, xattrs) if isinstance(xattrs, dict) else out
+
+
+XATTRS_NOTE = ("the file has more extended attributes than fit here: xattrs_left_out of them were left out, those of the user "
+               "namespace (user.) first. cdexp stat, in the examiner's terminal, lists them all")
+XATTR_PROBLEMS_SHOWN = 20
+
+
+def _fit_xattrs(out: dict[str, Any], xattrs: dict[str, Any]) -> dict[str, Any]:
+    """The attributes (and problems) of an ext or XFS entry cut to what fits, the user namespace's from its end first: anybody who may
+    write a file can give it thousands of those, and a program's capabilities (security.) must not be lost behind them."""
+    held, problems = xattrs.get("attributes"), xattrs.get("problems")
+    if isinstance(problems, list) and len(problems) > XATTR_PROBLEMS_SHOWN:
+        xattrs.update(problems=problems[:XATTR_PROBLEMS_SHOWN], problems_total=len(problems))
+    if not isinstance(held, list) or (over := _sent_bytes(out) + STAT_NOTE_ROOM - PAGE_BUDGET) <= 0:
+        return out
+    others = [not (isinstance(a, dict) and str(a.get("name")).startswith("user.")) for a in held]
+    empty = _sent_bytes({"entry": {"xattrs": {"attributes": [0]}}})
+    gone: set[int] = set()
+    for i in sorted(range(len(held)), key=lambda i: (others[i], -i)):
+        if over <= 0:
+            break
+        over -= _sent_bytes({"entry": {"xattrs": {"attributes": [0, held[i]]}}}) - empty  # measured at its depth: each line is indented
+        gone.add(i)
+    xattrs["attributes"] = [a for i, a in enumerate(held) if i not in gone]
+    out.update(xattrs_left_out=len(gone), xattrs_note=XATTRS_NOTE)
     return out
 
 
@@ -9188,16 +9220,16 @@ async def cdexp_read_file(
     path: Annotated[str, Field(description="File path, or @N for MFT segment or inode N")],
     ref: Ref = None,
     stream: Annotated[str, Field(description="NTFS alternate data stream name; empty for the file's data. "
-                                             "With variant ea: an NTFS extended attribute's name (cdexp_stat "
-                                             "lists them)")] = "",
+                                             "With variant ea: an extended attribute's name (cdexp_stat "
+                                             "lists them; on ext and XFS in the same case)")] = "",
     variant: Annotated[Variant, Field(description=(
         "Something other than the data as Windows reads it: slack (from the end of the file to the end of "
         "its last cluster, which includes RAM slack), record-slack (the bytes after the end of the MFT "
         "record, also for a directory), raw (past the valid data length, as stored), dir-data (a "
         "directory's hidden $DATA stream), before-recall (a deduplicated file as the chunk store holds it), ea "
         "(one extended attribute's whole value, named in stream: cdexp_stat shows only the first 4 KiB; cdexp "
-        "30413110+). NTFS; record-slack and dir-data take no stream. Elsewhere raw reads the ordinary contents and "
-        "the others are refused"))] = "",
+        "30413110+; on ext and XFS 1433f7ab+). NTFS; record-slack and dir-data take no stream. Elsewhere raw reads the "
+        "ordinary contents, and the others but ea are refused"))] = "",
     offset: Annotated[int, Field(ge=0, le=RANGE_OFFSET_MAX, description=(
         "Bytes to skip. cdexp 1f42e31+ (download-range) starts reading there; with a variant, or an older "
         "cdexp, the file is read from its start and the bytes before offset discarded (offset at most 256 MiB "
