@@ -20448,6 +20448,8 @@ _help_more("udf-history", (
     "contents \"not whole: only N of its SIZE bytes could be read\" (cdexp de498b1d+; runs_complete false, counted in "
     "summary.not_whole): sha256 and file_type are of those N bytes only, never the file's. \"not recorded in part\": some of its "
     "extents were never recorded; data_map gives the places of the others. An older cdexp says neither. "
+    "\"; N more, past the end of its extents, are read from the rest of the block they end in\": the file's size is larger than its "
+    "extents, as Linux leaves it; data_runs and sha256 include those N bytes. runs_complete says whether data_runs are the whole file. "
     "With feature udf-history-unread-bytes (cdexp f84b8b8+), unread_bytes: how many bytes of a row's runs lie in "
     "sectors the disk image says its acquisition could not read (EWF, AFF, AFF4), which the image holds as zeros: "
     "such a row's sha256, and a hash or export of its runs, is of those zeros, never the file's, whatever "

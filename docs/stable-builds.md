@@ -98,7 +98,7 @@ Since mcp-stable-20261228 (each with its reasons and tests in docs/history.md):
 | Platform | Tier | Result | Time |
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at cc05f0f, cdexp pinned at ec4fbf1e, the test files in five parts at once, each its own `--basetemp`) | 1 | 12,191 passed, 0 failed, 88 skipped (exit 0) | 5 min 36 s (the longest part) |
-| Windows 11 x64 (Azure VM, 25H2 build 26200, CPython 3.13.14, no admin rights) | 1 | 12,156 passed, 0 failed, 123 skipped (exit 0; the same skips as the pair before) | 10 min 40 s |
+| Windows 11 x64 (Azure VM, 25H2 build 26200, CPython 3.13.14, no admin rights; five parts at once) | 1 | 12,156 passed, 0 failed, 123 skipped (exit 0; the same skips as the pair before) | 10 min 40 s |
 | Windows 11 ARM64 (RTX) | 2 | 12,185 passed, 0 failed, 94 skipped (exit 0; one process, the tests' own order; the same skips as the pair before) | 25 min 16 s |
 | Linux ARM64 (ZGX) | 2 | 12,184 passed, 0 failed, 95 skipped (exit 0; the same skips as the pair before) | 18 min 4 s |
 

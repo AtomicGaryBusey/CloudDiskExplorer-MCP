@@ -7387,3 +7387,6 @@ export roots) brought up to date.
   before. cdexp gives no pages of a search by contents or by what inodes hold: it refuses the page with a 400, the search is then made as ever, and is whole or refused at 5,000. So no list of such searches is kept here. cdexp_find itself asks for no
   pages: its answers are pages already, and it says to narrow. Its offer to save the list now comes for a cut list too, where cdexp has the pages and the search reads names only. Tests: tests/test_1228_export_find.py, with cdexp's own pages too
   (22 mutants, all caught after three got a case).
+- **Found before the pair after 20261228b was named (2026-12-28).** Windows x64's early run of the changed tests found that cdexp 93eaf2dd names a split set's first part with its whole folder on Windows ("split into 2 parts (C:\...\split.swm ...)"; cdexp cut the path at `/` alone). cdexp's
+  to fix; in a blind examination this server hides all that stands there, whatever its form, which has a test now. cdexp's own run found udf-history calling the bytes past a file's extents "recorded"; its new words are in the kind's help. The one reader of `contents` here takes its
+  beginning, and data_runs include those bytes (measured by cdexp's session), so a hash or an export by runs is of the whole file where runs_complete is true.

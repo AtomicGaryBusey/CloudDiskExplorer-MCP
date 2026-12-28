@@ -215,3 +215,11 @@ async def test_an_opened_set_that_lacks_a_part_says_so_at_once(call, cdexp_env, 
     assert opened["image_incomplete_note"] == srv.IMAGE_INCOMPLETE_NOTE and opened["size"] == 2 * 65536
     assert srv._images_cut[opened["name"]] == "image_incomplete"
     assert ("img.003" in opened["image"]) is not bool(blind)
+
+
+@pytest.mark.parametrize("path", [r"C:\cases\a name (2)\split.swm", r"\\server\share\a ...b\split.swm"])
+def test_a_whole_windows_path_in_the_image_line_is_hidden_blind(monkeypatch, path):
+    """cdexp up to 93eaf2dd cut a split set's first part at / alone, so Windows showed its folder too (found by the x64 run)."""
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, "1")
+    text = f"Windows image (WIM) archive; split into 2 parts ({path} ...)"
+    assert srv._blind_image(text) == srv._scrub(text) == f"Windows image (WIM) archive; split into 2 parts {srv.PARTS_HIDDEN}"

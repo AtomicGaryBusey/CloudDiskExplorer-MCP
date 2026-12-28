@@ -29,6 +29,7 @@ async def test_a_recovered_disc_file_cut_short_and_a_null_wipe_count_are_told(ca
     told = await _help(call, "udf-history")
     assert "not whole: only N of its SIZE bytes could be read" in told and "summary.not_whole" in told
     assert "not recorded in part" in told and "data_map" in told
+    assert "past the end of its extents" in told and "data_runs and sha256 include those N bytes" in told
     assert "null there: not looked for" in await _help(call, "journal")
 
 
