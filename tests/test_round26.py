@@ -956,14 +956,14 @@ async def test_open_inner_sends_only_the_path(call, monkeypatch):
     tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_open_inner")
     assert set(tool.input_schema["properties"]) == {"disk", "volume", "path"}
     text = tool.input_schema["properties"]["path"]["description"]
-    for words in ("read alone", "never looked for", "VDI dynamic or fixed", "7322186", "VDI differencing"):
+    for words in ("in the same folder of the same volume", "never on this computer", "VDI dynamic or fixed", "7322186", "VirtualBox snapshot"):
         assert words in text, words
 
 
 async def test_open_inner_names_qcow2():
     tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_open_inner")
     text = tool.input_schema["properties"]["path"]["description"]
-    for words in ("qcow2 v2 and v3", "faab46c", "encrypted qcow2", "qcow v1", "backing file"):
+    for words in ("qcow2 v2 and v3", "faab46c", "image_locked", "qcow v1", "backing file"):
         assert words in text, words
 
 
@@ -985,7 +985,7 @@ async def test_a_blind_error_naming_a_snapshots_extent_is_scrubbed(monkeypatch):
 async def test_open_inner_names_what_cdexp_now_reads():
     tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_open_inner")
     text = tool.input_schema["properties"]["path"]["description"]
-    for words in ("2ea72b4", "flat or split extents", "snapshot over its parent", "AFF", "-delta and -sesparse"):
+    for words in ("2ea72b4", "flat or split extents", "snapshot over its parent", "AFF", "-delta or -sesparse"):
         assert words in text, words
     assert "VMDK snapshots" not in text and "split or flat VMDKs" not in text
 

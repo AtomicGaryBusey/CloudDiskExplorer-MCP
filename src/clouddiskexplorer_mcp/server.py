@@ -16979,12 +16979,13 @@ async def cdexp_open_inner(
     path: Annotated[str, Field(description=(
         "The image file on the volume: a VMDK (monolithicSparse or streamOptimized, with cdexp 5eb7a61 or later; a "
         "descriptor with flat or split extents beside it, or a snapshot over its parent, with cdexp 2ea72b4 or later), "
-        "VHD/VHDX, qcow2 v2 and v3 (cdexp faab46c+), VirtualBox VDI dynamic or fixed (cdexp 7322186+), raw image, E01, "
-        "Ex01 (cdexp e53c0fa+), AFF (cdexp a3a9583+), AFF4, an AFF4 logical image (cdexp ec01170+), ISO, DMG or any other image or archive cdexp reads, stored on a saved disk. An image "
-        "opened this way is read alone: a snapshot's parent, a qcow2's backing file and a descriptor's extents are "
-        "never looked for, so such an image is refused. cdexp also refuses, naming the format: ESXi -delta and "
-        "-sesparse VMDKs, encrypted qcow2 or one with external data files or subclusters, qcow v1, VDI "
-        "differencing"))],
+        "VHD/VHDX, qcow2 v2 and v3 (cdexp faab46c+), qcow v1 (cdexp def9491+), VirtualBox VDI dynamic or fixed (cdexp 7322186+), raw image, E01, "
+        "Ex01 (cdexp e53c0fa+), AFF (cdexp a3a9583+), AFF4, an AFF4 logical image (cdexp ec01170+), ISO, DMG or any other image or archive cdexp reads, stored on a saved disk. The "
+        "files it needs (a snapshot's or differencing disk's parent, a qcow2's backing file, a descriptor's extents, an E01's "
+        "other segments) are found by their names in the same folder of the same volume (cdexp 66822fe3+), never on this "
+        "computer; where one is not there the image is refused, saying what it needs. A VirtualBox snapshot names its parent "
+        "by ID alone and is refused. An ESXi -delta or -sesparse file is opened through the .vmdk that names it. An encrypted "
+        "image answers image_locked with the disk name to give cdexp_unlock"))],
 ) -> dict[str, Any]:
     """Open a disk image stored as a file on a saved disk (a virtual machine's disk, an image in a case
     folder) for browsing, without saving it anywhere: it becomes a transient disk with its own name
@@ -17025,8 +17026,7 @@ async def cdexp_open_inner(
         result["locked_volumes"], result["locked_note"] = locked, INNER_LOCKED_NOTE
     elif volumes and not any(v.get("fs_type") for v in volumes):
         # cdexp 6e4f1ed and later refuse, with a named reason, the image formats they know they cannot read
-        # (ESXi delta VMDKs, encrypted qcow2, qcow v1, VDI differencing); anything else unknown is still read as a raw
-        # disk.
+        # (a VirtualBox snapshot without its parent); anything else unknown is still read as a raw disk.
         result["warning"] = ("no volume has a recognised filesystem: cdexp may have read this file as a raw disk "
                              "because it does not know its format, or the image holds no filesystem cdexp reads. "
                              "Its bytes can still be searched with cdexp_search_file on the original disk")
