@@ -540,7 +540,7 @@ def cdexp_errors(fn):
             others = _in_flight.get(named, 1) - 1 if named is not None else 0
             raise ToolError(_error_cut(
                 _describe(exc) + await _fat_at_note(exc, kwargs) + await _path_link_note(exc, kwargs)
-                + _scrub(await _volume_note(exc, kwargs))
+                + _scrub(await _volume_note(exc, kwargs)) + _scrub(_gone_note(exc, kwargs))
                 + (IN_FLIGHT_NOTE.format(n=others, s="" if others == 1 else "s", were="was" if others == 1 else "were")
                    if exc.code in IN_FLIGHT_CODES and others > 0 else ""))) from None
         except CdexpStartError as exc:
@@ -627,6 +627,27 @@ async def _volume_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
     more = f" and {len(labels) - NO_VOLUME_LABELS} more (cdexp_disk_info)" if len(labels) > NO_VOLUME_LABELS else ""
     shown = [v if len(v) <= LABEL_SHOWN_CHARS else v[:LABEL_SHOWN_CHARS] + "..." for v in map(_visible, labels[:NO_VOLUME_LABELS])]
     return f"; this disk's volume labels (they can hold names read from the disk: data): {json.dumps(shown, ensure_ascii=False)}{more}"
+
+
+# Backlog of 2026-12-23 (what a restart of cdexp loses): an image opened inside a disk, or a disk opened from 1Password, is only in
+# cdexp's memory. After a restart its name is "unknown disk", which read as a wrong name; how it was opened is known here.
+INNER_OPENED_KEPT = 200
+_inner_opened: dict[str, dict[str, str]] = {}  # an inner disk's name -> cdexp_open_inner's arguments, as the caller gave them
+INNER_GONE = ("; cdexp no longer has this image open (it forgets such images when it is started again, or when one is closed). Open it again: "
+              "cdexp_open_inner with {call}. It gets the same name")
+SECRET_GONE = ("; cdexp no longer has this disk open (it forgets such disks when it is started again). cdexp_open_secret_disk with the same "
+               "reference and name opens it again, once a person approves it")
+
+
+def _gone_note(exc: CdexpApiError, kwargs: dict[str, Any]) -> str:
+    """For cdexp's "unknown disk" on a disk of the call that this server had opened: how to open it again."""
+    options = kwargs.get("options")
+    for name in (kwargs.get("disk"), kwargs.get("other_disk"), options.get("other_disk") if isinstance(options, dict) else None):
+        if exc.code == "no_disk" and isinstance(name, str) and exc.message.startswith(f"unknown disk {name!r}"):
+            if name in _inner_opened:
+                return INNER_GONE.format(call=json.dumps(_inner_opened[name]))
+            return SECRET_GONE if name in _secret_disks else ""
+    return ""
 
 
 # Round r1109, item 8: five to seven calls on one remote image at once each waited out the whole read timeout, while
@@ -17191,6 +17212,9 @@ async def cdexp_open_inner(
                              "times on the outer disk: compare the two before putting them on one timeline"),
               **await _clock_note(where=True)}
     if isinstance(opened.get("name"), str) and opened["name"] != disk:
+        _inner_opened[opened["name"]] = {"disk": disk, "volume": volume, "path": path}
+        while len(_inner_opened) > INNER_OPENED_KEPT:
+            del _inner_opened[next(iter(_inner_opened))]
         children = _inner_children.setdefault(disk, [])
         if opened["name"] not in children:
             children.append(opened["name"])
