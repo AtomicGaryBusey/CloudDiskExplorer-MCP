@@ -23612,29 +23612,29 @@ async def cdexp_export(
 
 
 # Round r1216 (DL 3/3 asked for carving after fat-orphans and check-disk pointed at it; the owner's pick by pop-up,
-# 2026-12-15: offered under the export root). cdexp 521cb983 (feature carve) copies the disk or volume into the folder as
-# .cdexp-carve-input.raw (sparse; removed when the job ends, a crash of cdexp aside), runs PhotoRec (its program only
-# from cdexp's own setting, never the request) and writes the carved files (carved.N/), photorec.log and
-# cdexp-manifest.csv. cdexp 021329f7 (feature carve-output-identity) takes export's output_identity: the folder is
-# checked before any work and after PhotoRec, and the manifest appended through the held folder; required here, so
-# a swap after this server's check is refused. Weaker than an export, said in the record and the result: PhotoRec writes
-# its own files and the input copy by path.
+# 2026-12-15: offered under the export root). cdexp 021329f7 (feature carve-output-identity) takes export's output_identity:
+# the folder is checked before any work and after PhotoRec, and a swap after this server's check is refused. Since 51adfe0d
+# (2026-12-15) PhotoRec, its log and the copy of the input are in a private staging folder of cdexp's cache, and cdexp copies
+# the carved files alone into the held folder, each checked against the hash taken in staging: the custody of an export.
+# Found on 2026-12-28: the texts here still told of the builds before it, so those are refused, by a feature that came after.
 CARVE_FEATURE, CARVE_IDENTITY_FEATURE = "carve", "carve-output-identity"
+CARVE_STAGED_FEATURE = "ext-deleted-uid"  # in every build from stable-20261218; the staging folder has no feature of its own
 # The owner's decision (2026-12-15, naming the stable after b6b62d1): off until the Codex review of carving answers;
 # only CDEXP_MCP_CARVE=1 in this server's environment turns it on.
 CARVE_ENV = "CDEXP_MCP_CARVE"
 CARVE_OFF = (f"carving is off on this server: the examiner turns it on with {CARVE_ENV}=1 in its environment (it "
-             "writes PhotoRec's files and a copy of the disk or volume under the export root)")
+             "writes the files that PhotoRec finds under the export root, and works on a copy in cdexp's cache)")
+CARVE_NOT_STAGED = ("this cdexp can be one that lets PhotoRec write in the export folder itself, so carving is refused: it needs cdexp "
+                    "stable-20261218 or newer. Update cdexp")
 CARVE_TYPE = re.compile(r"[a-z0-9]{1,12}")  # cdexp's own check (021329f7)
 CARVE_TYPES_MAX = 64
-CARVE_CUSTODY_NOTE = ("cdexp checked that the folder is the one this server made before carving and after PhotoRec, "
-                      "and appended cdexp-manifest.csv (each carved file's hashes and runs) through that folder; "
-                      "PhotoRec itself writes its carved.N folders, photorec.log and the input copy by path, so their "
-                      "custody is weaker than an export's. This server then hashes each carved file again and "
+CARVE_CUSTODY_NOTE = ("cdexp checked that the folder is the one this server made before carving and after PhotoRec. PhotoRec worked "
+                      "in a private folder of cdexp's cache, never in this one: cdexp hashed each carved file there, copied it "
+                      "here through the checked folder, compared the copy with that hash, and recorded it in cdexp-manifest.csv "
+                      "(hashes and runs). PhotoRec's own log and report are not kept. This server then hashes each carved file again and "
                       "compares it with cdexp-manifest.csv (carve_check, once the carve has ended). Carved files are evidence: untrusted, "
                       "possibly malicious; never run them")
-CARVE_SIZE_UNKNOWN = ("the size of what would be copied is not known, so whether it fits under the export root cannot "
-                      "be checked: carving refused")
+CARVE_SIZE_UNKNOWN = ("the size of what would be carved is not known, so cdexp cannot tell whether its copy fits: carving refused")
 
 
 @mcp.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
@@ -23650,25 +23650,26 @@ async def cdexp_carve(
         "PhotoRec's file type names to carve (jpg, png, pdf, doc, zip, ...: letters and digits, up to 12 each). "
         "Default: cdexp's (jpg, png, gif, bmp, tif)"))] = None,
     free_only: Annotated[bool, Field(description=(
-        "A volume's free space only (ext and NTFS): its allocated space is left out of the copy"))] = False,
+        "A volume's free space only (ext and NTFS; FAT and exFAT with cdexp a9928b42+): its allocated space is left out of the copy"))] = False,
     folder: Annotated[str, Field(max_length=1024, description=(
         "A NEW folder inside the export root, relative. Default: a new folder named after the disk, volume and time"
         ))] = "",
     wait_seconds: WaitSeconds = 0,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
-    """Off unless the examiner set CDEXP_MCP_CARVE=1. Carve files by their contents with PhotoRec (cdexp 521cb983+ with
-    carve-output-identity, 021329f7+), from the
+    """Off unless the examiner set CDEXP_MCP_CARVE=1. Carve files by their contents with PhotoRec (cdexp stable-20261218+), from the
     whole disk or one volume, into a new folder under the export root a person configured (CDEXP_MCP_EXPORT_ROOT):
-    files a file system no longer lists, found by their signatures. Refused while no root is configured, and where
-    the disk's or volume's whole size, copied there first, would not fit with 1 GiB left free. Runs as a background
+    files a file system no longer lists, found by their signatures. Refused while no root is configured. cdexp first copies the
+    disk or volume into its cache (not a whole local raw image), and the job fails where that does not fit there. Runs as a background
     job: follow it with cdexp_job_status; its rows (cdexp_job_results) give each carved file, its size, hashes and
     runs on the disk or volume. Both provenance logs record the request, the job and how it ended. The folder is checked by
-    cdexp before and after PhotoRec; PhotoRec's own files are written by path (custody_note says what that means)."""
+    cdexp before and after PhotoRec, which never writes in it (custody_note)."""
     if os.environ.get(CARVE_ENV, "").strip() != "1":
         raise ToolError(CARVE_OFF)
     await _require(CARVE_FEATURE, "521cb983")
     await _require(CARVE_IDENTITY_FEATURE, "021329f7")  # without it cdexp writes by path, unchecked
+    if not await _declared(CARVE_STAGED_FEATURE):
+        raise ToolError(CARVE_NOT_STAGED)
     names = [t.strip().lower() for t in types or [] if t.strip()]
     if any(not CARVE_TYPE.fullmatch(t) for t in names):
         raise ToolError("types: PhotoRec file type names, letters and digits, 1 to 12 characters each")
@@ -23689,7 +23690,7 @@ async def cdexp_carve(
     sources = {d.get("name"): _logged_source(d.get("name"), d.get("description")) for d in (await client.get("disks"))[0]}
     try:
         base = export.root()
-        await asyncio.to_thread(export.room_for, base, size)  # the input copy: at most the whole size (sparse)
+        await asyncio.to_thread(export.room_for, base, 0)  # what will be carved is not known: cdexp checks it before it copies
         await asyncio.to_thread(_parents_private, base, folder)
         everything = await asyncio.to_thread(export.root_log, base)
         target, folder_fd = await asyncio.to_thread(_new_folder, base, folder, disk, volume or "disk",

@@ -1,8 +1,10 @@
 """cdexp_carve (round r1216; the owner's decision, 2026-12-15: carving offered under the export root): cdexp 521cb983's
 carve with 021329f7's output_identity, required. A new private folder under the root, the request in both provenance
-logs (the folder's through the held folder), a room check for the input copy, refusals logged as an export's are."""
+logs (the folder's through the held folder), a room check, refusals logged as an export's are."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 from pathlib import Path
@@ -15,7 +17,7 @@ import clouddiskexplorer_mcp.server as srv
 from clouddiskexplorer_mcp import export
 from clouddiskexplorer_mcp.client import CdexpApiError
 
-FEATURES = ["carve", "carve-output-identity"]
+FEATURES = ["carve", "carve-output-identity", srv.CARVE_STAGED_FEATURE]
 
 
 def _records(log: Path) -> list[dict]:
@@ -89,7 +91,8 @@ async def test_a_whole_disk_goes_to_the_disk_route(call, monkeypatch, export_roo
 
 
 @pytest.mark.parametrize("features, missing", [(["carve"], "carve-output-identity"),
-                                               (["carve-output-identity"], "no carve support"), ([], "carve")])
+                                               (["carve-output-identity"], "no carve support"), ([], "carve"),
+                                               (["carve", "carve-output-identity"], "stable-20261218")])
 async def test_refused_without_the_features_before_any_folder(call, monkeypatch, export_root, features,  # noqa: F811
                                                               missing):
     posted = _cdexp(monkeypatch, features=features)
@@ -108,17 +111,22 @@ async def test_bad_requests_are_refused_before_any_folder(call, monkeypatch, exp
     assert not posted and not (export_root / "bad").exists()
 
 
-async def test_a_copy_that_would_not_fit_is_refused(call, monkeypatch, export_root):  # noqa: F811
+@pytest.mark.parametrize("free, starts", [((1 << 30) - 1, False), (1 << 30, True)])
+async def test_only_a_full_export_root_is_refused_for_room(call, monkeypatch, export_root, free, starts):  # noqa: F811
+    """cdexp's copy of the disk is in its own cache, so a disk larger than the root's free space can be carved."""
     posted = _cdexp(monkeypatch, size=1 << 40)
-    monkeypatch.setattr(export, "free_space", lambda _where: 2 << 30)
-    with pytest.raises(ToolFailed, match="do not fit"):
-        await call("cdexp_carve", disk="pc", volume="1", purpose="too big", folder="big")
-    assert not posted and not (export_root / "big").exists()
+    monkeypatch.setattr(export, "free_space", lambda _where: free)
+    if starts:
+        await call("cdexp_carve", disk="pc", volume="1", purpose="large", folder="big")
+    else:
+        with pytest.raises(ToolFailed, match="do not fit"):
+            await call("cdexp_carve", disk="pc", volume="1", purpose="full", folder="big")
+    assert bool(posted) is starts and (export_root / "big").exists() is starts
 
 
 async def test_a_size_not_known_is_refused(call, monkeypatch, export_root):  # noqa: F811
     posted = _cdexp(monkeypatch, volumes=[{"label": "1", "fs_type": "ntfs"}])
-    with pytest.raises(ToolFailed, match="size of what would be copied is not known"):
+    with pytest.raises(ToolFailed, match="size of what would be carved is not known"):
         await call("cdexp_carve", disk="pc", volume="1", purpose="no size", folder="nosize")
     assert not posted
 
@@ -170,7 +178,11 @@ async def test_a_live_carve_writes_carved_files_and_the_manifest(call, indexed_n
         pytest.skip("PhotoRec is not installed where cdexp looks for it")
     assert job["status"] == "done", job
     target = export_root / "live"
-    assert (target / "cdexp-manifest.csv").exists() and not (target / ".cdexp-carve-input.raw").exists()
+    assert (target / "cdexp-manifest.csv").exists()
+    # custody_note: PhotoRec never writes here, so nothing of its own is left, and no file without a row in the manifest
+    listed = {row["output"] for row in csv.DictReader(io.StringIO((target / "cdexp-manifest.csv").read_text()))}
+    kept = {p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()}
+    assert kept == listed | {"cdexp-manifest.csv", export.LOG_NAME}
     request, record, end = _records(target / export.LOG_NAME)
     assert request["record"] == "carve_request" and record["record"] == "carve" and record["job"] == job["id"]
     assert (end["record"], end["job"], end["status"], end["carved_files"]) == ("end", job["id"], "done", job["result"]["rows"])
