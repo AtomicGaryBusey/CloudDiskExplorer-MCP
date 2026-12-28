@@ -12,7 +12,7 @@ import tarfile
 import threading
 
 import pytest
-from conftest import CDEXP, CDEXP_SRC
+from conftest import CDEXP, CDEXP_SRC, ToolFailed
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -139,8 +139,35 @@ def test_an_unreadable_list_and_a_label_are_hidden():
     assert srv._blind_evidence({"key": "examiner", "value": "J. Smith"})["value"] == srv.HIDDEN_LABEL
 
 
+@pytest.mark.parametrize("blind", ["", "1"])
+async def test_a_qcow2_with_a_data_file(call, cdexp_env, monkeypatch, tmp_path, blind):
+    """cdexp 1433f7ab: the image line, and the error where the file is not there, name the file."""
+    folder = _unpacked(tmp_path, "qcow-datafile.tar.gz")
+    path = next(folder.rglob("plain.qcow2"))
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    (alone / "other.qcow2").write_bytes(path.read_bytes())
+    _add(cdexp_env, f"qdata{blind}", path)
+    _add(cdexp_env, f"qalone{blind}", alone / "other.qcow2")
+    monkeypatch.setenv(srv.HIDE_SOURCES_ENV, blind)
+    info = await call("cdexp_disk_info", disk=f"qdata{blind}")
+    with pytest.raises(ToolFailed, match="external data file") as failed:
+        await call("cdexp_disk_info", disk=f"qalone{blind}")
+    assert ("plain.data" in info["image"]) is not bool(blind) and "its data in the file" in info["image"]
+    assert ("plain.data" in str(failed.value)) is not bool(blind)
+    if blind:
+        assert srv.DATA_FILE_HIDDEN in info["image"] and srv.DATA_FILE_HIDDEN in str(failed.value)
+        assert "alone" not in str(failed.value).replace(f"qalone{blind}", "")
+
+
+def test_a_data_file_is_learned_for_later_errors(monkeypatch):
+    monkeypatch.setattr(srv, "_parent_names", set())
+    srv._blind_image("qcow2 version 3, 1.00 GiB; its data in the file 'SMITH-disk.raw'; backing file 'JONES-disk.img'")
+    assert srv._parent_names == {"SMITH-disk.raw", "JONES-disk.img"}
+
+
 def test_every_placeholder_survives_the_scrub():
-    assert {srv.HIDDEN_VERSION, srv.HIDDEN_SNAPSHOT, srv.HIDDEN_SNAPSHOTS_UNREAD} <= set(srv.PLACEHOLDERS)
+    assert {srv.HIDDEN_VERSION, srv.HIDDEN_SNAPSHOT, srv.HIDDEN_SNAPSHOTS_UNREAD, srv.DATA_FILE_HIDDEN} <= set(srv.PLACEHOLDERS)
 
 
 @pytest.mark.parametrize("key", ["snapshot", "source version", "snapshots", "acquired"])

@@ -3182,6 +3182,9 @@ _QUOTED = r"(?:'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\")"
 _IMAGE_PARENT = re.compile(r"\b(a snapshot of|backing file) (" + _QUOTED + ")")
 _IMAGE_SNAPSHOTS = re.compile(r"\b([0-9]+ internal snapshot\(s\)) \(" + _QUOTED + r"(?:, " + _QUOTED
                               + r")*(?:, \.\.\.)?\)")
+# cdexp 1433f7ab: a qcow2 whose data is in a file of its own, in the image line and in the error where it is not found.
+_IMAGE_DATA_FILE = re.compile(r"\b(its data in the file|its data is in an external data file,) (" + _QUOTED + ")")
+DATA_FILE_HIDDEN = "(its name hidden by this server's configuration)"
 # cdexp abc434d8: a qcow2 opened at one of them.
 _IMAGE_AT_SNAPSHOT = re.compile(r"\b(read as it was at its internal snapshot) " + _QUOTED + r" \(ID " + _QUOTED + r"\)")
 # cdexp vmdk.py and cli.py's texts for an extent file a VMDK's descriptor names, and for a VHD Set's current file.
@@ -3194,7 +3197,7 @@ _NEVER_READ_IN = re.compile(r"\b(bytes [0-9]+-[0-9]+ of) [^,;]+")
 PARENT_HIDDEN = "(its parent's name hidden by this server's configuration)"
 SNAPSHOTS_HIDDEN = "(their names hidden by this server's configuration)"
 # This server's placeholders, given back as they are by the scrub (_scrubber_full; secrets' come from their places).
-PLACEHOLDERS = (HIDDEN_SOURCE, HIDDEN_LABEL, HIDDEN_VERSION, HIDDEN_SNAPSHOT, HIDDEN_SNAPSHOTS_UNREAD,
+PLACEHOLDERS = (HIDDEN_SOURCE, HIDDEN_LABEL, HIDDEN_VERSION, HIDDEN_SNAPSHOT, HIDDEN_SNAPSHOTS_UNREAD, DATA_FILE_HIDDEN,
                 PARENT_HIDDEN, SNAPSHOTS_HIDDEN, PARTS_HIDDEN, SCRUB_FAILED)
 _TEXT_LABELS = re.compile(r"^(description|case|case number|evidence number|examiner|notes|command): .*$", re.M)
 
@@ -3204,7 +3207,7 @@ _TEXT_LABELS = re.compile(r"^(description|case|case number|evidence number|exami
 # names ..."), and "its backing file 'NAME' is needed". Review of 9be56b7: a failed open names no image line to learn
 # from, so these forms are hidden by their shape.
 _CANDIDATES_START = re.compile(r"(could not be opened \()(?!" + re.escape(PARENT_HIDDEN) + ")")
-_CANDIDATES_END = re.compile(r"(?=\)(?:; it(?:s locator)? names |\n?\Z))")
+_CANDIDATES_END = re.compile(r"(?=\)(?:; it(?:s locator)? names |: give a folder to look in |\n?\Z))")
 # A quoted name after any of these; vhd's and vhdx's unquoted KEY=PATH list after "it names" up to its "; give".
 _ERROR_QUOTED = re.compile(r"\b(it names|its locator names|backing file|a snapshot of) " + _QUOTED)
 _NAMED_START = re.compile(r"\b(it names|its locator names) (?=[^'\"(;])")
@@ -3223,7 +3226,7 @@ PARENT_NAMES_MAX = 256  # past it nothing more is learned: under HIDE_SOURCES on
 
 def _learn_parents(text: str) -> None:
     """The image-file names an image line quotes as a parent or backing file, for scrubbing later errors."""
-    for m in _IMAGE_PARENT.finditer(text):
+    for m in [*_IMAGE_PARENT.finditer(text), *_IMAGE_DATA_FILE.finditer(text)]:
         try:
             name = ast.literal_eval(m[2])
         except (ValueError, SyntaxError):
@@ -3266,6 +3269,7 @@ def _blind_parent_errors(text: str) -> str:
     text = _hide_between(text, _CANDIDATES_START, _CANDIDATES_END, lambda m: f"{m[1]}{PARENT_HIDDEN}",
                          cut=lambda at: ")" not in text[at:])
     text = _ERROR_QUOTED.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
+    text = _IMAGE_DATA_FILE.sub(lambda m: f"{m[1]} {DATA_FILE_HIDDEN}", text)
     return _hide_between(text, _NAMED_START, _NAMED_END, lambda m: f"{m[1]} {PARENT_HIDDEN}",
                          real=lambda at: text.startswith("; give a folder", at))
 
@@ -3355,6 +3359,7 @@ def _blind_image(text: str) -> str:
     text = _IMAGE_LABELS.sub(lambda m: f"{m[1]} {HIDDEN_LABEL}", text)
     text = _IMAGE_PARENT.sub(lambda m: f"{m[1]} {PARENT_HIDDEN}", text)
     text = _IMAGE_SNAPSHOTS.sub(lambda m: f"{m[1]} {SNAPSHOTS_HIDDEN}", text)
+    text = _IMAGE_DATA_FILE.sub(lambda m: f"{m[1]} {DATA_FILE_HIDDEN}", text)
     text = _IMAGE_AT_SNAPSHOT.sub(lambda m: f"{m[1]} {SNAPSHOTS_HIDDEN}", text)
     return _TEXT_LABELS.sub(lambda m: f"{m[1]}: {HIDDEN_LABEL}", text)
 
