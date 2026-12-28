@@ -100,7 +100,7 @@ Since mcp-stable-20261228 (each with its reasons and tests in docs/history.md):
 | macOS (this Mac, a clean worktree at cc05f0f, cdexp pinned at ec4fbf1e, the test files in five parts at once, each its own `--basetemp`) | 1 | 12,191 passed, 0 failed, 88 skipped (exit 0) | 5 min 36 s (the longest part) |
 | Windows 11 x64 (Azure VM, 25H2 build 26200, CPython 3.13.14, no admin rights) | 1 | 12,156 passed, 0 failed, 123 skipped (exit 0; the same skips as the pair before) | 10 min 40 s |
 | Windows 11 ARM64 (RTX) | 2 | (pending) | |
-| Linux ARM64 (ZGX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | 12,184 passed, 0 failed, 95 skipped (exit 0; the same skips as the pair before) | 18 min 4 s |
 
 Also on this Mac, the same two commits in one process and the tests' own order: 12,191 passed, 0 failed, 88 skipped (20 min 24 s).
 
@@ -114,6 +114,8 @@ UDF written by Linux: the end of a file that grew inside its last block is given
 Deployed on this Mac on 2026-12-28 at 06:08 PST: both tags good, server_info gave the pair with both dirty false, doctor exit 0 (23 ok, 2 missing).
 
 Windows 11 x64 (ASUS, the laptop; reported on 2026-12-28): both tags good; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings); one export verified. On cdexp's NTFS-compressed volume `find --with compressed-end` (its command line) listed the 6 files expected, and all 16 files with a known SHA-256 matched it.
+
+Linux ARM64 (ZGX, live since 07:27 PST on 2026-12-28): both tags good; no dependency changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the pair with both dirty false, carving off; the export check verified 2 of 2 files. cdexp's own whole run there: 9,618 passed, 0 failed, sweep 962 of 962.
 
 The independent security review checked the exact pair on 2026-12-28 (Windows ARM64): its 51 checks of this server and its 4 of cdexp's repairs passed, the compressed files among them. It keeps the known faults above open until the next pair, and says that its checks are no clearance of the whole.
 
