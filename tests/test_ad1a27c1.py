@@ -66,6 +66,19 @@ async def test_an_estimate_of_one_is_not_taken_for_the_other(monkeypatch):
         assert (srv.DIFF_CHANGED_ASKED in text) is ("hash_changed" in options and not taken)
 
 
+async def test_its_refusal_opens_with_what_it_reads_and_hashes_does_not(monkeypatch):
+    # Round r1232, item 1: it opened as hash's refusal does ("can read every file's data"), and said that it reads less 1,800 characters on.
+    _gate(monkeypatch, [], {})
+    sides = {"other_disk": "old", "other_volume": "2"}
+    text = await srv._diff_hash_refusal("pc", "2", {**sides, "hash_changed": True})
+    assert text.startswith("not started: " + srv.DIFF_CHANGED_OPENS + srv.DIFF_CHANGED_ASKED + " The sides come to ")
+    assert text.count(srv.DIFF_CHANGED_ASKED) == 1 and text.count(srv.DIFF_HASH_SUGGEST) == 1
+    assert "can read every file's data" not in text and "in place of hash" not in text
+    hashed = await srv._diff_hash_refusal("pc", "2", {**sides, "hash": True})
+    assert hashed.startswith("not started: a diff with hash can read every file's data on both sides to hash it. The sides come to ")
+    assert srv.DIFF_CHANGED_OPENS not in hashed and srv.DIFF_CHANGED_ASKED not in hashed and srv.DIFF_ESTIMATE_SUGGEST in hashed
+
+
 @pytest.mark.parametrize("has", [True, False])
 async def test_a_refused_hash_names_hash_changed_where_cdexp_has_it(monkeypatch, has):
     _gate(monkeypatch, [], {})

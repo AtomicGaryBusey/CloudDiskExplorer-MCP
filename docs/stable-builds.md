@@ -111,6 +111,7 @@ cdexp's own whole runs: 9,493 passed, 0 failed on this Mac, sweep 960 of 960; 9,
 **Disks made of several files, one of them at a URL, are indexed again** once.
 
 Deployed on this Mac (22:48 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp 1433f7ab (dirty false) and mcp_server {tag mcp-stable-20261228, commit 2dd594d, dirty false}, carving off, no export root. To go back: mcp-stable-20261227b with stable-20261227b, which brings its known faults back.
+Windows 11 x64 (the laptop, reported 22:50 PST): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through a separate server of the same install had the expected SHA-256.
 
 ### mcp-stable-20261227b: 9148607 (named 2026-12-27, tag object f11d580b)
 

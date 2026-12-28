@@ -20857,7 +20857,8 @@ DIFF_HASH_SUGGEST = (" A diff without hash compares names, sizes and times in se
                      "files with cdexp_hash_files (their paths from the diff's rows) on each side")
 DIFF_CHANGED_SUGGEST = (" Or hash_changed: true in place of hash, which reads only the files whose entries differ already (with the same size) and "
                         "moved ones, inside images too with into_images: far less, but a file whose contents alone changed is not found.")
-DIFF_CHANGED_ASKED = (" These figures are of every file, as for hash: hash_changed reads only the files whose entries differ already, so likely far "
+DIFF_CHANGED_OPENS = "how much this diff reads is not known before it runs."
+DIFF_CHANGED_ASKED = (" The figures here are of every file, as for hash: hash_changed reads only the files whose entries differ already, so likely far "
                       "less. The same options with hash_estimate: true give how much.")
 
 
@@ -21901,14 +21902,17 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
     if any(fat_doubts):
         folders += FAT_COPY_SENTENCE.format(sides="sides A and B" if all(fat_doubts) else
                                             "side A" if fat_doubts[0] else "side B")
-    return (f"not started: a diff with hash can read every file's data on both sides to hash it. The "
-            f"sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
+    # Round r1232, item 1: the refusal of hash_changed opened as hash's does, and said that it reads less some 1,800 characters on.
+    changed = options.get("hash_changed") is True
+    return ("not started: " + (DIFF_CHANGED_OPENS + DIFF_CHANGED_ASKED if changed else "a diff with hash can read every file's data on both sides to hash it.")
+            + f" The sides{less} come to {int(sizes[0])} and {int(sizes[1])} bytes "
             f"({sum(sizes) / (1 << 30):.1f} GiB together), about "
             f"{_minutes(seconds / 60)} (side A at {words[0]}, side B at {words[1]})"
             + (", more with into_images" if options.get("into_images") and not into else "") + "." + (DIFF_UNBOUND if unbound else folders) + (
                 DIFF_SIZES_NOT_HELD if not held else DIFF_NO_LIMIT if not limited else DIFF_ARCHIVE if packed else
                 DIFF_FETCH_MORE)
-            + image_words + ("" if not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST) + await _limit_offer() + await _hash_words(options)
+            + image_words + ("" if changed or not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST) + await _limit_offer()
+            + (DIFF_HASH_SUGGEST if changed else await _hash_words(options))
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 
