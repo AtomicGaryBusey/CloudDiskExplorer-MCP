@@ -8262,7 +8262,7 @@ async def _find_filters_server_side(disk: str, volume: str) -> bool:
     return _server_filters[generation]
 
 
-FIND_XATTRS_FEATURE = "find-xattrs"  # cdexp bde8fb83: with ea on ext and XFS too, and user-ea and acl there
+FIND_XATTRS_FEATURE = "find-xattrs"  # cdexp bde8fb83: with ea on ext and XFS too, and user-ea and acl there; Btrfs, F2FS and EROFS since 437ec63b
 FIND_WITH_LINUX = ("user-ea", "acl")
 FIND_WITH_ANYWHERE = ("truncated-times",)
 FIND_WITH_CUT = ("not every entry is answered for: more than 5000 match, or cdexp stopped reading attributes before the last entry (note "
@@ -8951,8 +8951,8 @@ async def cdexp_find(
                                               "*:* matches names containing a colon, not NAME:STREAM")] = "*",
     with_: Annotated[list[FindFilter] | None, Field(description=(
         "Only entries that have all of these (on NTFS where not said; refused where cdexp does not look for one; as `cdexp find --with`): "
-        "ea (extended attributes; also ext and XFS, cdexp bde8fb83+, where SELinux gives nearly every file one), user-ea (ext, XFS: one "
-        "named user.*, which programs and people add), acl (ext, XFS: an ACL, rights the mode does not show); those three give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
+        "ea (extended attributes; also ext and XFS, cdexp bde8fb83+, and Btrfs, F2FS and EROFS, 437ec63b+, where SELinux gives nearly every file one), user-ea (not NTFS: one "
+        "named user.*, which programs and people add), acl (not NTFS: an ACL, rights the mode does not show); those three give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
         "NTFS marker), object-id, dir-data (a directory with a $DATA stream), recalled (deduplicated, "
         "written since), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
         "name), truncated-times (any file system: created, modified and accessed at whole seconds or milliseconds but "
@@ -20064,7 +20064,7 @@ _help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
 _help_more("persistence", (  # cdexp bfaef56f, 583a1473
     "On a Linux root (feature persistence-setuid, cdexp 95f8e4cb+ declares it), rows of kind setuid file, setgid file "
     "and setuid and setgid file: unusual ones first and counted (/usr/local is not the distribution's). On ext and XFS (cdexp 371367a5, "
-    "feature persistence-capabilities), kind file capabilities: a program that has part of root's rights with no setuid bit; the note names "
+    "feature persistence-capabilities), and Btrfs, F2FS and EROFS (437ec63b), kind file capabilities: a program that has part of root's rights with no setuid bit; the note names "
     "those that can be made into all of them, and the notes say how many executable files were looked at, or could not be."))
 # text-logs' IRC logs have a flag too (cdexp 95f8e4cb), whose name holds the client's, on the case-name denylist: the
 # help above says what it reads and names no flag. Neither flag gates anything here: both change only what a kind returns.
@@ -27421,7 +27421,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -28207,9 +28207,10 @@ def _count(value: Any) -> int | None:
 
 
 def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
-    """_kind_flags, then chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
+    """log_damaged, _kind_flags, then chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
     undecoded = _decode_failures(summary)
-    return _kind_flags(analysis, summary) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
+    damage = _log_damage(analysis, summary)
+    return ([{"flag": "log_damaged", **damage["log_damage"]}] if damage else []) + _kind_flags(analysis, summary) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
 
 
 def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
@@ -28781,7 +28782,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "typed_installs", "typed_installs_at_least", "typed_installs_left_out", "typed_installs_note",
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
-                  "wipe_renames", "wipe_renames_note")
+                  "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -31892,6 +31893,7 @@ async def cdexp_job_results(
         summary = _deleted_again_cut(summary, offset)
         extra.update(again)
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
+    extra.update(_log_damage(page.get("analysis"), summary))
     if not offset and not scan:
         extra.update(await _save_all(page.get("analysis"), total))
     summary, journal_files = _journal_files_cut(page.get("analysis"), summary, offset)
@@ -32285,6 +32287,29 @@ FLAG_NOTES.update(wipe_renames=WIPE_RENAMES_NOTE)
 def _wipe_renames(analysis: Any, summary: Any) -> dict[str, Any]:
     count = _count(summary.get("wipe_renames")) if analysis == "journal" and isinstance(summary, dict) else None
     return {"wipe_renames": count, "wipe_renames_note": WIPE_RENAMES_NOTE} if count else {}
+
+
+# cdexp 22b2f6b7 (feature logfile-damage-fields, asked for): summary.log_damage, null where $LogFile was read whole. Before it a check-times
+# job of 0 rows on a damaged log said nothing of the damage in its status, and nothing led with it.
+LOG_DAMAGE_KINDS = ("logfile", "check-times", "recycle-bin")
+LOG_DAMAGE_COUNTS = ("unread_bytes", "broken_pages", "loose_pages", "skipped_bytes")
+LOG_DAMAGE_NOTE = ("log_damage: the volume's $LogFile was not read whole (not_read true: not at all), so what the missing part recorded is not "
+                   "in this result: 0 rows, or no row for a file, is no sign that the log had nothing on it. unread_bytes could not be read, "
+                   "broken_pages are damaged log pages, loose_pages hold no record and belong to nothing known, skipped_bytes are the older part "
+                   "of a very large log, and newest_missing true says that the newest records are among what is missing; a count not given is "
+                   "not known. A bad sector, a write that was cut off and a change made by hand can all look like this: it shows no "
+                   "tampering by itself. Say in the report that the log was not whole")
+FLAG_NOTES.update(log_damaged=LOG_DAMAGE_NOTE)
+
+
+def _log_damage(analysis: Any, summary: Any) -> dict[str, Any]:
+    """summary.log_damage's own fields and nothing else of it, with the note; {} where the log was read whole or nothing is said."""
+    damage = summary.get("log_damage") if analysis in LOG_DAMAGE_KINDS and isinstance(summary, dict) else None
+    if not isinstance(damage, dict):
+        return {}
+    shown = {k: damage[k] for k in LOG_DAMAGE_COUNTS if _count(damage.get(k))}
+    shown |= {k: True for k in ("newest_missing", "not_read") if damage.get(k) is True}
+    return {"log_damage": shown, "log_damage_note": LOG_DAMAGE_NOTE}
 
 
 # cdexp 01190ed1: systemd-journal's summary.journal_files describes up to 1,000 files, some 450 bytes each: the first page

@@ -558,6 +558,8 @@ It was last checked against cdexp `8302027`.
 | `cdexp_read_file` with variant `ea` on ext and XFS | `1433f7ab` (feature `linux-xattr-download`) |
 | Both of these on Btrfs; on F2FS and EROFS | `dc225829` (feature `btrfs-xattrs`); `3d2ee523` (feature `f2fs-erofs-xattrs`) |
 | `cdexp_find` `with_` `user-ea` and `acl`, and `ea` on ext and XFS | `bde8fb83` (feature `find-xattrs`; refused without it) |
+| The same on Btrfs, F2FS and EROFS | `437ec63b` (feature `find-xattrs-btrfs-f2fs-erofs`; older builds refuse it there) |
+| `log_damage`: a `$LogFile` not read whole, first on the job and in `cdexp_flagged` | feature `logfile-damage-fields` (older builds say it in a note, `check-times` in its coverage only) |
 | `cdexp_accounts`: the sudo rules that match no account (`sudo_unmatched`) | `fef7609d` (feature `linux-sudo-unmatched`; older builds: how many there are) |
 | `journal`: `overwritten_before_delete` on `lifecycles` rows; `fat-orphans`: `summary.volume_geometry` | `3f0d3183`, `5655b4e0` (features `journal-overwritten-before-delete`, `fat-orphans-volume-geometry`; older builds do not give them) |
 | `check-volume` on XFS: quota records checked too; on FAT and exFAT, the finding `folder` | `b8ea249a`, `c717b954` (no feature) |

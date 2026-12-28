@@ -48,8 +48,16 @@ async def test_real_files_show_them_and_give_a_value_whole(call, disk):
         await call("cdexp_read_file", path=path, variant="ea", **place)
 
 
-async def test_a_search_for_them_is_refused_there_not_answered_with_none(call, disk):
-    place, _ = disk
-    for word in ("ea", "user-ea", "acl"):
-        with pytest.raises(ToolFailed, match=f"--with {word}|with_"):
-            await call("cdexp_find", with_=[word], **place)
+async def test_a_search_finds_them_or_is_refused_never_answered_with_none(call, disk):
+    place, want = disk
+    searched = "find-xattrs-btrfs-f2fs-erofs" in (await srv._features() or [])
+    acls = ("system.posix_acl_", "trusted.SGI_ACL_")
+    for word, has in (("ea", lambda n: True), ("user-ea", lambda n: n.startswith("user.")), ("acl", lambda n: n.startswith(acls))):
+        if not searched:
+            with pytest.raises(ToolFailed, match=f"--with {word}"):
+                await call("cdexp_find", with_=[word], **place)
+            continue
+        out = await call("cdexp_find", with_=[word], limit=5000, **place)
+        have = {p for p, names in want.items() if any(has(n) for n in names)}
+        assert have and have == {e["path"] for e in out["entries"] if e["path"] in want}, word
+        assert all(e["xattr_names"] and all(has(n) for n in e["xattr_names"]) for e in out["entries"])
