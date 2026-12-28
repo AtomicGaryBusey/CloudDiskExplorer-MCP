@@ -8117,7 +8117,11 @@ STAT_PATH_TEXT = (
 @cdexp_errors
 async def cdexp_stat(disk: Disk, volume: Volume,
                      path: Annotated[str, Field(description=STAT_PATH_TEXT)],
-                     ref: Ref = None, deleted: DeletedOnly = False) -> dict[str, Any]:
+                     ref: Ref = None, deleted: DeletedOnly = False,
+                     xattrs_from: Annotated[int | None, Field(ge=0, description=(
+                         "Page through one file's extended attributes (xattrs) in place of the entry, where xattrs_left_out says that they did "
+                         "not all fit: 0, then each answer's xattrs_next. Names, sizes, previews and hashes, in cdexp's order; "
+                         "cdexp_read_file with variant ea reads a value"))] = None) -> dict[str, Any]:
     """Every piece of metadata cdexp has for one entry, as `cdexp stat` shows it: all timestamps
     (including NTFS $FILE_NAME), attributes, streams, owner, reparse, dedup and archive details. On ext (cdexp
     0751703+) owner has uid and gid with their names from the volume's /etc/passwd and /etc/group, mode,
@@ -8131,6 +8135,8 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     began = time.monotonic()
     entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={
         "path": path, "ref": _ref(ref), **({"deleted": "1"} if deleted else {})})
+    if xattrs_from is not None:
+        return _xattrs_page(entry, xattrs_from)
     if isinstance(entry, dict) and isinstance(entry.get("dedup"), dict):  # round r1104, item 1: its error is cdexp's
         entry = {**entry, "dedup": _scrub_cells(entry["dedup"])}
     entry = _stat_never_read(entry)
@@ -8210,7 +8216,7 @@ def _fit_stat(out: dict[str, Any]) -> dict[str, Any]:
 
 
 XATTRS_NOTE = ("the file has more extended attributes than fit here: xattrs_left_out of them were left out, those of the user "
-               "namespace (user.) first. cdexp stat, in the examiner's terminal, lists them all")
+               "namespace (user.) first. cdexp_stat with xattrs_from: 0 pages through them all")
 XATTR_PROBLEMS_SHOWN = 20
 
 
@@ -8232,6 +8238,32 @@ def _fit_xattrs(out: dict[str, Any], xattrs: dict[str, Any]) -> dict[str, Any]:
         gone.add(i)
     xattrs["attributes"] = [a for i, a in enumerate(held) if i not in gone]
     out.update(xattrs_left_out=len(gone), xattrs_note=XATTRS_NOTE)
+    return out
+
+
+XATTR_MEANING_SHOWN = 2000  # characters: an ACL can name thousands
+
+
+def _xattrs_page(entry: Any, start: int) -> dict[str, Any]:
+    """cdexp_stat's xattrs_from: the attributes of one entry from the start-th on, as many as fit, in cdexp's order."""
+    xattrs = entry.get("xattrs") if isinstance(entry, dict) else None
+    held = xattrs.get("attributes") if isinstance(xattrs, dict) else None
+    if not isinstance(held, list):
+        raise ToolError("xattrs_from: cdexp lists no xattrs for this entry; without it, cdexp_stat shows what it has (NTFS's are in ntfs.eas)")
+    rows = []
+    for a in held[start:]:
+        a = {k: v for k, v in a.items() if k != "value_hex"} if isinstance(a, dict) else {"attribute": a}
+        if isinstance(a.get("meaning"), str) and len(a["meaning"]) > XATTR_MEANING_SHOWN:
+            a.update(meaning=a["meaning"][:XATTR_MEANING_SHOWN], meaning_cut=True)
+        rows.append(a)
+    out: dict[str, Any] = {"_untrusted": UNTRUSTED, "path": entry.get("path"), "xattrs_total": len(held)}
+    if problems := xattrs.get("problems"):  # what could not be read: the total is then no count of all the file has
+        out["xattrs_problems"] = len(problems) if isinstance(problems, list) else 1
+        out["xattrs_problems_note"] = "cdexp could not read or list all of them: cdexp_stat without xattrs_from says what"
+    shown = _fit(rows, PAGE_BUDGET - _sent_bytes(out) - STAT_NOTE_ROOM, rows=True)
+    out["xattrs"] = shown
+    if start + len(shown) < len(held):
+        out["xattrs_next"] = start + len(shown)
     return out
 
 

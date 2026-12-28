@@ -99,3 +99,42 @@ async def test_an_entry_of_another_shape_is_given_as_it_is(call, monkeypatch):
 
         monkeypatch.setattr(srv.client, "get", get)
         assert (await call("cdexp_stat", disk="ntfs", volume="0", path="/a"))["entry"]["xattrs"] == held
+
+
+async def test_paging_gives_every_attribute_once(call, monkeypatch):
+    many = [_attribute(f"user.{i}") for i in range(900)] + [_attribute("security.capability", 20), _attribute("user.last\u202e")]
+    _entry(monkeypatch, many)
+    place, start, got = {"disk": "ntfs", "volume": "0", "path": "/a"}, 0, []
+    while start is not None:
+        out = await call("cdexp_stat", xattrs_from=start, **place)
+        assert srv._sent_bytes(out) <= srv.PAGE_BUDGET and out["xattrs"] and "entry" not in out
+        assert out["xattrs_total"] == 902 and out["path"] == "/a" and "xattrs_problems" not in out
+        got += out["xattrs"]
+        start = out.get("xattrs_next")
+        assert start is None or start == len(got) and srv.PAGE_BUDGET < srv._sent_bytes(out) * 1.4
+    assert [a["name"] for a in got] == [a["name"] for a in many]
+    assert got[5] == {k: v for k, v in many[5].items() if k != "value_hex"} and got[-1]["_display"]["name"] != many[-1]["name"]
+    end = await call("cdexp_stat", xattrs_from=902, **place)
+    assert end["xattrs"] == [] and "xattrs_next" not in end
+
+
+async def test_a_page_of_them_says_what_was_not_read(call, monkeypatch):
+    acl = {**_attribute("system.posix_acl_access"), "meaning": "u" * (srv.PAGE_BUDGET * 2)}
+    short = {**_attribute("user.b"), "meaning": "m" * srv.XATTR_MEANING_SHOWN}
+    _entry(monkeypatch, [acl, short], ["block 7 is damaged", "more"])
+    out = await call("cdexp_stat", disk="ntfs", volume="0", path="/a", xattrs_from=0)
+    assert out["xattrs"][0]["meaning"] == "u" * srv.XATTR_MEANING_SHOWN and out["xattrs"][0]["meaning_cut"] is True
+    assert out["xattrs"][1]["meaning"] == short["meaning"] and "meaning_cut" not in out["xattrs"][1]
+    assert out["xattrs_problems"] == 2 and "cdexp_stat without" in out["xattrs_problems_note"]
+
+
+async def test_paging_a_real_file(call, linux):
+    place, want = linux
+    out = await call("cdexp_stat", path="/bin/tool", xattrs_from=0, **place)
+    assert {a["name"] for a in out["xattrs"]} == set(want["/bin/tool"]) and "xattrs_next" not in out
+
+
+async def test_paging_an_entry_with_no_such_list_is_refused(call):
+    await call("cdexp_index_volume", disk="ntfs", volume="0", wait_seconds=60)
+    with pytest.raises(ToolFailed, match="lists no xattrs"):
+        await call("cdexp_stat", disk="ntfs", volume="0", path="/", xattrs_from=0)
