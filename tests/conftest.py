@@ -625,6 +625,8 @@ def texts() -> list[str]:
 @pytest.fixture
 def call(cdexp_server, outputs, seen_tokens, texts):
     async def call(name: str, /, **arguments):  # positional-only: cdexp_search_files has an argument `name`
+        if name == "cdexp_index_volume":  # the tests share one cdexp: another file's test of an unindexed volume then fails, by order
+            assert arguments.get("disk") != "floppy", "'floppy' stays unindexed for the whole run: use 'fat'"
         async with Client(srv.mcp) as client:
             result = await client.call_tool(name, arguments)
         if cdexp_server.running:

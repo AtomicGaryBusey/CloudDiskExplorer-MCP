@@ -78,10 +78,10 @@ async def test_names_with_other_fields_is_refused(call):
 
 
 async def test_a_real_folder(call):
-    volume = (await call("cdexp_disk_info", disk="floppy"))["volumes"][0]["label"]
-    await call("cdexp_index_volume", disk="floppy", volume=volume, wait_seconds=60)
-    whole = await call("cdexp_ls", disk="floppy", volume=volume)
-    out = await call("cdexp_ls", disk="floppy", volume=volume, rows_as="names")
+    volume = (await call("cdexp_disk_info", disk="fat"))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk="fat", volume=volume, wait_seconds=60)
+    whole = await call("cdexp_ls", disk="fat", volume=volume)
+    out = await call("cdexp_ls", disk="fat", volume=volume, rows_as="names")
     assert sorted(_names(out)) == sorted(e["path"].rsplit("/", 1)[-1] for e in whole["entries"]) and _names(out)
 
 

@@ -7308,3 +7308,6 @@ export roots) brought up to date.
     No kept evaluation run or score holds a `source version` line (a search of all of them found none), so no round is affected.
   `snapshot:` is also known to the scrub's reading of a disk's source. Tests in `tests/test_1227_evidence_lines.py`, with real images of each kind but Parallels; 20 mutants, all caught (two after two more cases).
   Not done: how cdexp reads such a source (again at each read, or kept for the session) is hidden with the address; a crafted snapshot name can still give a false time where cdexp has none.
+- **Two faults of the tests that RTX found (test only, 2026-12-27).** RTX's whole run of 778b3e76 against cdexp d0c167d3 (Windows ARM64) gave 12,089 passed, 2 failed, 107 skipped. `test_a_real_folder` (36514dd) indexed the shared disk "floppy",
+  so `test_unindexed_volume_says_how_to_index` failed in any run with both files in one process; this Mac's runs in five parts had the two files apart. It uses "fat" now, and the `call` fixture refuses to index "floppy". And
+  `check-image-dmg` was missing from NEWER_FEATURES, so the help's test failed with a cdexp older than 3d2d9295. Before a pair is named, the whole suite is also run once here in one process, in its own order.
