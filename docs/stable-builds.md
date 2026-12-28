@@ -81,6 +81,37 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261228: 2dd594d (named 2026-12-27, tag object 75f6e3c5)
+
+cdexp: `stable-20261228` (1433f7ab, tag object bab57496).
+
+Since mcp-stable-20261227b (each with its reasons and tests in docs/history.md):
+- An image that is not whole is said to be so and flagged (`image_incomplete`): one that ends before its partitions, or whose file system is larger than what is there. It is looked at by cdexp_disk_info, an index,
+  the journal kinds and a search of raw bytes. Where the disk goes on past the partition, only the partition is said to be smaller than its file system (`file_system_larger`).
+- A flag of a volume goes when the disk no longer lists that volume, and only by an answer that is whole.
+- A DMG's check is told as what it is: CRC-32s, which show damage and not that nobody changed the image.
+- check-image is offered only for an image that stored something to compare. It was offered for any disk with a line of evidence (a VHD Set, a source without a version marker), where it can only fail.
+- In a blind examination, the address in a source's version line, the name and file of a snapshot, and the name of a qcow2's data file are hidden. The first two were shown in every pair before this one.
+- cdexp_ls gives a folder's names alone (`rows_as: "names"`); the reasons for unread folders are given when an index is reused.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 2dd594d, cdexp pinned at 1433f7ab, the test files in five parts at once, each its own `--basetemp`) | 1 | 12,114 passed, 0 failed, 88 skipped (exit 0) | 4 min 33 s (the longest part) |
+| Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 12,079 passed, 0 failed, 123 skipped (the same skips as the pair before) | 10 min 9 s |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+Also on this Mac: 160c5de, the commit before it, against cdexp d0c167d3 in one process and the tests' own order: 12,097 passed, 0 failed, 102 skipped (18 min 54 s). RTX's whole run of 778b3e7 against d0c167d3 (12,089 passed,
+2 failed, 107 skipped) had found two faults of the tests, fixed in 160c5de.
+
+cdexp's own whole runs: 9,493 passed, 0 failed on this Mac, sweep 960 of 960; 9,529 passed, 0 failed, 149 skipped on Windows x64, sweep 960 of 960 (139.1 min).
+
+**Not adopted yet** (cdexp has them, this server's texts do not name them): extended attributes of ext and XFS and their download, file capabilities in `persistence`, WIM archives, XFS quota records in check-volume.
+**Known fault:** cdexp_open_inner's text says that an image with a parent, a backing file or extents of its own, a qcow v1 and an encrypted qcow2 are refused. cdexp opens them (in every pair since December's first). Corrected on main in 1cb228b, for the next pair.
+**Disks made of several files, one of them at a URL, are indexed again** once.
+
+Deployed on this Mac (22:48 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp 1433f7ab (dirty false) and mcp_server {tag mcp-stable-20261228, commit 2dd594d, dirty false}, carving off, no export root. To go back: mcp-stable-20261227b with stable-20261227b, which brings its known faults back.
+
 ### mcp-stable-20261227b: 9148607 (named 2026-12-27, tag object f11d580b)
 
 cdexp: `stable-20261227b` (d0c167d3, tag object 5fc2d160).
