@@ -17561,10 +17561,14 @@ CHECK_VOLUME_UDF_FEATURE = "check-volume-udf"
 CHECK_VOLUME_EXFAT_FEATURE = "check-volume-exfat"
 # cdexp f5f5a81d (feature check-volume-xfs): on XFS version 5, the checksum in every block of the volume's own structures.
 CHECK_VOLUME_XFS_FEATURE = "check-volume-xfs"
+# cdexp c82ef06d, sound from baf7121e (feature check-volume-btrfs): on Btrfs, every copy of the superblock and of each tree
+# block; with integrity also every copy of all data that has a checksum, so nearly the whole of a full volume is read.
+CHECK_VOLUME_BTRFS_FEATURE = "check-volume-btrfs"
 CHECK_VOLUME_FS = {"fat": (CHECK_VOLUME_FAT_FEATURE, "691f1ce, declared in 5ee9c5c"),
                    "udf": (CHECK_VOLUME_UDF_FEATURE, "f982965"),
                    "exfat": (CHECK_VOLUME_EXFAT_FEATURE, "2c31569"),
-                   "xfs": (CHECK_VOLUME_XFS_FEATURE, "f5f5a81d")}
+                   "xfs": (CHECK_VOLUME_XFS_FEATURE, "f5f5a81d"),
+                   "btrfs": (CHECK_VOLUME_BTRFS_FEATURE, "baf7121e")}
 TRIAGE_EXFAT_CHECK = ("check-volume (the boot region's checksums and its backup, the dirty and media-failure flags, "
                       "the up-case table, each entry set's checksum and name hash, each file's clusters against the "
                       "FAT and the allocation bitmap, cross-links, and clusters in use that nothing reaches)")
@@ -17713,7 +17717,7 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
                 "over a network) and ext-journal (what each logged block held)"],
         "zfs": [*([TRIAGE_ZFS_HISTORY] if "zfs-history" in (await _features() or []) else [])],
     }.get(fs_type or "", [])
-    parity = {"apfs": "macos", "hfs": "macos", "xfs": "xfs"}.get(fs_type or "")
+    parity = {"apfs": "macos", "hfs": "macos", "xfs": "xfs", "btrfs": "btrfs"}.get(fs_type or "")
     if parity:
         try:
             declared = await _features() or []
@@ -17976,6 +17980,10 @@ TRIAGE_PARITY: dict[str, list[tuple[str, str]]] = {
                         "in directory blocks)"),
         ("xfs-log", "xfs-log (the XFS log: inode copies and directory entries, files made and deleted before their "
                     "inodes were written)"),
+    ],
+    "btrfs": [
+        ("check-volume-btrfs", "check-volume (Btrfs: every copy of each tree block, for damage or a change that Linux did not make; with "
+                               "integrity: true also all data that has a checksum, which reads all of it)"),
     ],
 }
 TRIAGE_DELETED = {
@@ -19179,7 +19187,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'check-volume (NTFS, ReFS): $MFTMirr against $MFT, boot sector against its backup, bad clusters, clusters '
         'marked used that no file owns, $Reparse and $ObjId against the files. ram_slack: bool (default false; also '
         "check every file's RAM slack, which Windows zeroes: reads one sector per file); integrity: bool (ReFS: check "
-        "every integrity stream's checksums). On FAT12, FAT16 and FAT32 (feature check-volume-fat, cdexp 691f1ce+; "
+        "every integrity stream's checksums; Btrfs: in more). On FAT12, FAT16 and FAT32 (feature check-volume-fat, cdexp 691f1ce+; "
         "no options, repairs nothing): fat-copies (a FAT unlike the first), boot (FAT32's backup boot sector), fsinfo "
         "(its free count against the FAT's), dirty (the clean-shutdown and hard-error bits), bad (clusters marked "
         "bad), chain (a live file's or folder's chain that loops, runs into a free or bad cluster, or is shorter or "
@@ -20084,6 +20092,17 @@ ANALYSIS_HELP: dict[str, str] = {
 # them are refused without it (_check_options, cdexp_run_analysis).
 # What a kind's help has no room for: cdexp_analysis_help gives it as `more` (evtx's help is held under 1,300).
 HELP_MORE = {
+    "check-volume": (
+        "On Btrfs (feature check-volume-btrfs, cdexp baf7121e+; repairs nothing): every copy of the superblock and of each tree block, as "
+        "Linux's btrfs scrub checks them. integrity: true (the only option there) also checks every copy of all data that has a "
+        "checksum, and reads all of it: over a network, a volume over 4 GiB is refused until confirmed; without it the "
+        "coverage's data says how many bytes that is. Findings: superblock (a copy that is wrong or unlike the first), "
+        "tree-block (a copy that is wrong; detail says whether another is sound), pointer (a right checksum over what cannot "
+        "be), data (sectors that fail or cannot be read; path and ref of one file that has them, where one was found: "
+        "snapshots and reflinks can share them), unread, \"not checked\" and limit (what was not checked: no finding there is "
+        "not \"sound\"). Elsewhere a damaged block or sector is read from its sound copy, so a wrong second copy shows here alone. The "
+        "coverage counts files without checksums, whose data cannot be checked, and names a log tree, which a volume has that was not unmounted "
+        "cleanly. A right checksum does not show that nothing was edited: a tool that knows Btrfs writes a new one."),
     "evtx": ("ranges: true (feature evtx-ranges, cdexp 34c8bc8+, refused without it): one row per log instead of its "
              "records: the oldest and newest record's number and written time, from the headers (.evt logs are read "
              "whole), to see whether two copies of a log overlap before reading either. Only path goes with it. "
@@ -20879,6 +20898,7 @@ COST_WAITING = {
                  "bytes of every file there" + _WAITING_SIZE),
     "nonzero-map": "not started: nonzero-map reads every byte of the volume from start to its end" + _WAITING_SIZE,
     "mft-search": "not started: mft-search reads the whole volume" + _WAITING_SIZE,
+    "check-volume": "not started: check-volume with integrity reads all data that has a checksum" + _WAITING_SIZE,
 }
 
 
@@ -20973,11 +20993,20 @@ NONZERO_REFUSED = ("not started: nonzero-map reads every byte of the volume from
                    "({gib:.1f} GiB): about {when} {pace}. It stops sooner only where max_runs runs are listed "
                    "first. A later start reads less; cdexp_read_bytes and cdexp_search_bytes read or search one "
                    "range. To map it anyway")
-WHOLE_READ_REFUSED = {"nonzero-map": (NONZERO_SIZE_SLOW, NONZERO_REFUSED), "mft-search": (MFT_SEARCH_SIZE_SLOW, MFT_SEARCH_REFUSED)}
+# cdexp baf7121e: check-volume with integrity on Btrfs reads every copy of the data, at most the volume (its copies lie in it).
+BTRFS_WITHOUT = ("Without integrity it checks the tree blocks alone, and its coverage says how many bytes of data have a checksum. To "
+                 "check the data anyway")
+BTRFS_CHECK_SIZE_SLOW = ("not started: check-volume with integrity reads all data that has a checksum, and this volume's size could not be "
+                         "read within {seconds:g} s (a 1-byte read), so its source answers slowly just now: the check could take "
+                         "hours. " + BTRFS_WITHOUT)
+BTRFS_CHECK_REFUSED = ("not started: check-volume with integrity reads all data that has a checksum, in every copy: at most the volume's "
+                       "{left} bytes ({gib:.1f} GiB), for that about {when} {pace}. " + BTRFS_WITHOUT)
+WHOLE_READ_REFUSED = {"nonzero-map": (NONZERO_SIZE_SLOW, NONZERO_REFUSED), "mft-search": (MFT_SEARCH_SIZE_SLOW, MFT_SEARCH_REFUSED),
+                      "check-volume": (BTRFS_CHECK_SIZE_SLOW, BTRFS_CHECK_REFUSED)}
 
 
 async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any], kind: str = "nonzero-map") -> str | None:
-    """The refusal of nonzero-map (or mft-search, which has no start) over more than COST_LARGE (from start to the volume's end) on a source not known to
+    """The refusal of nonzero-map (or mft-search, or check-volume with integrity on Btrfs, which have no start) over more than COST_LARGE (from start to the volume's end) on a source not known to
     be local; None otherwise, or when the volume's size is not known (and cdexp is not waiting out an outage)."""
     if await _disk_place(disk) == "local":
         return None
@@ -22311,6 +22340,8 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _nonzero_refusal(disk, volume, options)
     if kind == "mft-search" and volume:
         return await _nonzero_refusal(disk, volume, {}, kind)
+    if kind == "check-volume" and volume and options.get("integrity") is True and await _fs_type(disk, volume) == "btrfs":
+        return await _nonzero_refusal(disk, volume, {}, kind)
     whole_prefetch = kind == "prefetch" and _no_path(options.get("path")) and not options.get("name") \
         and options.get("list") is not True  # backlog item 68: a list reads no file
     wide_content = kind == "doc-meta" and options.get("by_content") is True and _exif_wide(options.get("path"))
@@ -22778,7 +22809,7 @@ async def cdexp_run_analysis(
     confirm_cost: Annotated[CostConfirm, Field(description=(
         "A whole journal (none of under, since, until, name, ref, closes_only), exif with no path or over "
         "the root, /Users or one user's folder, or prefetch of a Prefetch folder of over 150 files with no name or "
-        "path, on a volume over 4 GiB, and check-image of a disk (or nonzero-map from start, mft-search) over 4 GiB read over a network, is refused as too "
+        "path, on a volume over 4 GiB, and check-image of a disk (or nonzero-map from start, mft-search, check-volume with integrity on Btrfs) over 4 GiB read over a network, is refused as too "
         "slow with a confirm_cost_token: pass that token here to start it with the same options (true is not "
         "enough). Narrowing is quicker. On a cdexp without parse-thread-safe, any analysis while another job runs "
         "is refused the same way"))] = False,
@@ -22788,10 +22819,10 @@ async def cdexp_run_analysis(
     command of that name). Follow it with cdexp_job_status, then read rows with cdexp_job_results (or the
     CLI's own report with cdexp_job_result_text). An analysis that finds nothing returns 0 rows: read the
     summary's coverage to see what was checked. Each kind's options and file systems:
-    cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS/FAT/UDF/XFS), check-times, journal, logfile, index-slack (NTFS/ReFS);
+    cdexp_analysis_help. Kinds: check-volume (NTFS/ReFS/FAT/UDF/XFS/Btrfs), check-times, journal, logfile, index-slack (NTFS/ReFS);
     timeline; dedup; evtx (Windows event logs); clock-changes (the clock set); burns (disc burns' staging files); hashset (files in registered hash sets);
     prefetch (Prefetch files); execution (UserAssist, Shimcache, Amcache: not Prefetch);
-    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, systemd-journal, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes: needs path, offset or disk_offset); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any SQLite database's records); fat-orphans (FAT: an earlier format's
+    lnk, jumplists, shellbags (files and folders opened); browser-history; mail (Outlook .pst/.ost, Thunderbird mbox, Outlook Express .dbx); exif (photos: camera, time, GPS); logins, text-logs, systemd-journal, packages, ext-deleted, ext-journal, free-search (Linux); mlog (ReFS); check-archive (archives); zipscan (ZIP records in raw bytes: needs path, offset or disk_offset); doc-meta (Office document properties); search-index (Windows Search's index); explorer (Explorer's recent lists); sticky-notes; google-drive; sqlite (any database's records); fat-orphans (FAT: an earlier format's
     directories); udf-history (UDF: deleted folders, earlier versions); f2fs-deleted, reiserfs-deleted; srum, tasks (Windows);
     tcc, biome, quarantine, fsevents, persistence, installs, recent, ds-store, spotlight, unified-log (macOS); xfs-deleted,
     xfs-log (XFS); yara (your rules' text over files); nonzero-map (non-zero ranges of any volume, no index); mft-search (lost $MFT); diff (two volumes, required
@@ -22883,10 +22914,13 @@ async def cdexp_run_analysis(
     if kind == "evtx" and "sort" in options:
         await _require(EVTX_SORT_FEATURE, "a632beb, declared in 3fbfd7d")
     if kind == "check-volume" and (checked := CHECK_VOLUME_FS.get(await _fs_type(disk, volume) or "")):
-        await _require(*checked)  # an older cdexp refuses check-volume on FAT, exFAT, UDF and XFS
+        await _require(*checked)  # an older cdexp refuses check-volume on these
         # Review of 3e74e67: ram_slack: false and integrity: false ask for nothing, as their defaults do: left out.
         options = {k: v for k, v in options.items() if v}
-        if options:
+        if checked[0] == CHECK_VOLUME_BTRFS_FEATURE:
+            if "ram_slack" in options:
+                raise ToolError("check-volume on Btrfs takes integrity alone: ram_slack is NTFS's")
+        elif options:
             raise ToolError("check-volume on FAT, exFAT, UDF or XFS takes no options: ram_slack and integrity are NTFS's "
                             "and ReFS's")
     if kind == "evtx" and "free" in options:
@@ -34356,6 +34390,8 @@ CLI_WORDS = {
     "/api/disks/": "the GUI API's bytes route and `cdexp read -v LABEL OFFSET LENGTH`: cdexp_read_bytes (64 KiB), or "
                    "cdexp_hash_range / cdexp_hash_ranges / cdexp_export_range (offset and length, or data_runs as "
                    "runs), with the same volume",
+    "not checked (--integrity)": "\"not checked (--integrity)\": cdexp_run_analysis check-volume with options integrity: true, which reads all "
+                                 "of that data",
     "--noise ": "\"--noise exclude\" (or only): cdexp_run_analysis diff with options noise \"exclude\" (or \"only\")",
     # Round r1203, item 7: an ext ls of a folder the index build read no entries of says "its raw bytes: read -v VOLUME
     # DISK OFFSET" (cdexp cli.py); ls and find notes and a job's rows_here now pass through this table too.
