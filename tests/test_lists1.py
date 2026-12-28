@@ -285,6 +285,83 @@ async def test_a_page_cut_by_the_budget_says_so(call, monkeypatch):
     assert len(out["rows"]) == 5 and "stopped" not in out
 
 
+@pytest.mark.parametrize("rows_as", ["objects", "table"])
+async def test_the_last_rows_of_a_result_take_next_pages_room(call, monkeypatch, rows_as):
+    # Round r1226, item 8: a page that reaches the result's end has no next_page to keep room for.
+    async def ask(count, size, limit):
+        _job(monkeypatch, [{"n": i, "text": "t" * size} for i in range(count)], "jumplists", ["jumplists"])
+        out = await call("cdexp_job_results", job_id="1-1", columns=["n", "text"], limit=limit, rows_as=rows_as)
+        assert srv._sent_bytes(out) <= srv.PAGE_BUDGET
+        return out, len(out["rows"])
+
+    size = 3500
+    while "stopped" in (await ask(12, size, 12))[0]:
+        size -= 20  # to the longest that all fit
+    assert (await ask(12, size, 12))[1] == 12
+    out, shown = await ask(13, size, 12)  # the same rows with one after them: next_page needs its room
+    assert shown < 12 and out["next_page"]["offset"] == out["next_offset"] == shown and out["stopped"] == "page_budget"
+    out, shown = await ask(12, size + 20, 12)
+    assert shown < 12 and out["stopped"] == "page_budget"
+    _job(monkeypatch, [{"n": i % 12, "text": "t" * (size - 20)} for i in range(24)], "jumplists", ["jumplists"])
+    last = await call("cdexp_job_results", job_id="1-1", columns=["n", "text"], limit=12, offset=12, rows_as=rows_as)
+    assert len(last["rows"]) == 12 and "stopped" not in last  # the end by the row's place, not by how many are asked for
+
+
+async def test_a_page_with_more_after_it_keeps_next_pages_room(call, monkeypatch):
+    # That room is given away only where the rows reach the end and all fit: else rows would be placed to be taken back again.
+    budgets, real = [], srv._fit
+
+    def fit(entries, budget=srv.PAGE_BUDGET, rows=False):
+        if rows:
+            budgets.append(budget)
+        return real(entries, budget, rows=rows)
+
+    monkeypatch.setattr(srv, "_fit", fit)
+    _job(monkeypatch, [{"n": i, "text": "t" * 200} for i in range(400)], "jumplists", ["jumplists"])
+    kept = srv.PAGE_BUDGET - srv.NEXT_PAGE_ROOM
+    await call("cdexp_job_results", job_id="1-1", columns=["n", "text"], offset=250, limit=150)  # the last page
+    assert max(budgets) >= kept
+    for more in ({}, {"offset": 200, "limit": 199}, {"where": {"text": "t"}}, {"offset": 200, "limit": 199, "where": {"text": "t"}}):
+        budgets.clear()
+        out = await call("cdexp_job_results", job_id="1-1", columns=["n", "text"], **{"limit": 150, **more})
+        assert out["next_page"] and budgets and max(budgets) < kept, more
+    for more in ({"offset": 100, "limit": 300}, {"limit": 400}):  # to the end, but too many
+        budgets.clear()
+        out = await call("cdexp_job_results", job_id="1-1", columns=["n", "text"], **more)
+        assert out["next_page"] and out["stopped"] == "page_budget" and budgets[-1] < kept
+    monkeypatch.setattr(srv, "JOB_ROWS_READ_MAX", 150)
+    monkeypatch.setattr(srv, "RESULT_MAX", 150)  # every match read so far is here, and there are more rows to read
+    budgets.clear()
+    out = await call("cdexp_job_results", job_id="1-1", columns=["n", "text"], where={"text": "t"}, limit=150)
+    assert out["next_rows_from"] == 150 and len(out["rows"]) == 150 and max(budgets) < kept
+
+
+async def test_one_long_row_never_takes_the_page_past_the_budget(call, monkeypatch):
+    for size in range(38000, 40100, 100):
+        for rest in ([], [{"n": 1, "text": "t"}]):
+            _job(monkeypatch, [{"n": 0, "text": "t" * size}, *rest], "jumplists", ["jumplists"])
+            out = await call("cdexp_job_results", job_id="1-1", columns=["n", "text"], limit=9)
+            assert srv._sent_bytes(out) <= srv.PAGE_BUDGET, (size, len(rest))
+
+
+async def test_a_table_takes_the_last_rows_by_its_own_size(call, monkeypatch):
+    # As objects these rows are far over a page; as a table they fit it only with next_page's room.
+    name = "a_column_with_a_long_name_" * 2
+
+    async def ask(count):
+        _job(monkeypatch, [{name: i, "text": "t" * 60} for i in range(count)], "jumplists", ["jumplists"])
+        return await call("cdexp_job_results", job_id="1-1", columns=[name, "text"], limit=count, rows_as="table")
+
+    budgets, real = [], srv._table_fit
+    monkeypatch.setattr(srv, "_table_fit", lambda rows, budget: budgets.append(budget) or real(rows, budget))
+    count = 600
+    while "stopped" in (out := await ask(count)):
+        count -= 1
+        budgets.clear()
+    assert len(out["rows"]) == count and sum(srv._size(dict(zip(out["table_columns"], r))) for r in out["rows"]) > srv.PAGE_BUDGET
+    assert budgets[-1] >= srv.PAGE_BUDGET - srv.NEXT_PAGE_ROOM
+
+
 # -- 8: doc-meta by_content's cost ----------------------------------------------------------------------------------------
 
 async def test_doc_meta_by_content_has_a_cost_note():

@@ -31768,7 +31768,8 @@ async def cdexp_job_results(
         rows, common_mac = _fold_mac(rows)
         extra.update(common_mac)
     asked_rows = len(rows)
-    fit_budget = PAGE_BUDGET - min(_sent_bytes(asked), NEXT_PAGE_MAX) - NEXT_PAGE_ROOM  # round r1113, item 6: room for next_page
+    next_room = min(_sent_bytes(asked), NEXT_PAGE_MAX) + NEXT_PAGE_ROOM  # round r1113, item 6: room for next_page
+    fit_budget = PAGE_BUDGET - next_room
     # Round r1110c, item 1: two of three runs read a clock-changes job only through this page (unread_jobs leads here,
     # not to the status), and never saw large_jumps with each change's process. The job's row counts (as its status
     # gives them, ROW_COUNTS_TOP) come first on its first page, with room kept for them.
@@ -31783,6 +31784,12 @@ async def cdexp_job_results(
         folders = _by_folder_cut(_scrub_all(page["summary"]), 0)[0].get("by_folder")
         if not _field_given(await _tagged(number), "by_folder", folders):
             fit_budget -= _sent_bytes(folders)  # none where _fields_once leaves them out as given before
+    if offset + asked_rows >= count and "next_rows_from" not in extra and rows and _size(rows[0]) <= fit_budget:
+        # Round r1226, item 8, for a job: rows that reach the result's end have no next_page, so where its room holds the last of
+        # them they come, instead of a word that they are left out. (Not where the first row alone needs that room: rows are given
+        # back below where the notes take the page past the budget, but never the first.)
+        if (_table_fit(rows, fit_budget + next_room) if rows_as == "table" else len(_fit(rows, fit_budget + next_room, rows=True))) == asked_rows:
+            fit_budget += next_room
     table = rows_as == "table" and _table_fit(rows, fit_budget) > 0  # round r1203, item 2
     rows = rows[:_table_fit(rows, fit_budget)] if table else _fit(rows, fit_budget, rows=True)
     if rows_as == "table" and not table and rows:

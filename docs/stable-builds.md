@@ -113,6 +113,10 @@ UDF written by Linux: the end of a file that grew inside its last block is given
 
 Deployed on this Mac on 2026-12-28 at 06:08 PST: both tags good, server_info gave the pair with both dirty false, doctor exit 0 (23 ok, 2 missing).
 
+Windows 11 x64 (ASUS, the laptop; reported on 2026-12-28): both tags good; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings); one export verified. On cdexp's NTFS-compressed volume `find --with compressed-end` (its command line) listed the 6 files expected, and all 16 files with a known SHA-256 matched it.
+
+The independent security review checked the exact pair on 2026-12-28 (Windows ARM64): its 51 checks of this server and its 4 of cdexp's repairs passed, the compressed files among them. It keeps the known faults above open until the next pair, and says that its checks are no clearance of the whole.
+
 A first candidate, fd41082 with 2655baaf, passed on this Mac and was not named, because of the fault in NTFS-compressed files.
 
 ### mcp-stable-20261228: 2dd594d (named 2026-12-27, tag object 75f6e3c5)
