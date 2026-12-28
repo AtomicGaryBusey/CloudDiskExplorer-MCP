@@ -3,6 +3,7 @@ security review, acf_920e6326: an index could be built again between this server
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import os
 import re
@@ -336,8 +337,13 @@ async def test_no_size_and_no_known_index_start_nothing_and_no_token_does(diff, 
         with pytest.raises(Exception, match="gives no size for a side's volume") as refused:
             await run(**({"confirm_cost": token} if token else {}))
         said = str(refused.value)
-        assert "confirm_cost_token" not in said
+        assert "confirm_cost_token" not in said and srv.DIFF_HASH_READS + srv.DIFF_UNSIZED in said
         assert (srv.DIFF_UNSIZED_WAITS in said) is (why == "an outage") and (srv.DIFF_UNSIZED_BUILDS in said) is (why != "an outage")
+    monkeypatch.setattr(srv, "_unbound", lambda *_a: asyncio.sleep(0, True))
+    monkeypatch.setattr(srv, "_no_such_volume", lambda *_a: asyncio.sleep(0, False))
+    with pytest.raises(Exception) as refused:  # round r1232: hash_changed's opened as hash's does
+        await srv._diff_unsized("pc", "2", {"hash_changed": True}, None, [("pc", "2"), ("old", "2")], [1, None])
+    assert str(refused.value).startswith(srv.DIFF_CHANGED_READS + srv.DIFF_UNSIZED)
     assert posts == []
 
 

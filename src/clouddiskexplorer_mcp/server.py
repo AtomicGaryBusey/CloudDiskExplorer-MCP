@@ -20914,7 +20914,7 @@ DIFF_CHANGED_ASKED = (" The figures here are of every file, as for hash: hash_ch
 async def _hash_words(options: dict[str, Any]) -> str:
     """What a refused hashed diff could be run as instead."""
     if options.get("hash_changed") is True:
-        return DIFF_CHANGED_ASKED + DIFF_HASH_SUGGEST
+        return DIFF_HASH_SUGGEST
     return (DIFF_CHANGED_SUGGEST if await _declared(DIFF_HASH_CHANGED_FEATURE) else "") + DIFF_HASH_SUGGEST
 
 
@@ -20926,7 +20926,11 @@ DIFF_EXCLUDES_SIZED = 16
 DIFF_EXCLUDES_SECONDS = 30.0  # all of one side's exclude finds (review of the 2026-11-12 backlog work)
 DIFF_DELETED_MORE = (" A total from cdexp counts the live files only: with deleted, the diff hashes the deleted files "
                      "it can read too, so it can read more than this.")
-DIFF_HASH_WAITING = ("not started: a diff with hash can read every file's data on both sides to hash it, and cdexp is "
+DIFF_HASH_READS = "not started: a diff with hash can read every file's data on both sides to hash it"
+# Where a side's size is not known there are no figures for DIFF_CHANGED_ASKED to speak of.
+DIFF_CHANGED_READS = ("not started: hash_changed reads only the files whose entries differ already, likely far less than hash, but how much is "
+                      "not known before it runs (the same options with hash_estimate: true give it)")
+DIFF_HASH_WAITING = (", and cdexp is "
                      "waiting out an outage of a side's source just now (cdexp_disk_info's source_waiting), so that "
                      "side's size, and how long the diff would take, are not known. Try again once the source "
                      "answers. To hash them anyway")
@@ -21584,7 +21588,7 @@ DIFF_ARCHIVE = (" That is no limit: a side is an archive, or its file system is 
                 "stored bytes read than its size says.")
 DIFF_FETCH_MORE = (" That is what the files hold: over a network each costs whole pages for every piece it lies in, so more can be "
                    "fetched.")
-DIFF_UNSIZED = ("not started: a diff with hash can read every file's data on both sides to hash it. cdexp gives no size for a "
+DIFF_UNSIZED = (". cdexp gives no size for a "
                 "side's volume, so how much that is, and how long it would take, is not known.")
 DIFF_NO_VOLUME = "not started: there is no volume {volume} on disk {disk}: cdexp_disk_info lists the labels"
 DIFF_UNSIZED_WAITS = (" It is waiting out an outage of a side's source just now (cdexp_disk_info's source_waiting): try again "
@@ -21775,18 +21779,20 @@ async def _diff_unsized(disk: str, volume: str, options: dict[str, Any], builds:
     None for local disks; a refusal to confirm where the builds are
     known; and where they are not, one that no token lifts."""
     unbound = await _unbound(builds, sides)
+    opens = DIFF_CHANGED_READS if options.get("hash_changed") is True else DIFF_HASH_READS
     if all([await _disk_place(d) == "local" for d, _ in sides]):
         return None
+    instead = await _hash_words(options)
     # Review of 30f9016 (D4): cdexp may be waiting out an outage of that side's source (layout_skipped).
     waits = any([size is None and await _source_waits(d) for (d, _), size in zip(sides, sizes)])
     if unbound:
         for d, v in sides:
             if not v.startswith("at:") and await _no_such_volume(d, v):
                 raise ToolError(DIFF_NO_VOLUME.format(volume=json.dumps(v), disk=json.dumps(d)))
-        raise ToolError(DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS + await _limit_offer()) + await _hash_words(options))
+        raise ToolError(opens + DIFF_UNSIZED + (DIFF_UNSIZED_WAITS if waits else DIFF_UNSIZED_BUILDS + await _limit_offer()) + instead)
     if waits:
-        return DIFF_HASH_WAITING
-    return DIFF_UNSIZED + await _limit_offer() + await _hash_words(options) + ". To hash them anyway"
+        return opens + DIFF_HASH_WAITING
+    return opens + DIFF_UNSIZED + await _limit_offer() + instead + ". To hash them anyway"
 
 
 async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], builds: dict[str, str] | None = None,
@@ -21931,7 +21937,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
             small.append(estimated[1])
         rate = min(rates)
         return DIFF_ESTIMATED.format(job=estimated[0], size=estimated[1], gib=estimated[1] / (1 << 30), pace=f"{rate / 1e6:.2f} MB/s",
-                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else DIFF_FORECAST) + await _limit_offer() + (DIFF_HASH_SUGGEST if options.get("hash_changed") else await _hash_words(options)) + ". To hash them anyway"
+                                     when=_minutes(estimated[1] / rate / 60)) + (DIFF_ESTIMATE_INNER if inner else DIFF_SIZES_NOT_HELD if not held else DIFF_ARCHIVE if packed else DIFF_FORECAST) + await _limit_offer() + await _hash_words(options) + ". To hash them anyway"
     if small is not None and not inner:
         small.append(sum(sizes))
     seconds = sum(size / rate for size, rate in zip(sizes, rates))
@@ -21961,7 +21967,7 @@ async def _diff_hash_refusal(disk: str, volume: str, options: dict[str, Any], bu
                 DIFF_SIZES_NOT_HELD if not held else DIFF_NO_LIMIT if not limited else DIFF_ARCHIVE if packed else
                 DIFF_FETCH_MORE)
             + image_words + ("" if changed or not await _declared(DIFF_ESTIMATE_FEATURE) else DIFF_ESTIMATE_SUGGEST) + await _limit_offer()
-            + (DIFF_HASH_SUGGEST if changed else await _hash_words(options))
+            + await _hash_words(options)
             + _largest_words(largest, sizes, rates, roots, await _declared(DIFF_HASH_MAX_FEATURE), totals) + ". To hash them anyway")
 
 

@@ -70,9 +70,16 @@ async def test_a_hashed_diff_is_refused_while_a_sides_source_waits(monkeypatch):
     _diff_place(monkeypatch, {("a", "1"): 10 * GIB})  # b's size not known: its layout was skipped
     _disk(monkeypatch, {"name": "b", "layout_skipped": True, "source_waiting": "waiting"})
     refused = await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": []})
-    assert refused == srv.DIFF_HASH_WAITING
+    assert refused == srv.DIFF_HASH_READS + srv.DIFF_HASH_WAITING
+    changed = {k: v for k, v in OPTIONS.items() if k != "hash"} | {"hash_changed": True, "exclude": []}
+    assert await srv._too_costly("a", "1", "diff", changed) == srv.DIFF_CHANGED_READS + srv.DIFF_HASH_WAITING
     _disk(monkeypatch, {"name": "b", "volumes": []})  # not known, and no outage: refused too since 2026-12-26 (acf_920e6326)
-    assert "gives no size for a side's volume" in await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": []})
+    said = await srv._too_costly("a", "1", "diff", {**OPTIONS, "exclude": []})
+    assert said.startswith(srv.DIFF_HASH_READS + srv.DIFF_UNSIZED) and srv.DIFF_HASH_SUGGEST in said
+    # Round r1232: hash_changed's opened as hash's does, and spoke of "the figures here", of which there are none
+    said = await srv._too_costly("a", "1", "diff", changed)
+    assert said.startswith(srv.DIFF_CHANGED_READS + srv.DIFF_UNSIZED) and said.count(srv.DIFF_HASH_SUGGEST) == 1
+    assert "every file" not in said and "figures" not in said and "in place of hash" not in said
 
 
 # -- D6: disk_info while the source waits reads no bytes -----------------------------------------------------------------
