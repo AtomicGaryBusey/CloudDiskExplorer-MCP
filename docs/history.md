@@ -6164,8 +6164,8 @@ export roots) brought up to date.
   cases were added). cdexp_job_results takes `runs_offset`: 20 runs a call, largest first, with next_runs_offset,
   next_runs_call, runs_count and the runs' live_bytes and first bytes. Pages follow the list the map's first page
   showed, and say so (runs_newer_note) where the recovery jobs have changed since. The whole list of 4 comparisons is
-  kept (NOT_RECOVERED_LISTS_KEPT); one dropped is compared again. Not done: a first page given between two later
-  pages, after another recovery job finished, moves the following pages to the newer list.
+  kept (NOT_RECOVERED_LISTS_KEPT); one dropped is compared again. A first page given between two later
+  pages, after another recovery job finished, moved the following pages to the newer list: not since 2026-12-25 (each page names its list, runs_list).
 - **check-archive says the route for encrypted members (2026-12-23)** (`tests/test_1223_small.py`; 5 mutants, all killed).
   `encrypted_note`, where a status or page shows a member unchecked as encrypted: cdexp_unlock on the archive opened as a
   disk (cdexp opens an archive named by path with no password, so one stored as a file goes through cdexp_open_inner),
@@ -6615,8 +6615,8 @@ export roots) brought up to date.
   udf-history say it in contents, f2fs-deleted and reiserfs-deleted in data, xfs-log in blocks_state, xfs-deleted and hashset in note. Such rows are given on
   each page (only_zeros_shown), counted on the job for the kinds whose rows are counted (only_zeros_rows), and kept out of cdexp_match_hashes'
   groups_across_jobs whatever their size; a page of hashes brings the column that says it. "3 of its 8 clusters hold only zeros" is no such row. 16
-  mutants, all caught; a test reads cdexp's own two sentences. xfs-log's and xfs-deleted's rows are counted on the job too: below. Not done: a
-  download's X-Cdexp-Only-Zeros and the export manifest's not_whole column (copies-not-whole) are not read; @replayed labels are not checked.
+  mutants, all caught; a test reads cdexp's own two sentences. xfs-log's and xfs-deleted's rows are counted on the job too: below. The export manifest's
+  not_whole column is read since, and a download's zeros are found here from its bytes, so X-Cdexp-Only-Zeros is not needed. Not done: @replayed labels are not checked.
 - **A file its archive ends inside is read again where a reset took its bytes before any was read (2026-12-24).** Seen in the suite (cdexp_file_types gave
   "the download was cut off" for a cut tar's file), then in 1 of 24 repeats. cdexp ends such a download with a reset, so that nobody takes a part for the
   whole; a reset can discard bytes that came and were not read yet, and with a small file that is all of them. _download_resumed read on only after a byte
@@ -6774,8 +6774,8 @@ export roots) brought up to date.
   reads the new folder's manifest as cdexp adds to it (`_check_carved`, with export.Manifest and export.verify, so only a file inside the folder is read and never through a link), writes a `carved_file` record in both logs
   with the file's hashes and the check, and counts them in the end record. cdexp_carve and cdexp_job_status give `carve_check` once the carve has ended: files checked against files carved, verified, and the first names that
   are not; a file with no row, a folder replaced meanwhile and a check that stopped all get the note that says not to rely on them. cdexp compares its own copy with its staging hash before; this is the independent look at
-  the folder. Tests: tests/test_1224_carve_check.py (a real PhotoRec run too), 14 mutants, all caught, two after a stronger test. PhotoRec's own files (photorec.log) are never in the folder (2026-12-28, below). Not done: a carve whose cdexp exits
-  gets no check of the files added since the last look (it does since 2026-12-25, at the end).
+  the folder. Tests: tests/test_1224_carve_check.py (a real PhotoRec run too), 14 mutants, all caught, two after a stronger test. PhotoRec's own files (photorec.log) are never in the folder (2026-12-28, below). A carve whose cdexp exits
+  gets a check of the files added since the last look too, since 2026-12-25 (at the end).
 - **How long an outage takes, and a try that is going on (2026-12-24; measured by the ZGX session on Linux with cdexp c7f5d05e and its real waits).** A source that began to answer 503 in the middle of a grep ended the job after 509 s, and
   one that took requests and never answered after 1,359 s; every result was right (the rows from before kept, source_failures first). Five notes said "about 4 minutes in all", which counts cdexp's waits (225 s) and not the tries
   between them: they now share OUTAGE_LASTS. source_waiting_left is 5 also while a try is going on (cdexp's docs), minutes at a time against a source that never answers, and the note counted it down: at 5 or less it now says
