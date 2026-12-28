@@ -81,6 +81,34 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261228c: 7735bca (named 2026-12-28, tag object 8609b761ff697c8e5d9b455f6e6733a5cf7177a3)
+
+cdexp: `stable-20261228c` (a60e0f94, tag object e166173790765c3894b85967baa4cde4f19a68df).
+
+Since mcp-stable-20261228b (each with its reasons and tests in docs/history.md):
+- **`cdexp_export_find` saves everything that a cdexp_find matches as one CSV under the export root** (the owner's decision of 2026-12-28): up to 200,000 matches, all of one build of the index; a list that would be cut is refused.
+- The faults known in the pair before are corrected: HFS+ hard links, the end of UDF files that Linux wrote, a POSIX mode of more than 16 bits, a split set inside a disk (read whole, with a note where a part is missing), and cdexp_find's text on `mode`.
+- Solid Windows images (`.esd`) are read, and check-archive's path to the first part of a split set reads the parts beside it.
+- cdexp_stat of a file in a Windows image, tar or RAR says where its owner is given, and pages through a file's extended attributes.
+- Text searches, exif and doc-meta in a solid `.esd` or 7z give their rows in the order the files lie in, with a note; they are read much faster so.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 7735bca, cdexp pinned at a60e0f94, the test files in four parts at once, each its own `--basetemp`) | 1 | 12,260 passed, 0 failed, 88 skipped (exit 0) | 7 min 26 s (the longest part, beside cdexp's own run) |
+| Windows 11 x64 (Azure VM; one process, the tests' own order) | 1 | 12,223 passed, 0 failed, 125 skipped (exit 0) | 25 min 7 s |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+Also on this Mac, the same two commits in one process and the tests' own order: 12,260 passed, 0 failed, 88 skipped (21 min 47 s).
+
+cdexp's own whole runs (tools/ci.py, reported by its session): on this Mac exit 0, 9,682 passed, 0 failed, and the two test files that need unrar apart, 32 passed; validation 15 reports, all met or partly met, as for the pair before; GUI sweep 962 of 962; Pythons 3.11 to 3.14, 192 passed each; both installs passed. On Windows x64 (Azure VM, reported by that machine's session): exit 0, 9,718 passed, 0 failed, 149 skipped, 140.7 min.
+
+No dependency of either changed since the pair before.
+
+**Known fault, in every pair since 20261217** (corrected since, for the next pair). cdexp_carve's custody_note, in its answer and in the provenance logs, says that PhotoRec writes in the export folder by path and that custody is weaker than an export's. That is no longer so: PhotoRec works in a private folder of cdexp's cache, and the carved files are copied out, each checked. The files, hashes and other records are right. Carving is also refused where the whole disk would not fit under the export root, which is not needed.
+
+A first candidate, 62075a9 with 93eaf2dd, passed on this Mac and was not named: on Windows cdexp showed the whole folder path of a split set's first part, and udf-history called the bytes past a file's extents "recorded".
+
 ### mcp-stable-20261228b: cc05f0f (named 2026-12-28, tag object af8894c1d764871a91a4be6e53285d93d12d990d)
 
 cdexp: `stable-20261228b` (ec4fbf1e, tag object 5df16e0b29f68115caa5a4d1f0633143e9117590).
