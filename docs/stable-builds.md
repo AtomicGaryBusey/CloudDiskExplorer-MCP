@@ -99,7 +99,7 @@ Since mcp-stable-20261227b (each with its reasons and tests in docs/history.md):
 | macOS (this Mac, a clean worktree at 2dd594d, cdexp pinned at 1433f7ab, the test files in five parts at once, each its own `--basetemp`) | 1 | 12,114 passed, 0 failed, 88 skipped (exit 0) | 4 min 33 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 12,079 passed, 0 failed, 123 skipped (the same skips as the pair before) | 10 min 9 s |
 | Windows 11 ARM64 (RTX) | 2 | (pending) | |
-| Linux ARM64 (ZGX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | 12,107 passed, 0 failed, 95 skipped (exit 0; the same skips as the pair before) | 17 min 26 s |
 
 Also on this Mac: 160c5de, the commit before it, against cdexp d0c167d3 in one process and the tests' own order: 12,097 passed, 0 failed, 102 skipped (18 min 54 s). RTX's whole run of 778b3e7 against d0c167d3 (12,089 passed,
 2 failed, 107 skipped) had found two faults of the tests, fixed in 160c5de.
@@ -112,6 +112,8 @@ cdexp's own whole runs: 9,493 passed, 0 failed on this Mac, sweep 960 of 960; 9,
 
 Deployed on this Mac (22:48 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp 1433f7ab (dirty false) and mcp_server {tag mcp-stable-20261228, commit 2dd594d, dirty false}, carving off, no export root. To go back: mcp-stable-20261227b with stable-20261227b, which brings its known faults back.
 Windows 11 x64 (the laptop, reported 22:50 PST): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through a separate server of the same install had the expected SHA-256.
+
+Linux ARM64 (ZGX, reported on 2026-12-28): both tags good; no dependency changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the same pair, both dirty false, carving off; the export check verified 2 of 2 files. cdexp's own whole run there: 9,547 passed, 0 failed; sweep 960 of 960.
 
 ### mcp-stable-20261227b: 9148607 (named 2026-12-27, tag object f11d580b)
 
