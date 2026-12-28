@@ -512,7 +512,7 @@ async def test_a_file_state_with_unread_is_unknown(monkeypatch, unread):
 
 async def _find(monkeypatch, rows, unread, under="/", **more):
     async def select(disk, volume, pattern, deleted, under, kind, exclude, with_=None, utc_offset="", extra=None,
-                     notes=None):
+                     notes=None, whole=False):
         notes["unread"] = unread
         if unread == "1":
             notes["note"] = "1 folder(s) under the volume could not be read when the index was built"

@@ -519,7 +519,7 @@ async def test_find_and_search_files_say_so_too(monkeypatch):
     note = quote(unread("/a") + srv.NOTE_CUT_MARK)
 
     async def select(disk, volume, pattern, deleted, under, kind, exclude, with_=None, utc_offset="", extra=None,
-                     notes=None):
+                     notes=None, whole=False):
         notes.update(note=note)
         return [], False, True
 

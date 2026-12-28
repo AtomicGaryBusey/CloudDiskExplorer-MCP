@@ -14,7 +14,7 @@ async def _find(call, monkeypatch, features, **arguments):
     async def feats():
         return features
 
-    async def select(disk, volume, pattern, deleted, under, kind, exclude, with_, utc_offset, extra, notes):
+    async def select(disk, volume, pattern, deleted, under, kind, exclude, with_, utc_offset, extra, notes, whole=False):
         sent.update(extra)
         return [], False, True
 

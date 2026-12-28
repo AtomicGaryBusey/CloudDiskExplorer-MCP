@@ -141,7 +141,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_carve` | Carve files by their contents with PhotoRec (cdexp 521cb983+ with `carve-output-identity`), from a whole disk or one volume, into a new folder under the export root: refused where the disk's or volume's size would not fit with 1 GiB free, the request recorded in both provenance logs before cdexp is asked (one after the other: where the second append fails, the request stays in the first alone and is not sent), the job or outcome after it, each carved file with its hashes and how the job ended as best-effort records; each carved file is hashed again and compared with cdexp's manifest (`carve_check`); cdexp checks the folder before and after PhotoRec, which writes its own files by path. Off unless `CDEXP_MCP_EXPORT_ROOT` is set and `CDEXP_MCP_CARVE` is `1` |
 | `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file), or `runs` as `cdexp_hash_range` takes them (a recovered file in several pieces), as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
-| `cdexp_export_find` | Save everything a `cdexp_find` matches as one CSV file (names, sizes, times and the other fields; never contents) into a new export folder, by the same rules. A search cut off at 5000 matches is refused. Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
+| `cdexp_export_find` | Save everything a `cdexp_find` matches as one CSV file (names, sizes, times and the other fields; never contents) into a new export folder, by the same rules. A search cut off (at 200,000 matches; at 5000 on a cdexp before `41d1243c`) is refused. Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_export_results` | Save all rows of a finished analysis as one CSV file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_decode_text` | Decode encoded text found in evidence (base64, base64url, URL, hex, quoted-printable), locally, given as text or taken from a job's own row by a short piece of it; the output is marked untrusted |
 | `cdexp_decode_time` | Raw timestamps from evidence bytes (FILETIME, Unix, HFS+, Cocoa, WebKit, FAT/DOS) as RFC 3339 |
@@ -239,7 +239,8 @@ rules, and logs it the same way (the `export` and `file` records name the job, i
 `cdexp_export_find` does the same for everything that a `cdexp_find` matches, one line for each entry, with these differences:
 - the CSV is this server's own, with the same `'` before what a spreadsheet would run. A name with characters that hide or
   reorder text has its escaped form beside it (`path_display`), and FAT times say in the file that they are local, not UTC;
-- a search that cdexp cuts off (more than 5000 matches) makes no file: narrow it, and save the parts;
+- a search that is cut off makes no file: narrow it, and save the parts. That is one of more than 200,000 matches, or of more than 5000 where
+  cdexp gives no further pages: before `41d1243c`, and for a search by contents (`types`) or by what inodes hold (some of `with_`);
 - what `cdexp_find` says about the search, such as a folder that could not be read, is in the result and the log
   (`search_notes`), not in the file.
 

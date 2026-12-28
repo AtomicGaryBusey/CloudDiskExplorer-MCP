@@ -483,7 +483,7 @@ async def test_owner_is_asked_for_on_ls_and_find_where_declared(call, monkeypatc
     assert (asked[-1].get("owner") == 1) is sent
     found: list[dict] = []
 
-    async def select(disk, volume, pattern, deleted, under, kind, exclude, with_, utc_offset, extra, notes):
+    async def select(disk, volume, pattern, deleted, under, kind, exclude, with_, utc_offset, extra, notes, whole=False):
         found.append(dict(extra))
         return [], False, True
 

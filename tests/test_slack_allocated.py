@@ -241,7 +241,7 @@ async def test_allocated_is_asked_for_on_ls_and_find_only_when_fields_name_it(ca
         assert all("allocated" in e for e in out["entries"])
     found: list[dict] = []
 
-    async def select(disk, volume, pattern, deleted, under, kind, exclude, with_, utc_offset, extra, notes):
+    async def select(disk, volume, pattern, deleted, under, kind, exclude, with_, utc_offset, extra, notes, whole=False):
         found.append(dict(extra))
         return [], False, True
 

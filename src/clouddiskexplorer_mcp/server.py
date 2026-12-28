@@ -8479,14 +8479,43 @@ def _excludes(exclude: str | list[str]) -> list[str]:
     return patterns
 
 
+FIND_PAGES_FEATURE = "find-pages"  # cdexp 41d1243c: find goes on past its 5000 matches, with limit and offset
+FIND_PAGE_MOST = 20_000  # cdexp's most for one answer; each page costs it the matches before it again
+FIND_ALL_MAX = 200_000  # matches held here for one saved list
+
+
+async def _find_all(disk: str, volume: str, params: dict[str, Any]) -> tuple[list[dict[str, Any]], Mapping[str, str], bool]:
+    """Every match of a find, page by page and all of one build of the index (else cdexp's 409 index_changed), at most
+    FIND_ALL_MAX: the rows, the first page's headers, whether there are more. A search that cdexp gives no pages of (by
+    contents, or by what the inodes hold) is asked for as ever, and stops at 5000."""
+    route = ("disks", disk, "volumes", volume, "find")
+    rows: list[dict[str, Any]] = []
+    first: Mapping[str, str] | None = None
+    paging: dict[str, Any] = {"limit": FIND_PAGE_MOST}
+    while True:
+        try:
+            page, headers = await client.get(*route, params={**params, **paging})
+        except CdexpApiError as exc:
+            if first is not None or exc.status != 400:
+                raise
+            page, headers = await client.get(*route, params=params)  # refused for its own sake, it is so again
+            return page, headers, headers.get("X-Cdexp-Truncated") == "1"
+        first = headers if first is None else first
+        rows += page
+        more, build = headers.get("X-Cdexp-Truncated") == "1", headers.get("X-Cdexp-Index-Build")
+        if not (more and page and build) or len(rows) >= FIND_ALL_MAX:
+            return rows, first, more
+        paging = {"limit": FIND_PAGE_MOST, "offset": len(rows), "index_build": build}
+
+
 async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str, kind: list[str] | None,
                   exclude: str | list[str], with_: list[str] | None = None, utc_offset: str = "",
                   extra: dict[str, Any] | None = None,
-                  notes: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], bool, bool]:
+                  notes: dict[str, Any] | None = None, whole: bool = False) -> tuple[list[dict[str, Any]], bool, bool]:
     """cdexp's find with the deleted, under, kind and exclude filters: by cdexp before its 5000-row limit where it
     can, else here after it. The rows (sorted by path), whether cdexp's limit cut them off, and which it was. notes,
     when given, gets cdexp's X-Cdexp-Note (find-unread-note: `under` is at or below a directory the index build could
-    not read), as received."""
+    not read), as received. whole: past the 5000 too, where cdexp can (_find_all)."""
     _wildcards_ok(pattern, "the name pattern")
     params: dict[str, Any] = {"pattern": pattern, **(extra or {})}
     if with_:
@@ -8511,7 +8540,11 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
             params["exclude"] = excludes[0]
     else:
         params["deleted"] = deleted != "exclude"
-    rows, headers = await client.get("disks", disk, "volumes", volume, "find", params=params)
+    if whole and await _declared(FIND_PAGES_FEATURE):
+        rows, headers, cut = await _find_all(disk, volume, params)
+    else:
+        rows, headers = await client.get("disks", disk, "volumes", volume, "find", params=params)
+        cut = headers.get("X-Cdexp-Truncated") == "1"
     if notes is not None and headers.get("X-Cdexp-Note"):
         notes["note"] = headers["X-Cdexp-Note"]
     if notes is not None:  # cdexp 52aa865, unread-flag: only "1" is read
@@ -8535,7 +8568,7 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
         if excludes:
             excluded = [_name_pattern(x, ascii_case=False) for x in excludes]
             rows = [r for r in rows if not any(x.fullmatch(str(r.get("path", ""))) for x in excluded)]
-    return rows, headers.get("X-Cdexp-Truncated") == "1", server_side
+    return rows, cut, server_side
 
 
 # File systems whose index cdexp builds from the live directories only (cdexp/index.py's builders): deleted entries
@@ -9103,7 +9136,8 @@ async def _find(*,
     with_note = await _find_with(disk, volume, with_) if with_ else None
     cdexp_notes: dict[str, Any] = {}
     rows, incomplete, server_side = await _select(disk, volume, pattern, deleted, under, kind, exclude, with_,
-                                                  utc_offset, extra, cdexp_notes)
+                                                  utc_offset, extra, cdexp_notes, whole=kept is not None)
+    too_many = incomplete and len(rows) >= FIND_ALL_MAX
     if not streams:
         rows = [r for r in rows if not r.get("stream")]
     rows, noise_excluded = _drop_noise(rows, noise)
@@ -9119,7 +9153,7 @@ async def _find(*,
         result["with_note"] = with_note
     if incomplete:
         by_attribute = any(name in ("ea", "compressed-end", *FIND_WITH_LINUX) for name in with_ or []) and await _declared(FIND_XATTRS_FEATURE)
-        result["warning"] = (FIND_WITH_CUT if by_attribute else
+        result["warning"] = (FIND_SAVE_MANY if too_many else FIND_WITH_CUT if by_attribute else
                              "more than 5000 entries match: narrow the pattern or add under, kind or exclude"
                              if server_side else
                              "this cdexp (before c5b40e0) stopped at its 5000-match limit before the deleted, "
@@ -9232,7 +9266,8 @@ async def _find(*,
     page, next_offset = _page(rows, offset, limit, full, fields, rows_as == "table")
     if next_offset is not None and offset == 0:
         result["names_note"] = FIND_NAMES_OFFER.format(n=len(rows))
-        if len(rows) >= FIND_SAVE_FROM and not incomplete and os.environ.get(export.ROOT_ENV, "").strip():
+        if len(rows) >= FIND_SAVE_FROM and os.environ.get(export.ROOT_ENV, "").strip() and (
+                not incomplete or not (types or type_mismatch or with_) and await _declared(FIND_PAGES_FEATURE)):
             result["save_all_note"] = FIND_SAVE_NOTE
     stop = _budget_stop(len(page), len(rows[offset:offset + limit]), rows_as == "table", page)  # r1113, item 3
     if stop and offset == 0:  # round r1223, item 10 (HC r3 #39: 266 of 300 entries, a folder summary wanted first)
@@ -24266,6 +24301,9 @@ FIND_SAVE_NOTE = ("to hand over the whole list, cdexp_export_find with this call
                   "export folder")
 FIND_SHAPE = ("count_only", "full", "limit", "offset", "by_folder", "folder_depth", "rows_as")  # of a page, not of the matches
 FIND_SAVE_IGNORED = "ignored: these shape a page of cdexp_find and not what matches, so they were left out: the file has every match"
+FIND_SAVE_MANY = (f"more than {FIND_ALL_MAX} entries match, too many for one list, so no file was made. Narrow the search (under, kind, "
+                  "pattern, exclude, or dates) and save each part as a file of its own")
+FIND_SAVE_REBUILT = "the volume's index was built again while its matches were read, so no file was made: call this again"
 FIND_SAVE_CUT = ("more than 5000 entries match, or not everything was looked at, so the list would not be whole and no file was made. "
                  "Narrow the search (under, kind, pattern, exclude, or dates) and save each part as a file of its own. cdexp says: ")
 FIND_CSV_FIRST = ("path", "path_display", "stream", "kind", "size", "deleted", "local_times", "mtime", "btime", "ctime", "atime")
@@ -24347,8 +24385,8 @@ async def cdexp_export_find(
     (CDEXP_MCP_EXPORT_ROOT), by the rules of cdexp_export_results: refused while no root is configured, nothing overwritten, the
     same three records in the provenance log (the search among them) with the file's hashes.
 
-    A search that cdexp cuts off (more than 5000 matches) is refused, so a saved list is never a part of one without a word: narrow
-    it and save the parts. What cdexp_find would say of the search (a folder that could not be read, a journal not replayed) is in search_notes
+    A search that is cut off is refused, so a saved list is never a part of one without a word: narrow it and save the parts. That is one
+    of more than 200,000 matches; of more than 5000 with types, type_mismatch or a with_ that reads inodes, and on a cdexp before 41d1243c. What cdexp_find would say of the search (a folder that could not be read, a journal not replayed) is in search_notes
     and in the log, not in the file: say it to whoever gets the file."""
     try:
         base = export.root()
@@ -24371,10 +24409,16 @@ async def cdexp_export_find(
             answer = await _find(disk=disk, volume=volume, kept=rows, **{
                 **{k: v for k, v in asked if k not in FIND_SHAPE}, "count_only": True, "full": False, "limit": 1, "offset": 0, "by_folder": False,
                 "folder_depth": 1, "rows_as": "objects"})
+    except CdexpApiError as exc:
+        if exc.code == "index_changed":
+            raise ToolError(FIND_SAVE_REBUILT) from None
+        raise
     except TimeoutError:
         raise ToolError(f"the search did not end within max_seconds ({max_seconds:g} s), so no file was made: raise it or narrow the search"
                         ) from None
     if answer.get("incomplete"):
+        if answer.get("warning") == FIND_SAVE_MANY:
+            raise ToolError(FIND_SAVE_MANY)
         raise ToolError(FIND_SAVE_CUT + str(answer.get("warning") or "incomplete"))
     rows, columns = _find_rows(rows, _typed_fields(asked.fields) if asked.types or asked.type_mismatch else asked.fields)
     notes = {k: v for k, v in answer.items() if k not in ("_untrusted", "matched", "incomplete") and isinstance(v, (str, int, bool, type(None)))}

@@ -170,16 +170,28 @@ async def test_more_than_one_piece_is_one_file():
     assert [r["path"] for r in rows] == [f"/{i}" for i in range(401)] and data.count(b"path,") == 1
 
 
-@pytest.mark.parametrize("matches, cut, on, offered", [(1000, False, True, True), (999, False, True, False), (1000, True, True, False),
-                                                       (1000, False, False, False)])
-async def test_a_long_list_offers_it_on_its_first_page(call, fat, root, monkeypatch, matches, cut, on, offered):
+@pytest.mark.parametrize("matches, cut, on, pages, search, offered", [
+    (1000, False, True, False, {}, True), (999, False, True, True, {}, False), (1000, False, False, True, {}, False),
+    (1000, True, True, False, {}, False), (1000, True, True, True, {}, True), (1000, True, True, True, {"types": True}, False),
+    (1000, True, True, True, {"type_mismatch": True}, False), (1000, True, True, True, {"with_": ["short-name"]}, False),
+    (1000, False, True, True, {"types": True}, True)])
+async def test_a_long_list_offers_it_on_its_first_page(call, fat, root, monkeypatch, matches, cut, on, pages, search, offered):
     async def many(*_, **__):
         return [{"path": f"/{i:04}", "name": f"{i:04}", "kind": "file", "size": 1} for i in range(matches)], cut, True
+
+    async def nothing(*_):
+        return None
+    real = srv._features
+
+    async def having():
+        return [f for f in await real() or [] if f != srv.FIND_PAGES_FEATURE] + ([srv.FIND_PAGES_FEATURE] if pages else [])
     monkeypatch.setattr(srv, "_select", many)
+    monkeypatch.setattr(srv, "_find_with", nothing)
+    monkeypatch.setattr(srv, "_features", having)
     if not on:
         monkeypatch.delenv(export.ROOT_ENV)
-    assert ("save_all_note" in await call("cdexp_find", **fat)) is offered
-    assert "save_all_note" not in await call("cdexp_find", offset=100, **fat)
+    assert ("save_all_note" in await call("cdexp_find", **search, **fat)) is offered
+    assert "save_all_note" not in await call("cdexp_find", offset=100, **search, **fat)
 
 
 async def test_hidden_text_is_hidden_in_the_file_too(call, fat, root, monkeypatch):
@@ -193,3 +205,107 @@ async def test_hidden_text_is_hidden_in_the_file_too(call, fat, root, monkeypatc
 async def test_its_text_fits_and_says_what_it_does():
     tool = next(t for t in await srv.mcp.list_tools() if t.name == "cdexp_export_find")
     assert len(tool.description) < 1848 and "never a file's contents" in tool.description and tool.annotations.read_only_hint is False
+
+
+def _paged(monkeypatch, total, builds=("b1",), declared=True, refused=False, note=None, stuck=False):
+    """cdexp's find over total made-up matches, in pages where it declares them; the parameters of each request."""
+    asked = []
+    real, features = srv.client.get, srv._features
+
+    async def get(*segments, params=None):
+        if segments[-1] != "find":
+            return await real(*segments, params=params)
+        asked.append(params)
+        if refused and ("limit" in params or refused == "always"):
+            raise srv.CdexpApiError(400, "bad_request", "limit is not for a search that reads files' contents (type, type_mismatch)")
+        build = builds[min(len(asked), len(builds)) - 1]
+        if params.get("index_build", build) != build:
+            raise srv.CdexpApiError(409, "index_changed", "the volume's index was built again since")
+        at, most = params.get("offset", 0), params.get("limit", 5000)
+        rows = [] if stuck and at else [{"path": f"/{i:06}", "name": f"{i:06}", "kind": "file", "size": i} for i in range(at, min(at + most, total))]
+        return rows, {**({"X-Cdexp-Truncated": "1"} if at + most < total else {}), **({"X-Cdexp-Index-Build": build} if build else {}),
+                      **({"X-Cdexp-Note": note} if note and not at else {})}
+
+    async def having():
+        return [f for f in await features() or [] if f != srv.FIND_PAGES_FEATURE] + ([srv.FIND_PAGES_FEATURE] if declared else [])
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_features", having)
+    return asked
+
+
+async def test_a_long_list_is_read_in_pages_of_one_build(call, fat, root, monkeypatch):
+    asked = _paged(monkeypatch, 45_000, note="a%20first%20page%27s%20note")
+    out = await call("cdexp_export_find", search={}, purpose="test", **fat)
+    rows = _rows(srv.Path(out["file"]))
+    assert out["rows"] == out["csv_rows"] == 45_000 and [r["path"] for r in rows] == [f"/{i:06}" for i in range(45_000)]
+    assert [(p.get("limit"), p.get("offset"), p.get("index_build")) for p in asked[:3]] == [
+        (20_000, None, None), (20_000, 20_000, "b1"), (20_000, 40_000, "b1")] and len(asked) == 3
+    assert out["search_notes"]["note"] == "a first page's note"
+
+
+async def test_an_index_built_again_between_two_pages_makes_no_file(call, fat, root, monkeypatch):
+    _paged(monkeypatch, 45_000, builds=("b1", "b2"))
+    with pytest.raises(ToolFailed, match="built again while its matches were read, so no file was made"):
+        await call("cdexp_export_find", search={}, purpose="test", **fat)
+    assert not list(root.rglob("*"))
+
+
+@pytest.mark.parametrize("more, why", [({"declared": False}, "more than 5000"), ({"refused": True}, "more than 5000"), ({"builds": (None,)}, "not everything"),
+                                       ({"stuck": True}, "not everything"), ({"refused": "always"}, "limit is not for")])
+async def test_a_list_that_cannot_be_read_whole_makes_no_file(call, fat, root, monkeypatch, more, why):
+    asked = _paged(monkeypatch, 45_000, **more)
+    with pytest.raises(ToolFailed, match=why):
+        await call("cdexp_export_find", search={}, purpose="test", **fat)
+    assert not list(root.rglob("*")) and len(asked) <= 2
+
+
+@pytest.mark.parametrize("at, status", [(1, 500), (2, 400)])
+async def test_an_error_that_is_no_refusal_of_pages_is_given_as_it_is(call, fat, root, monkeypatch, at, status):
+    asked, given = _paged(monkeypatch, 45_000), srv.client.get
+
+    async def get(*segments, params=None):
+        answer = await given(*segments, params=params)
+        if segments[-1] == "find" and len(asked) == at:
+            raise srv.CdexpApiError(status, "odd", "this page failed")
+        return answer
+    monkeypatch.setattr(srv.client, "get", get)
+    with pytest.raises(ToolFailed, match="this page failed"):
+        await call("cdexp_export_find", search={}, purpose="test", **fat)
+    assert len(asked) == at and not list(root.rglob("*"))
+
+
+async def test_a_short_search_that_has_no_pages_is_saved(call, fat, root, monkeypatch):
+    asked = _paged(monkeypatch, 4000, refused=True)
+    assert (await call("cdexp_export_find", search={}, purpose="test", **fat))["rows"] == 4000 and ["limit" in p for p in asked[:2]] == [True, False]
+
+
+@pytest.mark.parametrize("total, saved", [(6, True), (7, False)])
+async def test_what_is_held_has_an_end(call, fat, root, monkeypatch, total, saved):
+    monkeypatch.setattr(srv, "FIND_PAGE_MOST", 2)
+    monkeypatch.setattr(srv, "FIND_ALL_MAX", 6)
+    asked = _paged(monkeypatch, total)
+    if saved:
+        assert (await call("cdexp_export_find", search={}, purpose="test", **fat))["rows"] == total
+    else:  # also where some of what was read is left out here
+        with pytest.raises(ToolFailed, match="too many for one list, so no file was made") as said:
+            await call("cdexp_export_find", search={"noise": "exclude"}, purpose="test", **fat)
+        assert "5000" not in str(said.value)
+    assert len(asked) == 3
+
+
+async def test_cdexp_find_itself_asks_for_no_pages(call, fat, root, monkeypatch):
+    asked = _paged(monkeypatch, 6000)
+    first = await call("cdexp_find", **fat)
+    assert first["incomplete"] is True and first["matched"] == 5000 and "limit" not in asked[0]
+    assert first["save_all_note"] == srv.FIND_SAVE_NOTE
+
+
+async def test_real_pages_join_without_a_gap(call, fat, root, monkeypatch):
+    if srv.FIND_PAGES_FEATURE not in (await srv._features() or []):
+        pytest.skip("this cdexp gives no pages")
+    whole = [e["path"] for e in (await call("cdexp_find", limit=5000, fields=["size"], **fat))["entries"]]
+    monkeypatch.setattr(srv, "FIND_PAGE_MOST", 3)
+    out = await call("cdexp_export_find", search={}, purpose="test", **fat)
+    assert [r["path"] for r in _rows(srv.Path(out["file"]))] == whole and len(whole) > 6
+    typed = await call("cdexp_export_find", search={"types": True}, purpose="test", folder="typed", **fat)
+    assert typed["rows"] == len(whole)
