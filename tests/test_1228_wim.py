@@ -63,3 +63,47 @@ async def test_an_older_cdexp_gets_no_pointer_to_what_it_cannot_read(monkeypatch
     monkeypatch.setattr(srv, "_features", declared)
     out = await srv._archive_pointer("d", "1", "/" + name, [{"name": name, "kind": "file"}])
     assert bool(out) is pointed
+
+
+async def test_stat_gives_a_files_owner_and_access_list(call, cdexp_env):
+    image = CDEXP_SRC / "tests" / "fixtures" / "wim-owners.wim"
+    if not image.exists():
+        pytest.skip("this cdexp does not read a file's owner there")  # cdexp 7920964d
+    subprocess.run([str(CDEXP), "add", "wimowners", str(image)], env=cdexp_env, check=True, capture_output=True)
+    place = {"disk": "wimowners", "volume": (await call("cdexp_disk_info", disk="wimowners"))["volumes"][0]["label"]}
+    await call("cdexp_index_volume", wait_seconds=60, **place)
+    denied = (await call("cdexp_stat", path="/denied.txt", **place))["entry"]
+    said = dict(denied["archive"])
+    assert said["owner"].startswith("S-1-5-18 ") and said["group"].startswith("S-1-5-32-544 ")
+    assert said["access"].startswith("deny S-1-5-21-1111111111-2222222222-3333333333-1001: full control; allow ")
+    assert "owner" not in denied and denied["owner_note"] == srv.ARCHIVE_OWNER_NOTE
+    nobody, everybody, audited = [dict((await call("cdexp_stat", path=f"/{n}.txt", **place))["entry"]["archive"])
+                                  for n in ("nobody", "everybody", "audited")]
+    assert "nobody has access" in nobody["access"] and "everybody may do everything" in everybody["access"]
+    assert "audited" in audited and "audited" not in nobody
+
+
+async def test_stat_says_where_an_archive_members_owner_is(call, cdexp_env, tmp_path):
+    with tarfile.open(tmp_path / "owned.tar", "w") as tar:
+        info = tarfile.TarInfo("a.txt")
+        info.uid, info.gid, info.uname, info.gname = 1000, 100, "ann", "users"
+        tar.addfile(info)
+    subprocess.run([str(CDEXP), "add", "ownedtar", str(tmp_path / "owned.tar")], env=cdexp_env, check=True, capture_output=True)
+    place = {"disk": "ownedtar", "volume": (await call("cdexp_disk_info", disk="ownedtar"))["volumes"][0]["label"]}
+    await call("cdexp_index_volume", wait_seconds=60, **place)
+    entry = (await call("cdexp_stat", path="/a.txt", **place))["entry"]
+    assert dict(entry["archive"])["owner"] == "ann (1000):users (100)"
+    assert "owner" not in entry and entry["owner_note"] == srv.ARCHIVE_OWNER_NOTE
+
+
+@pytest.mark.parametrize("entry", [
+    {"owner": None}, {"owner": None, "archive": None}, {"owner": None, "archive": [["compression", "stored"], "owner", [], 7]},
+    {"owner": {"uid": 0}, "archive": [["owner", "ann"]]}, None])
+def test_an_owner_is_left_as_it_is_where_the_archive_names_none(entry):
+    assert srv._stat_archive(entry) == entry
+
+
+def test_a_very_long_archive_detail_is_cut_with_its_length():
+    most = srv.ARCHIVE_DETAIL_SHOWN
+    out = srv._stat_archive({"archive": [["access", "a" * most], ["audited", "b" * (most + 1)]]})
+    assert out == {"archive": [["access", "a" * most], ["audited", "b" * most + f"... (cut: {most + 1} characters in all)"]]}

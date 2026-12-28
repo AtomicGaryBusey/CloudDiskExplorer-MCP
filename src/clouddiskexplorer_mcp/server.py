@@ -8129,7 +8129,8 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     extended attributes (ntfs.eas; feature ea-values, cdexp 63b2f70+) give each value's sha256, and value_hex
     whole up to 4 KiB (cdexp_read_file with variant ea reads a whole value). On ext and XFS (cdexp 9ec4f956+), Btrfs (dc225829+), F2FS and EROFS (3d2ee523+) xattrs
     has them, with a program's capabilities or an ACL in words (meaning) and what could not be read (problems). A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
-    0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC."""
+    0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC.
+    archive has a tar, RAR or (cdexp 7920964d+) Windows image member's owner; for the last its access list too."""
     if deleted:
         await _require(SLACK_NAMESAKE_FEATURE, "b28f61cd")  # an older cdexp ignores it, and gives the live file
     began = time.monotonic()
@@ -8139,7 +8140,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
         return _xattrs_page(entry, xattrs_from)
     if isinstance(entry, dict) and isinstance(entry.get("dedup"), dict):  # round r1104, item 1: its error is cdexp's
         entry = {**entry, "dedup": _scrub_cells(entry["dedup"])}
-    entry = _stat_never_read(entry)
+    entry = _stat_archive(_stat_never_read(entry))
     gaps = {"details_may_be_gaps": True, "details_gaps_note": STAT_GAPS_NOTE} \
         if await _stat_gaps(disk, began) else {}  # backlog item 50
     exfat = await _exfat_unchecked([entry], disk, volume)  # backlog item 88
@@ -9649,6 +9650,25 @@ def _stat_never_read(entry: Any) -> dict[str, Any]:
     if not entry["never_read"]:
         return {k: v for k, v in entry.items() if k != "never_read"}
     return {**entry, "never_read": _scrub_all(entry["never_read"])}
+
+
+ARCHIVE_DETAIL_SHOWN = 12000  # characters: 100 entries of an access list can be longer
+ARCHIVE_OWNER_NOTE = "archive has the owner that is recorded for this file"
+
+
+def _stat_archive(entry: Any) -> Any:
+    """An archive member's entry without cdexp's owner where that is null (it is read on ext only) and its archive details name one: the null
+    read as "no owner is recorded". A detail that is very long (a crafted access list) is cut, with its length."""
+    details = entry.get("archive") if isinstance(entry, dict) else None
+    if not isinstance(details, list):
+        return entry
+    out = {**entry, "archive": [
+        [d[0], f"{d[1][:ARCHIVE_DETAIL_SHOWN]}... (cut: {len(d[1])} characters in all)"]
+        if isinstance(d, list) and len(d) == 2 and isinstance(d[1], str) and len(d[1]) > ARCHIVE_DETAIL_SHOWN else d for d in details]}
+    if entry.get("owner") is None and any(isinstance(d, list) and d[:1] == ["owner"] for d in details):
+        out.pop("owner", None)
+        out["owner_note"] = ARCHIVE_OWNER_NOTE
+    return out
 
 
 def _download_kind(told: dict[str, str], short: bool = False, link_cut: bool = False) -> dict[str, Any]:
