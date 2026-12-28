@@ -556,6 +556,7 @@ It was last checked against cdexp `8302027`.
 | `check-image` on a DMG, against the CRC-32s stored in it | `3d2d9295` (feature `check-image-dmg`) |
 | `cdexp_stat`: the extended attributes of a file on ext or XFS (`xattrs`) | `9ec4f956` (feature `linux-xattrs`) |
 | `cdexp_read_file` with variant `ea` on ext and XFS | `1433f7ab` (feature `linux-xattr-download`) |
+| Both of these on Btrfs; on F2FS and EROFS | `dc225829` (feature `btrfs-xattrs`); `3d2ee523` (feature `f2fs-erofs-xattrs`) |
 | `cdexp_find` `with_` `user-ea` and `acl`, and `ea` on ext and XFS | `bde8fb83` (feature `find-xattrs`; refused without it) |
 | `cdexp_accounts`: the sudo rules that match no account (`sudo_unmatched`) | `fef7609d` (feature `linux-sudo-unmatched`; older builds: how many there are) |
 | `journal`: `overwritten_before_delete` on `lifecycles` rows; `fat-orphans`: `summary.volume_geometry` | `3f0d3183`, `5655b4e0` (features `journal-overwritten-before-delete`, `fat-orphans-volume-geometry`; older builds do not give them) |

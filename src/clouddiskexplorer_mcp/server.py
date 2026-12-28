@@ -155,7 +155,8 @@ FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recall
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
 # Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
 # named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400). On ext and XFS
-# since cdexp 1433f7ab (feature linux-xattr-download); one before it answers 400 there, so nothing is asked first.
+# since cdexp 1433f7ab (feature linux-xattr-download); Btrfs since dc225829 (btrfs-xattrs), F2FS and EROFS since
+# 3d2ee523 (f2fs-erofs-xattrs). One before answers 400 there, so nothing is asked first.
 EA_FEATURE = "download-ea"
 
 
@@ -164,7 +165,7 @@ async def _ea_variant(variant: str, stream: str) -> None:
     if variant != "ea":
         return
     if not stream:
-        raise ToolError("variant ea reads one extended attribute (NTFS, ext, XFS): give its name (cdexp_stat lists them) in stream")
+        raise ToolError("variant ea reads one extended attribute (NTFS, ext, XFS, Btrfs, F2FS, EROFS): give its name (cdexp_stat lists them) in stream")
     await _require(EA_FEATURE, "30413110")
 EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime", "ctime", "atime", "fn_btime",
                      "fn_mtime", "fn_ctime", "fn_atime", "added", "on", "link", "streams", "attributes", "reparse",
@@ -8122,7 +8123,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     0751703+) owner has uid and gid with their names from the volume's /etc/passwd and /etc/group, mode,
     permissions (as ls -l), file_type, links and dtime; for a deleted entry, the inode as it is now. NTFS
     extended attributes (ntfs.eas; feature ea-values, cdexp 63b2f70+) give each value's sha256, and value_hex
-    whole up to 4 KiB (cdexp_read_file with variant ea reads a whole value). On ext and XFS (cdexp 9ec4f956+) xattrs
+    whole up to 4 KiB (cdexp_read_file with variant ea reads a whole value). On ext and XFS (cdexp 9ec4f956+), Btrfs (dc225829+), F2FS and EROFS (3d2ee523+) xattrs
     has them, with a program's capabilities or an ACL in words (meaning) and what could not be read (problems). A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
     0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC."""
     if deleted:
@@ -9256,7 +9257,7 @@ async def cdexp_read_file(
     ref: Ref = None,
     stream: Annotated[str, Field(description="NTFS alternate data stream name; empty for the file's data. "
                                              "With variant ea: an extended attribute's name (cdexp_stat "
-                                             "lists them; on ext and XFS in the same case)")] = "",
+                                             "lists them; except on NTFS, in the same case)")] = "",
     variant: Annotated[Variant, Field(description=(
         "Something other than the data as Windows reads it: slack (from the end of the file to the end of "
         "its last cluster, which includes RAM slack), record-slack (the bytes after the end of the MFT "
