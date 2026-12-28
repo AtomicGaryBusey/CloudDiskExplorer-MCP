@@ -65,6 +65,7 @@ NEWER_FEATURES["srum", "srum-clock-corrected"] = "ffa1f4b8"
 NEWER_FEATURES["diff", "diff-hash-estimate"] = "164023eb"
 NEWER_FEATURES["diff", "diff-hash-changed"] = "c8d81e8a"
 NEWER_FEATURES["clock-changes", "clock-changes-basis"] = "c2846b80"
+NEWER_FEATURES["evtx", "evtx-audit-policy"] = NEWER_NAMES["evtx", "audit_policy"] = "22f83642"
 NEWER_NAMES.update({("clock-changes", n): "c2846b80" for n in ("basis", "explained_by", "explained_record", "explained_log")})
 NEWER_NAMES.update({("fat-orphans", n): "42e72ada" for n in ("unplaced_boot_sectors", "unplaced_boot_sectors_more")})
 NEWER_NAMES["fat-orphans", "bytes_not_looked_at"] = "3ef5f53c"
@@ -309,14 +310,14 @@ def _features() -> set[str]:
 
 @pytest.mark.parametrize("kind, name", NEWER_NAMES)
 def test_a_newer_name_is_cdexps(kind, name, cdexp_words):
-    assert NEWER_NAMES[kind, name] in srv.ANALYSIS_HELP[kind] and name in srv.ANALYSIS_HELP[kind]
+    assert NEWER_NAMES[kind, name] in _help(kind) and name in _help(kind)
     _skip_if_newer(NEWER_NAMES[kind, name])
     assert name in cdexp_words
 
 
 @pytest.mark.parametrize("kind, feature", NEWER_FEATURES)
 def test_a_newer_feature_is_declared(kind, feature):
-    assert NEWER_FEATURES[kind, feature] in srv.ANALYSIS_HELP[kind] and feature in srv.ANALYSIS_HELP[kind]
+    assert NEWER_FEATURES[kind, feature] in _help(kind) and feature in _help(kind)
     _skip_if_newer(NEWER_FEATURES[kind, feature])
     assert feature in _features()
 

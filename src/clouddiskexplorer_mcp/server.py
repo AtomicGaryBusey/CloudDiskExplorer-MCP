@@ -20094,7 +20094,9 @@ HELP_MORE = {
              "1d3f30c9+), data gives a GUID, SID, time or list kept inside an event as Windows shows it. An older cdexp "
              "gave a time inside data (a SYSTEMTIME, as an earlier or new system time) moved by the examining computer's "
              "own zone, and could leave out or shift other values there; time_created was right. recovered also says so "
-             "of a record left in a chunk by an earlier use of it."),
+             "of a record left in a chunk by an earlier use of it. With feature evtx-audit-policy (cdexp 22f83642+), a note and "
+             "summary.audit_policy say what Windows was set to write to each Security log (the SECURITY hive's Policy\\PolAdtEv), so "
+             "an empty log whose auditing was off is told from one whose auditing was on."),
 }
 
 
@@ -32220,6 +32222,8 @@ async def cdexp_job_results(
     extra.update(journal_files)
     summary, evtx_files = _evtx_files_cut(page.get("analysis"), summary, bool(where or offset))
     extra.update(evtx_files)
+    summary, audit = _audit_policy(page.get("analysis"), summary, offset)
+    extra.update(audit)
     page = {**page, "summary": summary}
     if page.get("analysis") == "check-image" and isinstance(summary, dict) and _hide_sources():
         summary = _blind_info(summary, summary=True)
@@ -32669,6 +32673,43 @@ def _evtx_files_cut(analysis: Any, summary: Any, cut: bool) -> tuple[Any, dict[s
     if len(kept) == len(files):
         return summary, {}
     return {**summary, "per_file": kept}, {"per_file_left_out": len(files) - len(kept), "per_file_note": EVTX_FILES_NOTE}
+
+
+# cdexp 22f83642 (evtx-audit-policy, asked for after an evaluation: an empty Security log did not say whether anything was audited).
+# Its settings are an object for each of some 59 subcategories, 6 KB for each log: given here as names by setting.
+AUDIT_NAMES_SHOWN = 80  # of one setting; Windows 11 has 59 in all
+AUDIT_POLICY_NOTE = ("audit_policy: for each installation's own Security log, what Windows was set to write to it when the registry key was "
+                     "last written (written); an earlier setting is not kept there. by_setting names the subcategories (before Windows "
+                     "Vista, the categories) under their setting. enabled false: auditing was off as a whole, whatever by_setting says. "
+                     "\"no auditing\" can be why a log has no such record; it does not show that nobody cleared the log. error: the "
+                     "setting is not known")
+
+
+def _audit_policy_grouped(policy: Any) -> Any:
+    settings = policy.get("settings") if isinstance(policy, dict) else None
+    if not isinstance(settings, list):
+        return policy
+    named: dict[str, list[str]] = {}
+    for item in settings:
+        category, sub, setting = (item.get(k) for k in ("category", "subcategory", "setting")) if isinstance(item, dict) else (None,) * 3
+        if not (isinstance(category, str) and isinstance(setting, str) and (sub is None or isinstance(sub, str))):
+            return policy  # another form: as cdexp gives it
+        # "number 15" is cdexp's name for one it does not know: told by its category
+        named.setdefault(setting, []).append(category if sub is None else f"{category}: {sub}" if sub.startswith("number ") else sub)
+    left = sum(len(names[AUDIT_NAMES_SHOWN:]) for names in named.values())
+    return {**{k: v for k, v in policy.items() if k != "settings"},
+            "by_setting": {setting: names[:AUDIT_NAMES_SHOWN] for setting, names in named.items()},
+            **({"names_left_out": left} if left else {})}
+
+
+def _audit_policy(analysis: Any, summary: Any, offset: int) -> tuple[Any, dict[str, Any]]:
+    """evtx's summary with its audit_policy grouped by setting; only on the page at offset 0, as the summary's notes."""
+    policies = summary.get("audit_policy") if analysis == "evtx" and isinstance(summary, dict) else None
+    if not isinstance(policies, list) or not policies:
+        return summary, {}
+    if offset:
+        return {k: v for k, v in summary.items() if k != "audit_policy"}, {}
+    return {**summary, "audit_policy": [_audit_policy_grouped(p) for p in policies]}, {"audit_policy_note": AUDIT_POLICY_NOTE}
 
 
 def _deleted_again_cut(summary: dict[str, Any], offset: int) -> dict[str, Any]:
