@@ -109,6 +109,9 @@ No dependency of either changed since the pair before.
 
 A first candidate, 62075a9 with 93eaf2dd, passed on this Mac and was not named: on Windows cdexp showed the whole folder path of a split set's first part, and udf-history called the bytes past a file's extents "recorded".
 
+Deployed on this Mac on 2026-12-28 by 13:49 PST: both tags good; server_info gave the pair with both dirty false, doctor exit 0 (23 ok, 2 missing). The checkouts were changed before this session's old server had stopped (its stop command failed); it was then stopped, and the server checked is one started after the change.
+Windows 11 x64 (laptop, reported by 13:51 PST): both tags good; lock files unchanged; server_info gave the same pair, both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings); an export verified, and 16 of 16 test files exported from a new index with the right SHA-256.
+
 ### mcp-stable-20261228b: cc05f0f (named 2026-12-28, tag object af8894c1d764871a91a4be6e53285d93d12d990d)
 
 cdexp: `stable-20261228b` (ec4fbf1e, tag object 5df16e0b29f68115caa5a4d1f0633143e9117590).
