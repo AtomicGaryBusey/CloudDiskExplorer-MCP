@@ -7319,3 +7319,5 @@ export roots) brought up to date.
   because anybody who may write a file can add those and a program's capabilities (`security.capability`) must not be lost behind them. `xattrs_left_out` gives their number; a list of more than 20 problems is cut, with its count, where the entry
   does not fit. A cdexp without the download answers 400 for ext and XFS, so nothing is asked first. Tested on cdexp's own ext4 and XFS images; 17 mutants, all caught (three after sharper cases).
   Not done: paging through the attributes left out (the note names `cdexp stat`).
+- **`persistence` and file capabilities (2026-12-27; cdexp 371367a5, feature `persistence-capabilities`).** cdexp lists programs with `security.capability` on ext and XFS and says itself which are unusual and which rights amount to root's. The kind's help says so;
+  the rows need nothing here, as those of setuid files. Text only, checked by the help's own tests. Not tested here on a real row: cdexp's images with attributes are not a Linux root, and it tests the rows itself.

@@ -20011,7 +20011,9 @@ _help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
     "sync state."))
 _help_more("persistence", (  # cdexp bfaef56f, 583a1473
     "On a Linux root (feature persistence-setuid, cdexp 95f8e4cb+ declares it), rows of kind setuid file, setgid file "
-    "and setuid and setgid file: unusual ones first and counted (/usr/local is not the distribution's)."))
+    "and setuid and setgid file: unusual ones first and counted (/usr/local is not the distribution's). On ext and XFS (cdexp 371367a5, "
+    "feature persistence-capabilities), kind file capabilities: a program that has part of root's rights with no setuid bit; the note names "
+    "those that can be made into all of them, and the notes say how many executable files were looked at, or could not be."))
 # text-logs' IRC logs have a flag too (cdexp 95f8e4cb), whose name holds the client's, on the case-name denylist: the
 # help above says what it reads and names no flag. Neither flag gates anything here: both change only what a kind returns.
 _help_more("text-logs", (  # cdexp 4c0134b7: an IRC client's logs (its name is on the case-name denylist: generic here)

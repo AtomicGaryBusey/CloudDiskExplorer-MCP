@@ -554,6 +554,9 @@ It was last checked against cdexp `8302027`.
 | udf-history's `renamed` and `renamed_json`: when an entry got another name in its folder | `7f270b2f` (feature `udf-renamed`) |
 | An image of one file system with no partition table, cut short, is said not to be whole (`image_incomplete_note`, and `image_incomplete` in `cdexp_flagged`) | `7ef9914f` (feature `volume-missing-bytes`) |
 | `check-image` on a DMG, against the CRC-32s stored in it | `3d2d9295` (feature `check-image-dmg`) |
+| `cdexp_stat`: the extended attributes of a file on ext or XFS (`xattrs`) | `9ec4f956` (feature `linux-xattrs`) |
+| `cdexp_read_file` with variant `ea` on ext and XFS | `1433f7ab` (feature `linux-xattr-download`) |
+| `persistence` on ext and XFS: programs with file capabilities | `371367a5` (feature `persistence-capabilities`) |
 
 ## Changes that break older callers
 
