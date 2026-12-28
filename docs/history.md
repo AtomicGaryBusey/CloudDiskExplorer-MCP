@@ -7321,3 +7321,5 @@ export roots) brought up to date.
   Not done: paging through the attributes left out (the note names `cdexp stat`).
 - **`persistence` and file capabilities (2026-12-27; cdexp 371367a5, feature `persistence-capabilities`).** cdexp lists programs with `security.capability` on ext and XFS and says itself which are unusual and which rights amount to root's. The kind's help says so;
   the rows need nothing here, as those of setuid files. Text only, checked by the help's own tests. Not tested here on a real row: cdexp's images with attributes are not a Linux root, and it tests the rows itself.
+- **check-volume's new findings in its help (2026-12-27; cdexp b8ea249a, c717b954, no features of their own).** XFS quota records are checked as the volume's other structures are, and the coverage counts them; FAT and exFAT give the finding `folder`, whose note names folders that can
+  have lost names, as sound ones can look. Text only; tested on cdexp's own quota image, whole and with one record changed.
