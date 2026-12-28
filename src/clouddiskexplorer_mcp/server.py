@@ -8273,6 +8273,8 @@ async def _find_with(disk: str, volume: str, with_: list[str]) -> str | None:
     44ddcc35 on refuses it itself. One before gave an empty list, which reads as "no file here has one"."""
     if any(name in FIND_WITH_LINUX for name in with_):
         await _require(FIND_XATTRS_FEATURE, "bde8fb83")
+    if "mixed-utc-offsets" in with_:
+        await _require("utc-offsets", "d9a71cf")  # said before the file system: no volume has it there
     if await _declared(FIND_XATTRS_FEATURE):
         return None
     only = {name: "exfat" if name == "mixed-utc-offsets" else "ntfs" for name in with_ if name not in FIND_WITH_ANYWHERE}
@@ -8442,7 +8444,7 @@ async def _select(disk: str, volume: str, pattern: str, deleted: str, under: str
     params: dict[str, Any] = {"pattern": pattern, **(extra or {})}
     if with_:
         params["with"] = ",".join(with_)
-    if utc_offset or "mixed-utc-offsets" in (with_ or []):
+    if utc_offset:  # (with_ mixed-utc-offsets: _find_with asks)
         await _require("utc-offsets", "d9a71cf")  # an older cdexp would ignore utc_offset and match everything
         if utc_offset:
             params["utc_offset"] = utc_offset
