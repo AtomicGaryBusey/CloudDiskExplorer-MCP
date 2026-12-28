@@ -4566,7 +4566,7 @@ SUBSTANCE_COLUMNS: dict[str, tuple[str, ...]] = {
     "google-drive": ("checksum", "doc_id", "shared"),
     # Round r1212, item 1a: recycle-bin's default columns leave other_names out (its lists filled a page at 13 rows); a
     # page whose rows have it says so here.
-    "recycle-bin": ("other_names",),
+    "recycle-bin": ("other_names", "folder_was_empty"),  # folder_was_empty (cdexp c2e054d5): only a folder's row has it
     "forte-agent": ("body",),  # round r1212, item 1c
     # Round r1216, item 1: launched's default columns leave sources out, and a run read a program's evidence as one
     # artifact's; a page leaving it out now names it.
@@ -34848,6 +34848,10 @@ _help_more("mail", (
     "filled_from_index: the fields of the row taken from Windows Search's index, not from the store."))
 _help_more("nonzero-map", (
     "not_live_first_bytes: with live, what the first 16 not-live ranges of a run begin with, where known."))
+_help_more("recycle-bin", (  # cdexp c2e054d5
+    "folder_was_empty (feature recycle-bin-was-empty, cdexp c2e054d5+; not among the default columns, so name it in columns): for a "
+    "recycled folder, whether it was empty when it was deleted: no, yes or cannot be told, each with its basis. A folder that is empty now "
+    "is not shown by that to have been empty then; yes comes from the change journal alone. On a file's row it is null."))
 _help_more("recycle-bin", (
     "record_file_deleted: the $I or INFO2 file the row was read from is itself deleted."))
 _help_more("prefetch", (

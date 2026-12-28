@@ -4,10 +4,11 @@ scorer's server fixes."""
 from __future__ import annotations
 
 import asyncio
+import json
 from urllib.parse import quote
 
 import pytest
-from conftest import ToolFailed, cost_token
+from conftest import CDEXP_SRC, ToolFailed, cost_token
 from test_r1109 import SI, _failing_disk, _file, _shadow_place
 from test_round26 import _job
 from test_round28 import _generation
@@ -687,6 +688,21 @@ async def test_recycle_bin_pages_leave_other_names_out_by_default_and_say_so(cal
     assert out["substance_left_out"] == {"other_names": 1}  # the one row that has them
     asked = await call("cdexp_job_results", job_id="1-1", columns=["original_path", "other_names"])
     assert asked["rows"][0]["other_names"] == names and "substance_left_out" not in asked
+
+
+async def test_a_recycled_folder_that_was_empty_is_said_where_its_column_is_left_out(call, monkeypatch):
+    # cdexp c2e054d5's folder_was_empty was in no text here, and a default page left it out with nothing said
+    said = "yes: the change journal has the folder's move into the bin, and nothing taken out of it after"
+    row = {"original_path": "C:\\d", "deleted": "2015-03-24T20:11:42Z", "contents_kind": "dir", "folder_was_empty": said, "note": ""}
+    _job(monkeypatch, [row, {**row, "contents_kind": "file", "folder_was_empty": None}], "recycle-bin", ["recycle-bin"])
+    out = await call("cdexp_job_results", job_id="1-1")
+    assert "folder_was_empty" not in out["rows"][0] and out["substance_left_out"] == {"folder_was_empty": 1}
+    asked = await call("cdexp_job_results", job_id="1-1", columns=["original_path", "folder_was_empty"])
+    assert asked["rows"][0]["folder_was_empty"] == said and "substance_left_out" not in asked
+    help_ = json.dumps(await call("cdexp_analysis_help", kind="recycle-bin"))
+    assert "folder_was_empty (feature recycle-bin-was-empty" in help_ and "cannot be told" in help_
+    columns = (CDEXP_SRC / "cdexp" / "ops.py").read_text(encoding="utf-8")
+    assert '"folder_was_empty"' in columns or "recycle-bin-was-empty" not in (await srv._features() or [])
 
 
 async def test_system_leads_with_cdexps_comparison_with_the_oldest_indexed_copy(call, monkeypatch):
