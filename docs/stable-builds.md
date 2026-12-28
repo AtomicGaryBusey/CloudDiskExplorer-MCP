@@ -81,6 +81,40 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261228b: cc05f0f (named 2026-12-28, tag object af8894c1d764871a91a4be6e53285d93d12d990d)
+
+cdexp: `stable-20261228b` (ec4fbf1e, tag object 5df16e0b29f68115caa5a4d1f0633143e9117590).
+
+Since mcp-stable-20261228 (each with its reasons and tests in docs/history.md):
+- Extended attributes: shown by cdexp_stat and read whole (variant `ea`) on ext, XFS, Btrfs, F2FS and EROFS; found by cdexp_find (`ea`, `user-ea`, `acl`) on them. A filter that cdexp does not look for on a file system is refused and no longer answered with an empty list.
+- A `$LogFile` that was not read whole leads the status and pages of logfile, check-times and recycle-bin jobs (`log_damage`), and is a flag.
+- cdexp_accounts gives the sudo rules that match no account listed, not their number alone.
+- Windows images (`.wim`, `.swm`): cdexp_ls gives the call that checks one, and the texts name them.
+- cdexp_open_inner's text no longer says that an image with files beside it is refused. recycle-bin's `folder_was_empty`, programs with file capabilities, quota records and overwritten-before-delete are named in the help.
+- The refusal of a `hash_changed` diff opens with what is not known before it runs.
+- **The contents and hashes of NTFS-compressed files are right (cdexp 9f449d0f; wrong in every pair before, see the next record), and cdexp_find's `with_` `compressed-end` lists the files that were given wrong.**
+- The refusal of a `hash_changed` diff where a side's size is not known opens with what it reads too.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at cc05f0f, cdexp pinned at ec4fbf1e, the test files in five parts at once, each its own `--basetemp`) | 1 | 12,191 passed, 0 failed, 88 skipped (exit 0) | 5 min 36 s (the longest part) |
+| Windows 11 x64 (Azure VM, 25H2 build 26200, CPython 3.13.14, no admin rights) | 1 | 12,156 passed, 0 failed, 123 skipped (exit 0; the same skips as the pair before) | 10 min 40 s |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+Also on this Mac, the same two commits in one process and the tests' own order: 12,191 passed, 0 failed, 88 skipped (20 min 24 s).
+
+cdexp's own whole runs: 9,564 passed, 0 failed on this Mac, sweep 962 of 962; 9,600 passed, 0 failed, 149 skipped on Windows x64 (138.9 min).
+
+The automatic security reviews of cdexp's last two commits found nothing, as cdexp's session reports; that of the ones before found three faults in the new filter and the new reader, fixed before ec4fbf1e.
+
+**Known faults, in the pair before too** (all corrected since, for the next pair). HFS+: hard links made by Linux or by macOS before 10.5, and the other names of a hard-linked folder (Time Machine's), are listed as empty files, with nothing said.
+UDF written by Linux: the end of a file that grew inside its last block is given as zeros. A crafted POSIX mode of more than 16 bits (Btrfs, ZFS, archives) makes the listing of its folder fail with an error. In this server, cdexp_find's text says that `mode` is for ext and XFS only: it works on HFS+, APFS and the other file systems that keep a POSIX mode.
+
+Deployed on this Mac on 2026-12-28 at 06:08 PST: both tags good, server_info gave the pair with both dirty false, doctor exit 0 (23 ok, 2 missing).
+
+A first candidate, fd41082 with 2655baaf, passed on this Mac and was not named, because of the fault in NTFS-compressed files.
+
 ### mcp-stable-20261228: 2dd594d (named 2026-12-27, tag object 75f6e3c5)
 
 cdexp: `stable-20261228` (1433f7ab, tag object bab57496).
@@ -98,7 +132,7 @@ Since mcp-stable-20261227b (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 2dd594d, cdexp pinned at 1433f7ab, the test files in five parts at once, each its own `--basetemp`) | 1 | 12,114 passed, 0 failed, 88 skipped (exit 0) | 4 min 33 s (the longest part) |
 | Windows 11 x64 (an Azure VM, build 26200, not an administrator, Python 3.13.14; five parts) | 1 | 12,079 passed, 0 failed, 123 skipped (the same skips as the pair before) | 10 min 9 s |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX) | 2 | 12,108 passed, 0 failed, 94 skipped (exit 0; one process, the tests' own order; the same skips as the pair before) | 24 min 7 s |
 | Linux ARM64 (ZGX) | 2 | 12,107 passed, 0 failed, 95 skipped (exit 0; the same skips as the pair before) | 17 min 26 s |
 
 Also on this Mac: 160c5de, the commit before it, against cdexp d0c167d3 in one process and the tests' own order: 12,097 passed, 0 failed, 102 skipped (18 min 54 s). RTX's whole run of 778b3e7 against d0c167d3 (12,089 passed,
@@ -107,13 +141,19 @@ Also on this Mac: 160c5de, the commit before it, against cdexp d0c167d3 in one p
 cdexp's own whole runs: 9,493 passed, 0 failed on this Mac, sweep 960 of 960; 9,529 passed, 0 failed, 149 skipped on Windows x64, sweep 960 of 960 (139.1 min).
 
 **Not adopted yet** (cdexp has them, this server's texts do not name them): extended attributes of ext and XFS and their download, file capabilities in `persistence`, WIM archives, XFS quota records in check-volume.
+**Known fault, in this pair and in every pair before it: the contents, hashes and searches of some NTFS-compressed files are wrong, with no warning** (found by cdexp's session on 2026-12-28). A file compressed by NTFS (attribute 0x800, `compact /c`; not WOF) whose last 64 KiB part takes as many bytes on the disk as the
+file has left in it is given with that part still compressed. Only a size that is a multiple of the cluster size can be hit, and 4,096 bytes in one cluster is the usual one. On one Windows XP image 212 files were hit, system DLLs among them. Check a hash of such a file with another tool. Everything that reads a file's contents is affected (exports, hashes, known-bad matching, searches, the analyses that parse files), and an image opened from inside a volume where the image file is itself one of those; listings, names, times, sizes and raw reads are not.
+Fixed in cdexp 9f449d0f, for the next pair, whose cdexp_find with `with_: ["compressed-end"]` lists the files hit. cdexp keeps no contents and no hashes between runs, so no index is to be built again, but for that of such an inner image; hash lists, exports and bookmarks with a hash are to be made again for the files listed.
 **Known fault:** cdexp_open_inner's text says that an image with a parent, a backing file or extents of its own, a qcow v1 and an encrypted qcow2 are refused. cdexp opens them (in every pair since December's first). Corrected on main in 1cb228b, for the next pair.
+**Known faults found after it was named** (corrected on main, for the next pair): cdexp_find with a `with_` filter that this cdexp does not look for on the volume's file system (`ea` on ext, say) gives an empty list, which is no sign that no file has one (4d4aeee; in every pair before it too).
+check-times on a damaged `$LogFile` says so in summary.coverage only, not in its status or in cdexp_flagged (dd3d5d7). `missing_bytes`, and so `file_system_larger`, can be wrong for an HFS+ or NTFS volume opened by the copy of its header (cdexp 7e523e87).
 **Disks made of several files, one of them at a URL, are indexed again** once.
 
 Deployed on this Mac (22:48 PST): both tags good; no package changes; this session's own server stopped, others on this Mac change at their next start; both trees clean after; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave cdexp 1433f7ab (dirty false) and mcp_server {tag mcp-stable-20261228, commit 2dd594d, dirty false}, carving off, no export root. To go back: mcp-stable-20261227b with stable-20261227b, which brings its known faults back.
 Windows 11 x64 (the laptop, reported 22:50 PST): both tags good; no package changes; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info gave the same pair, both dirty false; one file exported through a separate server of the same install had the expected SHA-256.
 
 Linux ARM64 (ZGX, reported on 2026-12-28): both tags good; no dependency changes; doctor exit 0 (25 ok, 0 missing, 0 warnings); server_info gave the same pair, both dirty false, carving off; the export check verified 2 of 2 files. cdexp's own whole run there: 9,547 passed, 0 failed; sweep 960 of 960.
+Windows 11 ARM64 (RTX, live since 01:31 PST on 2026-12-28): both tags good; doctor exit 0 (21 ok, 2 missing, 0 warnings, 3 not on this platform); server_info gave the same pair, both dirty false; one exported file verified. cdexp's own whole run there: 9,533 passed, 0 failed, 137 skipped; sweep 960 of 960. No real WIM, DMG or qcow2 with snapshots was tried through the server there.
 
 ### mcp-stable-20261227b: 9148607 (named 2026-12-27, tag object f11d580b)
 
