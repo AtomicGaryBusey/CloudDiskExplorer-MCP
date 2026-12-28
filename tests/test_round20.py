@@ -367,11 +367,13 @@ async def test_mail_store_notes_not_read_or_read_in_part_are_kept(call, monkeypa
             "/x/Offline.dbx: an Outlook Express .dbx file of an unknown kind (not a message folder)"]
     dropped = ["/x/Inbox.dbx: 3 message(s) deleted or moved from this folder, from index records still in the file "
                "(marked orphan)", "/x/a.dbx: 1 message text(s) no index record points to (marked orphan)",
+               "/x/b.dbx: 2 text(s) in freed blocks that no index record points to: messages deleted from this folder, or what is "
+               "left of them (marked orphan)",  # cdexp e5d64d8d
                "/x/Trash: deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since"]
     notes = ["2 mail store(s), 5 message(s); times are UTC"] + kept + dropped
     _job(monkeypatch, [{"subject": "a"}], "mail", notes=notes)
     out = await call("cdexp_job_results", job_id="1-1", columns=["subject"])
-    assert out["summary"]["notes"] == notes[:1] + kept and out["store_notes_left_out"] == 3
+    assert out["summary"]["notes"] == notes[:1] + kept and out["store_notes_left_out"] == 4
     assert "not read, or read only in part, are kept" in srv.STORE_NOTES_NOTE
 
 

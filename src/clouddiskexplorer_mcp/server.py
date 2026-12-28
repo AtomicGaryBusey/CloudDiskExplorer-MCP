@@ -25341,6 +25341,7 @@ COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked
 # keeps its note.
 STORE_COUNT_NOTES = (" message(s) deleted or moved from this folder, from index records still in the file",
                      " message text(s) no index record points to (marked orphan)",
+                     " text(s) in freed blocks that no index record points to: messages deleted from this folder",  # cdexp e5d64d8d
                      ": deleted (X-Mozilla-Status 0x0008): still in the file")
 STORE_NOTES_NOTE = ("the summary's notes that count one mail store's deleted, moved or orphan messages are left out "
                     "with where or columns, and store_notes_left_out counts them (the messages themselves are rows, "
