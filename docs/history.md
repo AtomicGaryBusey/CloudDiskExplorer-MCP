@@ -6734,7 +6734,7 @@ export roots) brought up to date.
   the job once a second and appends an `end` record to both: done, error or cancelled, with the count of carved files and of failed reads; unknown, with a reason, where cdexp exited or
   the job no longer answers (30 looks in a row); interrupted, where this server stopped. Fixed words and counts, never cdexp's text. It never starts cdexp again, and the folder's own log
   gets the record only while the folder is the one made here (else the root's, with folder_changed). cdexp_clear_jobs waits for it. Tests: tests/test_1224_carve_end.py, and the live carve; 18 mutants, all caught (3 by never ending).
-  Not done: the carved files hashed again against cdexp's manifest (custody_note says they are not).
+  The carved files are hashed again against cdexp's manifest since the same day (`_check_carved`, below).
 - **A FAT file read through the second FAT says so (2026-12-24; cdexp e6049205, second-fat-said, ahead of its main).** Where the first FAT is damaged at a live file's cluster chain, the
   file's bytes rest on the second FAT's copy, and nothing here said it. cdexp_read_file, cdexp_read_files, cdexp_hash_files, cdexp_file_types, cdexp_search_file and cdexp_search_files give
   `second_fat` {links_from_second, links} from X-Cdexp-Second-Fat, with second_fat_note once a page. The header is read strictly: one that is not as documented gives nulls, never nothing. The
@@ -7223,7 +7223,7 @@ export roots) brought up to date.
   give it with the finished job: `unreadable_why`, cdexp's own note (visible, scrubbed, at most 600 characters) on each of the first three of `unreadable_paths`,
   by one short listing each. Only where every unread folder is damaged on the volume: where the source did not answer, the advice is to build again. A
   listing that fails costs only its own note. `tests/test_1227_unread_why.py`, with a real floppy image whose root is wiped; 16 mutants: 14 caught, one was
-  a check that nothing needed (removed), one was caught after its case was added. Not done: a reused index (built before, no job) gives no reason; cdexp_ls does.
+  a check that nothing needed (removed), one was caught after its case was added. A reused index (built before, no job) gives it too since, where this server saw it built (`_known_unread_why`); for any other, cdexp_ls does.
 - **The reasons that cdexp gives with an index job are used (cdexp accbf144, feature unreadable-why, 2026-12-27).** The same day cdexp began to give, with a finished
   index job, `unreadable_why`: an object, by path, of why each of its unreadable_paths was not read. It has the name of this server's own list (the
   entry above), and it would have taken its place in cdexp_job_status, unscrubbed (a source that did not answer is named in it). It is now taken
@@ -7328,7 +7328,7 @@ export roots) brought up to date.
   with its parent, with a raw one, one alone) and its LUKS image. Not done: the kept evaluation runs were not searched for an image left closed because of it; nothing here compares such lists of refusals with cdexp by itself.
 - **Evaluation round r1232 (2026-12-27; mcp-stable-20261228 with stable-20261228, three sets).** Asked rows 26 of 26 in every set (r1231: 25.5), unasked 2.17 (2.5); mean 309 turns and 36.2 minutes a set. The gain is within what rounds differ by, and is not shown to come from the build.
   The score is in the evaluation data folder (r1232). Fixed from its friction logs, item 1: **the refusal of a diff with `hash_changed` opened as that of `hash` does** ("can read every file's data on both sides"), and said that it likely reads far less some 1,800 characters on; an agent took
-  the 287 minutes for its cost. It now opens with that, and with hash_estimate as the way to know; the gate and its figures are the same. Not done, each named by an agent: a find's list as a file (two runs; new export scope, the owner's decision); the text of sudoers' unmatched rules in
+  the 287 minutes for its cost. It now opens with that, and with hash_estimate as the way to know; the gate and its figures are the same. Not done, each named by an agent: a find's list as a file (two runs; built on 2026-12-28, `cdexp_export_find`, on the owner's yes); the text of sudoers' unmatched rules in
   cdexp_accounts, and the refusal's opening where a side's size is not known (both done on 2026-12-28).
 - **Looked at from r1232, no change (2026-12-27): cdexp_flagged on the Linux case's packages.** In all three sets it gave the packages job as unread (2,071 rows, no page of them asked for: cdexp_system gives the installs typed by hand, not the rows) and packages on the other view of the volume as
   not run, with `ran_on_other_view`. Both were true, and its notes say that a reason in the report settles them. The text of the sudoers rules that match nobody was asked of cdexp, which gives their number alone. cdexp_owner takes a disk's offsets
