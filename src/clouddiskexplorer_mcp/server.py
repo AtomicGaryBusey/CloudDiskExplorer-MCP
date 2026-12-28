@@ -151,7 +151,7 @@ Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "Firefox's caches, never their history, nor Office's and Outlook's copies, nor Windows Defender's scan store, "
     "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
-                     "odd-short-name", "truncated-times", "mixed-utc-offsets"]
+                     "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
 # Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
 # named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400). On ext and XFS
@@ -171,7 +171,7 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
                      "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note",
                      "attribute_history", "unix_owner", "writer_utc_offsets", "writer_offsets", "ntfs_recovery",
-                     "writers", "entry_note", "cut_short",
+                     "writers", "entry_note", "cut_short", "xattr_names", "xattr_count",
                      "path"]  # round r1221, item 9 (HC r1 #31: fields ["path"] refused): taken, path is always given
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
@@ -1157,6 +1157,7 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
                 "writer_offsets",  # cdexp eed38995 (round r1218's 4b): every exFAT time's offset, normalised
                 "entry_note",  # cdexp ab01012d: a live entry's damage, such as a link's target that could not be read
                 "cut_short",  # archive-cut-short: size can be the whole file's, which is not there
+                "xattr_names", "xattr_count",  # find-xattrs: what with_ ea, user-ea or acl found on ext and XFS (the first 32 names)
                 "writers",  # cdexp 9b873697 (r1219 item 9): which times' offsets are as recorded, macOS's or none
                 "ntfs_recovery"):  # cdexp e32ef9ad (r1218 W10 r1 item 5): a deleted NTFS file's clusters in use again or not
         if entry.get(key):
@@ -8260,6 +8261,32 @@ async def _find_filters_server_side(disk: str, volume: str) -> bool:
     return _server_filters[generation]
 
 
+FIND_XATTRS_FEATURE = "find-xattrs"  # cdexp bde8fb83: with ea on ext and XFS too, and user-ea and acl there
+FIND_WITH_LINUX = ("user-ea", "acl")
+FIND_WITH_ANYWHERE = ("truncated-times",)
+FIND_WITH_CUT = ("not every entry is answered for: more than 5000 match, or cdexp stopped reading attributes before the last entry (note "
+                 "says how many were not looked at): narrow the pattern or add under, kind or exclude")
+
+
+async def _find_with(disk: str, volume: str, with_: list[str]) -> str | None:
+    """Refuse a find filter that cdexp does not look for on this file system; a note where the file system is not known. A cdexp from
+    44ddcc35 on refuses it itself. One before gave an empty list, which reads as "no file here has one"."""
+    if any(name in FIND_WITH_LINUX for name in with_):
+        await _require(FIND_XATTRS_FEATURE, "bde8fb83")
+    if await _declared(FIND_XATTRS_FEATURE):
+        return None
+    only = {name: "exfat" if name == "mixed-utc-offsets" else "ntfs" for name in with_ if name not in FIND_WITH_ANYWHERE}
+    fs_type = await _fs_type(disk, volume) if only else None
+    wrong = [name for name, fs in only.items() if fs_type != fs]
+    if not wrong:
+        return None
+    where = " and ".join(f"{name} on {'exFAT' if only[name] == 'exfat' else 'NTFS'}" for name in wrong)
+    if fs_type is None:
+        return f"this cdexp looks for {where} only, and this volume's file system is not known here: an empty list is then no sign that none has one"
+    raise ToolError(f"with_: this cdexp looks for {where} only, and this volume is {fs_type}: not searched" + (
+        "; cdexp_stat lists one file's extended attributes" if "ea" in wrong and fs_type in ("ext", "xfs") else ""))
+
+
 FIND_CHANGED_FEATURE = "find-changed"  # cdexp 3bb37a7: find's changed_after and changed_before
 
 
@@ -8915,11 +8942,12 @@ async def cdexp_find(
                                               "stream match is the owning entry with `stream` set (see streams). "
                                               "*:* matches names containing a colon, not NAME:STREAM")] = "*",
     with_: Annotated[list[FindFilter] | None, Field(description=(
-        "Only entries that have all of these (NTFS, except truncated-times; as `cdexp find --with`): "
-        "ea (extended attributes), unusual-ea (EAs Windows does not write itself), txf (a transactional "
+        "Only entries that have all of these (on NTFS where not said; refused where cdexp does not look for one; as `cdexp find --with`): "
+        "ea (extended attributes; also ext and XFS, cdexp bde8fb83+, where SELinux gives nearly every file one), user-ea (ext, XFS: one "
+        "named user.*, which programs and people add), acl (ext, XFS: an ACL, rights the mode does not show); those three give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
         "NTFS marker), object-id, dir-data (a directory with a $DATA stream), recalled (deduplicated, "
         "written since), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
-        "name), truncated-times (created, modified and accessed at whole seconds or milliseconds but "
+        "name), truncated-times (any file system: created, modified and accessed at whole seconds or milliseconds but "
         "changed not: what SetFileTime-based timestomping leaves), mixed-utc-offsets (exFAT: times recorded with "
         "different UTC offsets, cdexp d9a71cf+). With filters, streams are not matched"))] = None,
     deleted: Deleted = "include",
@@ -8990,6 +9018,7 @@ async def cdexp_find(
     extra.update(await _owner_param(full, fields))  # cdexp 26779b6: owner on ext rows, asked for
     extra.update(await _allocated_param(fields))  # cdexp f29c0fd: each file's on-disk bytes, asked for
     extra.update(await _shared_param(fields))  # cdexp 50f94aa: what of its extents other live entries hold too
+    with_note = await _find_with(disk, volume, with_) if with_ else None
     cdexp_notes: dict[str, Any] = {}
     rows, incomplete, server_side = await _select(disk, volume, pattern, deleted, under, kind, exclude, with_,
                                                   utc_offset, extra, cdexp_notes)
@@ -9002,8 +9031,12 @@ async def cdexp_find(
     note = _pattern_note("pattern", pattern, *_excludes(exclude))
     if note:
         result["pattern_note"] = note
+    if with_note and not rows:
+        result["with_note"] = with_note
     if incomplete:
-        result["warning"] = ("more than 5000 entries match: narrow the pattern or add under, kind or exclude"
+        by_attribute = any(name in ("ea", *FIND_WITH_LINUX) for name in with_ or []) and await _declared(FIND_XATTRS_FEATURE)
+        result["warning"] = (FIND_WITH_CUT if by_attribute else
+                             "more than 5000 entries match: narrow the pattern or add under, kind or exclude"
                              if server_side else
                              "this cdexp (before c5b40e0) stopped at its 5000-match limit before the deleted, "
                              "under, kind and exclude filters ran here: there may be more matches, including ones "
