@@ -39,6 +39,14 @@ async def test_it_leads_a_job_of_no_rows_and_is_flagged(call, monkeypatch, kind,
     assert page["journal_lost"] == lost and page["journal_lost_note"] == srv.JOURNAL_LOST_NOTE
 
 
+@pytest.mark.parametrize("name", ["the change journal of 0@vss1", "the $LogFile of 0@vss1", "the change journal of my disk:1"])
+def test_another_copys_journal_counts_too(name):
+    """check-times with history or also (cdexp 1b7eac5b)."""
+    assert srv._journal_lost("check-times", {"notes": [name + SOME]})["journal_lost"] == "some"
+    assert srv._journal_lost("check-times", {"notes": [name + " was read whole"]}) == {}
+    assert "can be an ordinary change whose record was lost" in srv.JOURNAL_LOST_NOTE
+
+
 @pytest.mark.parametrize("kind, summary", [
     ("timeline", {"notes": ["the journal" + SOME]}), ("journal", None), ("journal", {}), ("journal", {"notes": "the journal" + SOME}),
     ("journal", {"notes": [None, "a file named the journal" + SOME, "the journal was read whole"]})])
