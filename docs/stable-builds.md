@@ -81,6 +81,34 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261229: 014d772 (named 2026-12-29, tag object 955eae83ed3e5262dbf5ea35da80e1593d9d3036)
+
+cdexp: `stable-20261229` (900dd255, tag object aaa937f6e03e615de7ca21e0d5d90025adf03e86).
+
+New since 20261228d:
+
+- HFS+ (cdexp): where the volume's attributes file is damaged, files keep their size and contents, with an `entry_note`. Every named build before this one gives them as empty files, with an empty file's hash. **An HFS+ volume whose index named "unreadable extended attributes" should be examined again.**
+- ext (cdexp): a file whose inode is lost says so, is refused when read, hashed or exported, and has no owner. `entry_note` comes with every field that it bears on.
+- An export says what it did not copy: `not_exported` with the reason, `nothing_from`, and `left_out` by kind below folders. A device or a pipe is not hashed as an empty file (`kind_note`).
+- check-times and burns (cdexp): a change journal not read whole, or one that starts after a file was made, no longer gives a firm finding.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,463 passed, 0 failed, 88 skipped (exit 0; one process) | 0:22:23 |
+| Windows 11 x64 | 1 | 12,426 passed, 0 failed, 0 errors, 125 skipped (exit 0; one process; the same skips as the pair before) | 26:28 |
+| Windows 11 ARM64 (RTX) | 2 | 12,455 passed, 0 failed, 96 skipped (exit 0; the same skips as the pair before) | 27:55 |
+| Linux ARM64 (ZGX) | 2 | (not run: its session is offline) | |
+
+cdexp's own whole runs (tools/ci.py, reported by its session): on this Mac 9,847 passed, 0 failed, and the 32 tests that need unrar apart; GUI sweep 968 of 968. On Windows x64 (Azure VM): 9,883 passed, 0 failed, 149 skipped (the same skips as for the pair before); 15 validation reports, all met or partly met; sweep 968 of 968; Pythons 3.11 to 3.14, 190 passed each; both installs passed.
+
+Known in it, cdexp's: on JFFS2, where a node of a file is lost, the file can still be given with wrong contents or a wrong size, and no word of it. Its session found this by zeroing sectors one at a time and has not worked out every case yet; every build so far has it. Do not rely on a file's contents, size or hash from a JFFS2 image that is known to be damaged.
+
+Also known, cdexp's (reported by its session): on F2FS, a file whose inode was overwritten with zeros is listed as kind "other" with 0 bytes and no note; and where the first superblock lost the sector with its feature bits, compressed files are given as they are stored, with no word; and names lost with a sector of their folder (zeros in its place) are missing from the listing, and nothing says so. Each is in every named build from stable-20261204 on.
+
+Also known, cdexp's (reported by its session): on FAT, a long name whose 8.3 entry was overwritten with zeros is listed as a file of 0 bytes, changed on 1980-01-01, with no word; and on FAT and exFAT, where a sector of zeros lies where a folder could also end, the names after it are missing from the listing, and only check-volume says that they can be.
+
+Deployed on this Mac on 2026-12-29, 02:58 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
+
 ### mcp-stable-20261228d: 2ece25f (named 2026-12-28, tag object 74a8f8f8a5478187b4b82dfc7055da07984809e6)
 
 cdexp: `stable-20261228d` (adaf8bb3, tag object 784b5b56b99ba9a1702d1bffb69763a31d9bdf8b).
