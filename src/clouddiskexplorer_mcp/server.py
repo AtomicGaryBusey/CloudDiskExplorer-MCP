@@ -1564,7 +1564,8 @@ _replayed_views: dict[tuple[str, str], str] = {}  # a volume with such a view: t
 REPLAYED_OFFERED = ("replayed_volume is this volume with its journal replayed in memory by cdexp: about what Linux would show "
                     "after its next mount (its note, in cdexp_disk_info, says what is left out). Index it with "
                     "cdexp_index_volume and look there too before saying that a file is absent; kind diff of the two shows "
-                    "what differs. Each can list files the other does not. Deleted files (ext-deleted, xfs-deleted), "
+                    "what differs. Each can list files the other does not. A ref (or @N) is of one volume alone: in the other the "
+                    "same number can be another file (on Btrfs, most are), so go from one to the other by path. Deleted files (ext-deleted, xfs-deleted), "
                     "the journal (ext-journal, xfs-log) and free space are read on this volume, not on the view")
 REPLAYED_LISTED = ("replayed_volumes: each volume whose journal was not replayed, and cdexp's view of it with the journal "
                    "replayed in memory, about what Linux would show after its next mount (replayed.note says what is left "
@@ -1572,7 +1573,8 @@ REPLAYED_LISTED = ("replayed_volumes: each volume whose journal was not replayed
                    "not what lies at those places on the disk: say so in a report")
 REPLAYED_NOTE = ("this volume is a view: cdexp computed it in memory by replaying the journal, and what it shows is not what lies "
                  "at those places on the disk. Say so of anything reported from it, and name the volume it is made of (the "
-                 "label before @replayed), which can list files that this view does not. Its note, in cdexp_disk_info, says "
+                 "label before @replayed), which can list files that this view does not, and where the same ref (or @N) can be "
+                 "another file: go by path. Its note, in cdexp_disk_info, says "
                  "what the replay left out")
 
 

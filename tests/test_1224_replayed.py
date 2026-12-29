@@ -32,7 +32,7 @@ async def test_the_view_is_offered_with_the_volume_and_marked_when_read(call, cu
     for volume in ("0", "0@replayed"):
         out = await call("cdexp_index_volume", disk=cut, volume=volume, wait_seconds=60)
         assert out["job"]["status"] == "done"
-    names = {}
+    names, refs = {}, {}
     for volume in ("0", "0@replayed"):
         for tool, more in (("cdexp_ls", {}), ("cdexp_find", {"pattern": "*"}), ("cdexp_volume_info", {}),
                            ("cdexp_index_volume", {}), ("cdexp_triage", {})):
@@ -49,7 +49,11 @@ async def test_the_view_is_offered_with_the_volume_and_marked_when_read(call, cu
             if tool == "cdexp_find":
                 assert list(out)[1] == ("journal_warning" if volume == "0" else "replayed_note")
                 names[volume] = {e["path"] for e in out["entries"]}
+                refs[volume] = {e["ref"]: e["path"] for e in out["entries"]}
     assert names["0"] != names["0@replayed"]
+    # The same number is another file in the view: both notes say to go by path
+    assert [ref for ref, path in refs["0"].items() if refs["0@replayed"].get(ref, path) != path]
+    assert "go from one to the other by path" in srv.REPLAYED_OFFERED and "another file: go by path" in srv.REPLAYED_NOTE
 
 
 async def test_the_flag_names_the_view(call):
