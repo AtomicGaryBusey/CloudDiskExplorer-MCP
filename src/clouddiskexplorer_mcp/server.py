@@ -206,7 +206,7 @@ Fields = Annotated[list[EntryField] | None, Field(description=(
     "attributes the flash still holds that are no longer in effect, removed or replaced, each {name, value, state}; "
     "those in effect are the entry's streams, read as PATH:NAME. cut_short (cdexp 7b51b379+): the file's archive ends "
     "inside it, and how much of it is there; entry_note: what is damaged or odd in a live entry. Both come without "
-    "being asked for too"))]
+    "being asked for too, entry_note also with fields that name size, kind, link, owner or a time"))]
 
 # The options each analysis may take here: the read-only subset of gui-api.md's table. Options that
 # write files (extract*, output) are absent, as is anything not listed there yet.
@@ -3990,6 +3990,9 @@ def _writers_differ(entry: dict[str, Any]) -> dict[str, Any]:
 SHARED_KEYS = ("shared_bytes", "shared_with", "shared_with_more", "shared_cut")
 
 
+NOTED_FIELDS = frozenset({"size", "kind", "link", "owner", "unix_owner", "times", *TIME_FIELDS})  # what an entry_note bears on
+
+
 def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[str, Any]:
     """An entry as asked for: just `fields` (path always), else every field, else the summary."""
     if fields:
@@ -3998,6 +4001,8 @@ def _shape(entry: dict[str, Any], full: bool, fields: list[str] | None) -> dict[
                 # r1216 (W10 r1, read by CDE in the case's index): fields without deleted showed a file's deleted older
                 # record as a second live file; a deleted entry always says so.
                 *(["deleted"] if entry.get("deleted") is True else []),
+                # cdexp 4209abdd: a file whose inode is lost has size 0 and no times, and only its entry_note says that they are not known
+                *(["entry_note"] if entry.get("entry_note") and not NOTED_FIELDS.isdisjoint(fields) else []),
                 *(key for f in fields for key in (SHARED_KEYS if f == "shared" else (f,)))]
         out = {k: entry.get(k) for k in dict.fromkeys(keys)}
         # Round r1218, item 3 (USB 3/3: atime asked in fields, cdexp's "accessed before it was created" never seen):
