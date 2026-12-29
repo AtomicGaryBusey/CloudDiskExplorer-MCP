@@ -111,6 +111,8 @@ Deployed on this Mac on 2026-12-29, 02:58 PST: both tags good, lock files unchan
 
 Deployed on Windows 11 x64 on 2026-12-29, 03:00:32 PST (11:00:32 UTC), as its session reports: both tags good, their objects and commits as given here; lock files unchanged; the old server stopped first; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings). An export through the new server gave the expected SHA-256, and 16 of 16 NTFS-compressed files their right sizes and hashes. The HFS+ fix was not tried on the install itself: its tests passed in the tier 1 runs.
 
+Deployed on Windows 11 ARM64 on 2026-12-29, 05:21:38 PST, as its session reports, after cdexp's own ci.py of 900dd255 had passed there (exit 0; 9,887 passed, 0 failed, 137 skipped; sweep 968 of 968; 2 h 19): both tags good before the run and again at the deployment; server_info gave the pair with both dirty false; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform. An index was built again (1,443 names) and one export gave the expected SHA-256. The HFS+ fix was not tried on the install itself: that machine has no HFS+ disk.
+
 ### mcp-stable-20261228d: 2ece25f (named 2026-12-28, tag object 74a8f8f8a5478187b4b82dfc7055da07984809e6)
 
 cdexp: `stable-20261228d` (adaf8bb3, tag object 784b5b56b99ba9a1702d1bffb69763a31d9bdf8b).
