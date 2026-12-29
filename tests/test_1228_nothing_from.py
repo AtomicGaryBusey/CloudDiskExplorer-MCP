@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import lzma
 import subprocess
 
 import pytest
@@ -72,3 +73,33 @@ async def test_an_export_of_a_real_volume_says_it(call, cdexp_env, tmp_path, exp
     assert "nothing_from" not in whole
     end = json.loads((export_root / "whole" / "cdexp-mcp-provenance.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert "nothing_from" not in end
+
+
+@pytest.mark.parametrize("given, left", [({"symlink": 5, "other": 2}, {"symlink": 5, "other": 2}), ({"junction": 1}, {"junction": 1}), (None, {}),
+                                         ({"symlink": 0, "other": True, "junction": "3", "new": 4}, {}), ([5], {})])
+async def test_what_was_left_out_below_a_folder_is_counted(tmp_path, monkeypatch, given, left):
+    async def job(_id):
+        return {"status": "done", "message": "Exported 0 of 0 file(s)", "left_out": given}
+    monkeypatch.setattr(srv, "_job", job)
+    (tmp_path / "log.jsonl").touch()
+    out = await srv._follow_export("d", "0", "1-1", tmp_path, [tmp_path / "log.jsonl"], {"record": "export", "requested": {"paths": ["/a"]}})
+    end = json.loads((tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert out.get("left_out", {}) == end.get("left_out", {}) == left and ("left_out_note" in out) is bool(left) is ("left_out" in end)
+    assert out["status"] == end["status"] == "done"
+
+
+async def test_a_real_folder_with_a_pipe_and_a_device(call, cdexp_env, tmp_path, export_root):  # noqa: F811
+    if "export-left-out" not in (CDEXP_SRC / "cdexp" / "gui" / "server.py").read_text(encoding="utf-8"):
+        pytest.skip("this cdexp does not count what an export leaves out")
+    (tmp_path / "x.img").write_bytes(lzma.decompress((CDEXP_SRC / "tests" / "fixtures" / "jffs2-kernel.img.xz").read_bytes()))
+    subprocess.run([str(CDEXP), "add", "leftout", str(tmp_path / "x.img")], env=cdexp_env, check=True, capture_output=True)
+    on = {"disk": "leftout", "volume": "0"}
+    await call("cdexp_index_volume", **on, wait_seconds=60)
+    others = [e["path"] for e in (await call("cdexp_find", **on, pattern="*", kind=["other"]))["entries"]]
+    fifo = next(p for p in others if p.endswith("/fifo"))
+    under = fifo.rpartition("/")[0]
+    done = (await call("cdexp_export", **on, paths=[under], folder="under", purpose="a test", wait_seconds=30))["export"]
+    assert done["left_out"]["other"] == sum(p.startswith(under + "/") for p in others) and done["left_out_note"] == srv.LEFT_OUT_NOTE
+    named = (await call("cdexp_export", **on, paths=[fifo], folder="named", purpose="a test", wait_seconds=30))["export"]
+    assert [f["path"] for f in named["not_exported"]] == [fifo] and "no contents to copy" in named["not_exported"][0]["reason"]
+    assert "nothing_from" not in named and "left_out" not in named  # it has its reason

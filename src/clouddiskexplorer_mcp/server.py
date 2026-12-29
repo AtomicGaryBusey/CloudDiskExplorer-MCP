@@ -23361,6 +23361,18 @@ NOTHING_FROM_NOTE = ("nothing_from: paths asked for from which cdexp copied noth
                      "cdexp_stat gives each one's kind and notes")
 
 
+# cdexp 0ec24076 (export-left-out, asked for here): how many entries below the folders exported have no contents to copy, by kind.
+# They have no row in the manifest; message says it too, at its end.
+LEFT_OUT_KINDS = ("symlink", "junction", "other")
+LEFT_OUT_NOTE = ("left_out: entries below the folders asked for that were not copied, as they have no contents of their own, by kind (other: a "
+                 "device, a pipe, a socket, or an entry whose type is not known). cdexp_find with under and kind lists them")
+
+
+def _left_out(job: dict[str, Any]) -> dict[str, int]:
+    counts = job.get("left_out")
+    return {k: n for k in LEFT_OUT_KINDS if type(n := counts.get(k)) is int and n > 0} if isinstance(counts, dict) else {}
+
+
 def _nothing_from(paths: list[str], rows: list[tuple[str, Any]]) -> list[str]:
     """The paths asked for that no row of the manifest (its path and ref, the not exported ones too) belongs to. [] where a row
     belongs to none of them (it came by another spelling, or a folder's @N), as nothing is then known of the others."""
@@ -23539,6 +23551,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
     failed: list[dict[str, Any]] = []  # overnight item c0: rows cdexp marked NOT EXPORTED
     seen: list[tuple[str, Any]] = []  # every row's path and ref
     nothing: list[str] = []
+    left: dict[str, int] = {}
     status, message, errors = "interrupted", "", []
     short: dict[str, Any] = {}  # what the disk's source did not give, for the end record
     lost = False  # cdexp did not answer for the job, so the folder's manifest is looked at once more
@@ -23576,9 +23589,10 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                 if status == "done" and copied and int(copied.group(1)) != len(files):
                     status = "done_with_gaps"
                     message += f" (but {len(files)} file(s) are in the provenance log)"
+                left = _left_out(job)
                 if status == "done":
                     nothing = _nothing_from(header.get("requested", {}).get("paths", []), seen)
-                return _export_summary(status, message, errors, files, logs, failed, nothing)
+                return _export_summary(status, message, errors, files, logs, failed, nothing, left)
             await asyncio.sleep(EXPORT_POLL)
     except asyncio.CancelledError:
         message = EXPORT_INTERRUPTED
@@ -23600,7 +23614,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
             await asyncio.shield(asyncio.to_thread(export.append, logs, [{
                 "record": "end", "job": job_id, "status": status, "message": message, "errors": errors,
                 "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed), **short,
-                **({"nothing_from": nothing} if nothing else {}),
+                **({"nothing_from": nothing} if nothing else {}), **({"left_out": left} if left else {}),
                 **({"cut_short": n} if (n := _cut_copies(files).get("cut_short")) else {}),
                 **({"not_whole": n} if (n := _part_copies(files).get("not_whole")) else {}),
                 **({"read_past_damage": n} if (n := _damaged_copies(files).get("read_past_damage")) else {}),
@@ -23611,13 +23625,15 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
 
 def _export_summary(status: str, message: str, errors: list, files: list[dict[str, Any]],
                     logs: list[Path], failed: list[dict[str, Any]] | None = None,
-                    nothing: list[str] | None = None) -> dict[str, Any]:
+                    nothing: list[str] | None = None, left: dict[str, int] | None = None) -> dict[str, Any]:
     unverified = [f for f in files if not f["verified"]]
     failed = failed or []
     gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
             "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
     if nothing:
         gone.update(nothing_from_count=len(nothing), nothing_from=_fit(nothing, PAGE_BUDGET // 8), nothing_from_note=NOTHING_FROM_NOTE)
+    if left:
+        gone.update(left_out=left, left_out_note=LEFT_OUT_NOTE)
     return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
             **gone, **_part_copies(files), **_damaged_copies(files), **_cut_copies(files), **_reused(files), **_zeros_copies(files), "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
