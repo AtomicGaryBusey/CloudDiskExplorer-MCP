@@ -30407,13 +30407,35 @@ async def _unread_jobs(jobs: Any = None, but: str | None = None) -> dict[str, An
             "unread_jobs_note": UNREAD_JOBS_NOTE, **gone}
 
 
+# cdexp's job list gives "rows": 0 and no reason, so a job that could not read its source was listed as one that found nothing. What this
+# server learned as it checked the job (its no_rows, its flags) is said there too: fixed words, never cdexp's text.
+ZERO_ROWS_NOTE = ("zero_rows, on a job of 0 rows: why its 0 rows are not \"nothing there\", as far as it was checked here: no_rows' word (not "
+                  "read, left out, unknown) and its flags' names. cdexp_job_status with its job_id says more. A job of 0 rows without it "
+                  "may not have been checked yet")
+
+
+def _zero_rows_said(job: Any) -> Any:
+    if not isinstance(job, dict):
+        return job
+    result, job_id = job.get("result"), str(job.get("id"))
+    rows = result.get("rows") if isinstance(result, dict) else None
+    if job.get("status") != "done" or rows != 0 or isinstance(rows, bool):
+        return job
+    word = _no_rows_seen.get(job_id)
+    said = [*([word] if word in NO_ROWS_NOTES else []),
+            *dict.fromkeys(flag["flag"] for flag in _flag_checked.get(job_id) or () if flag["flag"] != "nothing_read")]
+    return {**job, "zero_rows": said} if said else job
+
+
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
 async def cdexp_list_jobs() -> dict[str, Any]:
     """Every index build and analysis since the cdexp gui server started, oldest first. lost_jobs, first: those of an
     earlier cdexp gui, which exited with their results."""
     jobs, generation = await _job_list()
-    return {"_untrusted": UNTRUSTED, **_lost_jobs(generation), **await _unread_jobs(jobs), "jobs": [_job_out(job, generation) for job in jobs]}
+    listed = [_zero_rows_said(_job_out(job, generation)) for job in jobs]
+    return {"_untrusted": UNTRUSTED, **_lost_jobs(generation), **await _unread_jobs(jobs),
+            **({"zero_rows_note": ZERO_ROWS_NOTE} if any("zero_rows" in job for job in listed) else {}), "jobs": listed}
 
 
 @mcp.tool(annotations=LOCAL_READ)

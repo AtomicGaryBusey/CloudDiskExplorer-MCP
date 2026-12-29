@@ -6190,8 +6190,8 @@ export roots) brought up to date.
     0 rows. `_read_since` takes the flag off where a later finished run here that covers the job did read: it was checked, had no
     failed reads, and has rows, or 0 rows because "empty" or "left out". One not checked yet, or that says "not found", takes nothing off. A
     cancelled job of 0 rows stays in not_finished only. cdexp_system, which starts a packages job itself, says "not known" and no longer "marked
-    no install" for one that was not read. Tested with made job answers only: no pin has no_rows yet. Not done: cdexp_list_jobs
-    gives only "rows": 0, as cdexp's job list has no reason. A later run with rows can still have left one of several sources
+    no install" for one that was not read. Tested with made job answers only: no pin has no_rows yet. cdexp_list_jobs
+    gave only "rows": 0, as cdexp's job list has no reason (it has zero_rows since 2026-12-28). Not done: a later run with rows can still have left one of several sources
     unread: its own notes say so, and the flag of the earlier job is gone.
   - **Registry text that starts past U+00FF came garbled and cut, with no word (item 2).** dissect.regf's try_decode_sz takes such a text for Latin-1 up to
     its first 0 byte: "Иван Петров" gave nine characters, cut at the space. On a cdexp without registry-text-utf16, `_registry_text_checked` counts
@@ -7443,3 +7443,5 @@ export roots) brought up to date.
 - **A job that lists a journal lying partly on sectors never read says so first (2026-12-28, for cdexp 6503d784 on review-fixes, which made it after the entry above).** The sectors read as zeros, so as no record: a journal, logfile, ext-journal, ext-deleted or xfs-log job said nothing, and its 0 rows read as "nothing happened". cdexp says it in a note alone, without a field or a feature, so it is matched by its beginning.
   `journal_lost` ("some", or "not known" where cdexp cannot tell) leads the job's status and its results, and has a flag. Only the fixed word is given; the places stay in the summary's notes. Tests: tests/test_1228_journal_lost.py (14 mutants, all caught), on ext4 and XFS journals of Linux and on the change journal and $LogFile of an NTFS volume, in E01s whose sectors are listed as not read.
   check-times, recycle-bin and the change journal of ReFS say it since cdexp c7b57d85, and are taken in too (check-times tried on that NTFS volume; 2 more mutants, caught). recycle-bin's folder_was_empty then says "cannot be told", which is shown as it is. Not done, cdexp's: the journals of the other copies in check-times' history and also.
+- **cdexp_list_jobs says why a job of 0 rows is not "nothing there" (2026-12-28; the "Not done" of the no_rows entry of 2026-12-23).** The list is what an agent comes back to, and it gave such a job "rows": 0 as one that had looked and found nothing. `zero_rows` now names what this server learned when it checked the job: no_rows' word, then its flags' names (journal_lost, log_damaged, read_failures and the like), with one note for the list.
+  Nothing is read for it, so a job not checked yet has no word, and the note says so; cdexp_flagged still checks each. Fixed words alone. Tests: tests/test_1228_zero_rows.py (10 mutants, all caught).
