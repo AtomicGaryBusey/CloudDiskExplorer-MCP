@@ -1,0 +1,63 @@
+"""cdexp 6503d784: a journal that a job lists, lying partly on sectors the image's acquisition could not read, leads the job's status, its
+results and cdexp_flagged. Those sectors read as zeros, so as no record: the job's 0 rows read as "nothing happened"."""
+
+from __future__ import annotations
+
+import lzma
+import subprocess
+
+import pytest
+from conftest import CDEXP, CDEXP_SRC
+from test_1228_second_copy import _e01
+
+import clouddiskexplorer_mcp.server as srv
+
+SOME = (" was not read whole: of it, up to 512 of the bytes read for it lie on sectors the acquisition could not read, disk bytes 0-511. "
+        "What it recorded there is missing here, and nothing else says so")
+NOT_KNOWN = ": not known without reading it: the image has sectors its acquisition could not read, and whether this is read from them is not known"
+KINDS = {"journal": "the change journal", "logfile": "$LogFile", "ext-journal": "the journal", "ext-deleted": "the journal", "xfs-log": "the log"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("notes, lost", [([SOME], "some"), ([NOT_KNOWN], "not known"), ([NOT_KNOWN, SOME], "some")])
+async def test_it_leads_a_job_of_no_rows_and_is_flagged(call, monkeypatch, kind, notes, lost):
+    from test_r1104 import _generation, _job
+    from test_round25 import _done
+    summary = {"notes": ["another", *(KINDS[kind] + n for n in notes)]}
+    _job(monkeypatch, [], kind, [], summary=summary)
+    _generation(monkeypatch)
+    out = await srv._finished(_done(kind))
+    assert out["journal_lost"] == lost and list(out).index("journal_lost") < list(out).index("id")
+    assert out["journal_lost_note"] == srv.JOURNAL_LOST_NOTE == srv.FLAG_NOTES["journal_lost"]
+    assert {"flag": "journal_lost", "lost": lost} in srv._flags_of(out, summary)
+    assert {"journal_lost", "journal_lost_note"} <= set(srv.ROW_COUNTS_TOP)
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert page["journal_lost"] == lost and page["journal_lost_note"] == srv.JOURNAL_LOST_NOTE
+
+
+@pytest.mark.parametrize("kind, summary", [
+    ("timeline", {"notes": ["the journal" + SOME]}), ("journal", None), ("journal", {}), ("journal", {"notes": "the journal" + SOME}),
+    ("journal", {"notes": [None, "a file named the journal" + SOME, "the journal was read whole"]})])
+def test_nothing_is_said_of_a_journal_read_whole_or_of_another_kind(kind, summary):
+    assert srv._journal_lost(kind, summary) == {}
+    assert all(f["flag"] != "journal_lost" for f in srv._summary_flags(kind, summary))
+
+
+@pytest.mark.parametrize("name, kind, all_lost", [("xfs-cut", "xfs-log", True), ("xfs-cut", "xfs-log", False), ("ext4-cut", "ext-journal", True)])
+async def test_it_is_said_of_a_real_journal(call, cdexp_env, tmp_path, name, kind, all_lost):
+    if not (CDEXP_SRC / "tests" / "test_journals_listed_never_read.py").is_file():
+        pytest.skip("this cdexp says nothing of it")
+    raw = lzma.decompress((CDEXP_SRC / "tests" / "fixtures" / f"kernel-{name}.img.xz").read_bytes())
+    raw += bytes(-len(raw) % 32768)
+    lost = range(0, len(raw), 512) if all_lost else [len(raw) - 512]
+    (tmp_path / "x.E01").write_bytes(_e01(raw, list(lost)))
+    disk = f"lost-{name}-{all_lost}".lower()
+    subprocess.run([str(CDEXP), "add", disk, str(tmp_path / "x.E01")], env=cdexp_env, check=True, capture_output=True)
+    await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=60)
+    out = await call("cdexp_run_analysis", disk=disk, volume="0", kind=kind, wait_seconds=60)
+    job = out["job"]["id"]
+    assert out["job"]["status"] == "done"
+    page = await call("cdexp_job_results", job_id=job)
+    assert page.get("journal_lost") == ("some" if all_lost else None)
+    flagged = (await call("cdexp_flagged"))["flagged"]
+    assert any(f["flag"] == "journal_lost" and f["job_id"] == job for f in flagged) is all_lost

@@ -27871,7 +27871,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -28657,10 +28657,12 @@ def _count(value: Any) -> int | None:
 
 
 def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
-    """log_damaged, _kind_flags, then chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
+    """log_damaged, journal_lost, _kind_flags, then chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
     undecoded = _decode_failures(summary)
     damage = _log_damage(analysis, summary)
-    return ([{"flag": "log_damaged", **damage["log_damage"]}] if damage else []) + _kind_flags(analysis, summary) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
+    lost = _journal_lost(analysis, summary).get("journal_lost")
+    return ([{"flag": "log_damaged", **damage["log_damage"]}] if damage else []) + (
+        [{"flag": "journal_lost", "lost": lost}] if lost else []) + _kind_flags(analysis, summary) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
 
 
 def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
@@ -29240,7 +29242,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "typed_installs", "typed_installs_at_least", "typed_installs_left_out", "typed_installs_note",
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
-                  "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note")
+                  "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -32354,6 +32356,7 @@ async def cdexp_job_results(
         extra.update(again)
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
     extra.update(_log_damage(page.get("analysis"), summary))
+    extra.update(_journal_lost(page.get("analysis"), page.get("summary")))
     if not offset and not scan:
         extra.update(await _save_all(page.get("analysis"), total))
     summary, journal_files = _journal_files_cut(page.get("analysis"), summary, offset)
@@ -32772,6 +32775,23 @@ def _log_damage(analysis: Any, summary: Any) -> dict[str, Any]:
     shown = {k: damage[k] for k in LOG_DAMAGE_COUNTS if _count(damage.get(k))}
     shown |= {k: True for k in ("newest_missing", "not_read") if damage.get(k) is True}
     return {"log_damage": shown, "log_damage_note": LOG_DAMAGE_NOTE}
+
+
+# cdexp 6503d784 (a note alone, no field): the journal that a job lists lies on sectors that the image's acquisition could not read.
+# They read as zeros, so as no record; the job said nothing, and 0 rows read as "nothing happened". Matched by its beginning.
+JOURNAL_LOST_KINDS = ("journal", "logfile", "ext-journal", "ext-deleted", "xfs-log")
+_JOURNAL_LOST = re.compile(r"(?:the change journal|\$LogFile|the journal|the log)(?:(?P<some> was not read whole: of it, )|: not known without reading it: )")
+JOURNAL_LOST_NOTE = ("journal_lost: the journal or log that this analysis reads lies partly on sectors that the image's acquisition could "
+                     "not read (\"not known\": it may). What was recorded there is missing from this result: 0 rows, or no row for a file, is no sign that "
+                     "nothing happened. The summary's notes give the places. It shows no tampering by itself. Say in the report that the "
+                     "journal was not whole")
+FLAG_NOTES.update(journal_lost=JOURNAL_LOST_NOTE)
+
+
+def _journal_lost(analysis: Any, summary: Any) -> dict[str, Any]:
+    notes = summary.get("notes") if analysis in JOURNAL_LOST_KINDS and isinstance(summary, dict) else None
+    found = [m for n in (notes if isinstance(notes, list) else ()) if isinstance(n, str) and (m := _JOURNAL_LOST.match(n))]
+    return {"journal_lost": "some" if any(m["some"] for m in found) else "not known", "journal_lost_note": JOURNAL_LOST_NOTE} if found else {}
 
 
 # cdexp 01190ed1: systemd-journal's summary.journal_files describes up to 1,000 files, some 450 bytes each: the first page
