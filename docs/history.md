@@ -7422,3 +7422,9 @@ export roots) brought up to date.
   names that Linux lists after its next mount are not in the listing. Now journal_warning and the flag are given for Btrfs. The text says that no kind lists its log tree (the notes give the first names), and no replayed view is offered. That sentence quotes names from the volume, and a sentence with "is in place already: the files read as Linux
   would show them" is no warning: a file of that name would have taken the warning away, so for a log tree words after the beginning decide nothing. **With an older cdexp** an indexed Btrfs volume gets journal_unknown, and cdexp_volume_info does not settle it (no journal_clean field there is no answer for Btrfs): it had said nothing. There is no
   feature to tell the two apart. Tests: tests/test_1228_btrfs_log.py.
+- **A Btrfs file proved by its second copy is not said to be never read (cdexp 14fbbeaf; tests only, 2026-12-28).** Where a file's first copy lies on
+  sectors the acquisition could not read, cdexp now reads the second one, and says nothing was lost if its checksums prove it. This server passes that on as it is:
+  `tests/test_1228_second_copy.py` puts cdexp's two-copy image into an E01 with an error2 section. One copy lost: the file's own sha256,
+  `second_copy_read`, no `never_read`; both lost: `never_read` and `damage_passed`; a file without checksums: `never_read` either way; cdexp_stat, which reads
+  no contents: `bytes` null. Skipped on a cdexp without that image. A plain image file given a record of lost sectors (as cdexp's own tests make one) does not
+  serve here: cdexp's GUI reads a plain file with pread, past the record, so both copies lost came back unmarked. No real image is read that way.
