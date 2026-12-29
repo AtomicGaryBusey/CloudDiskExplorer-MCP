@@ -62,6 +62,7 @@ async def test_refs_is_refused_in_its_own_words(call, monkeypatch):
     assert srv.REFS_CHECK_REFUSED.format(left=8 * GIB, gib=8.0, when="57 minutes",
                                          pace="at 2.50 MB/s, a typical pace over a network") in said and not posts
     assert "at most" not in srv.REFS_CHECK_REFUSED and "or more where files share clusters" in said
+    assert "its coverage says how many bytes have a checksum, where this cdexp counts them" in said  # not every one does, on ReFS
     await call("cdexp_run_analysis", disk="pc", volume="1", kind=KIND, options=ALL, confirm_cost=cost_token(said))
     await call("cdexp_run_analysis", disk="pc", volume="1", kind=KIND)  # the structures alone
     assert [body for _, body in posts] == [ALL, {}]

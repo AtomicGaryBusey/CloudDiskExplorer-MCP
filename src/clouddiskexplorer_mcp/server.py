@@ -21085,8 +21085,8 @@ BTRFS_CHECK_SIZE_SLOW = ("not started: check-volume with integrity reads all dat
 BTRFS_CHECK_REFUSED = ("not started: check-volume with integrity reads all data that has a checksum, in every copy: at most the volume's "
                        "{left} bytes ({gib:.1f} GiB), for that about {when} {pace}. " + BTRFS_WITHOUT)
 # On ReFS it reads each file kept with checksums (an integrity stream), and clusters that files share once for each of them.
-REFS_WITHOUT = ("Without integrity it checks the volume's own structures alone, which is small; its coverage does not say how much data "
-                "has checksums. To check the data anyway")
+REFS_WITHOUT = ("Without integrity it checks the volume's own structures alone, which is small; its coverage says how many bytes have a "
+                "checksum, where this cdexp counts them. To check the data anyway")
 REFS_CHECK_SIZE_SLOW = ("not started: check-volume with integrity reads the data of every file that ReFS keeps checksums of, and this "
                         "volume's size could not be read within {seconds:g} s (a 1-byte read), so its source answers slowly just now: "
                         "the check could take hours. " + REFS_WITHOUT)
