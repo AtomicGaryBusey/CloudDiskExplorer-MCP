@@ -16,7 +16,8 @@ import clouddiskexplorer_mcp.server as srv
 SOME = (" was not read whole: of it, up to 512 of the bytes read for it lie on sectors the acquisition could not read, disk bytes 0-511. "
         "What it recorded there is missing here, and nothing else says so")
 NOT_KNOWN = ": not known without reading it: the image has sectors its acquisition could not read, and whether this is read from them is not known"
-KINDS = {"journal": "the change journal", "logfile": "$LogFile", "ext-journal": "the journal", "ext-deleted": "the journal", "xfs-log": "the log"}
+KINDS = {"journal": "the change journal", "logfile": "$LogFile", "ext-journal": "the journal", "ext-deleted": "the journal", "xfs-log": "the log",
+         "check-times": "the change journal", "recycle-bin": "$LogFile"}
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -67,6 +68,7 @@ async def test_it_is_said_of_a_real_journal(call, cdexp_env, tmp_path, name, kin
 async def test_it_is_said_of_the_journals_of_a_real_ntfs_volume(call, cdexp_env, tmp_path):
     if not (CDEXP_SRC / "tests" / "test_journals_listed_never_read.py").is_file():
         pytest.skip("this cdexp says nothing of it")
+    tests = CDEXP_SRC / "tests" / "test_journals_listed_never_read.py"
     packed = next((CDEXP_SRC / "tests" / "fixtures").glob("history.*.?z"))
     raw = (lzma if packed.suffix == ".xz" else gzip).decompress(packed.read_bytes())
     raw += bytes(-len(raw) % 32768)
@@ -76,7 +78,7 @@ async def test_it_is_said_of_the_journals_of_a_real_ntfs_volume(call, cdexp_env,
         subprocess.run([str(CDEXP), "add", disk, str(tmp_path / f"{name}.E01")], env=cdexp_env, check=True, capture_output=True)
         volume = next(v["label"] for v in (await call("cdexp_disk_info", disk=disk))["volumes"] if v["fs_type"] == "ntfs")
         await call("cdexp_index_volume", disk=disk, volume=volume, wait_seconds=60)
-        for kind in ("journal", "logfile"):
+        for kind in ("journal", "logfile", *(("check-times",) if "test_check_times_says_it" in tests.read_text(encoding="utf-8") else ())):
             out = await call("cdexp_run_analysis", disk=disk, volume=volume, kind=kind, wait_seconds=60)
             assert out["job"]["status"] == "done", kind
             page = await call("cdexp_job_results", job_id=out["job"]["id"])
