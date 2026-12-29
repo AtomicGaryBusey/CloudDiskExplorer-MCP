@@ -113,6 +113,7 @@ And in burns: over a change journal of which some lies on such sectors, 0 rows s
 Also known, cdexp's: on ext2, ext3 and ext4, a file whose inode reads as zeros (a bad sector copied as zeros) is listed as kind "other" with 0 bytes and no note, and a copy or hash of it is that of an empty file. HFS+ and JFFS2 have such cases too.
 
 Deployed on this Mac on 2026-12-28, 22:29 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
+Windows 11 x64 (laptop, live since 22:30:58 PST on 2026-12-28, reported by its session): both tags good; lock files unchanged; server_info gave the same pair, both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings); an exported file and 16 of 16 files of an NTFS-compressed image had the right SHA-256.
 
 ### mcp-stable-20261228c: 7735bca (named 2026-12-28, tag object 8609b761ff697c8e5d9b455f6e6733a5cf7177a3)
 
