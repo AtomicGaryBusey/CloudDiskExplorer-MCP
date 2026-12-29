@@ -81,6 +81,39 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261228d: 2ece25f (named 2026-12-28, tag object 74a8f8f8a5478187b4b82dfc7055da07984809e6)
+
+cdexp: `stable-20261228d` (adaf8bb3, tag object 784b5b56b99ba9a1702d1bffb69763a31d9bdf8b).
+
+Since mcp-stable-20261228c (each with its reasons and tests in docs/history.md):
+- **What an image's acquisition could not read is said first where it can hide something.** A list of files made partly from such sectors (`list_unread_warning`); a journal that lies partly on them, so that it cannot be told whether changes are missing (`journal_unsure`); a journal, logfile, ext-journal, ext-deleted, xfs-log, check-times or recycle-bin job whose journal was not read whole (`journal_lost`). Each has its flag. 0 rows there are no sign that nothing happened.
+- A Btrfs volume whose log tree was not replayed is warned of, as other file systems' journals are.
+- check-volume is offered on Btrfs. With integrity, on Btrfs or ReFS, over a network and over 4 GiB, it needs confirm_cost.
+- cdexp_carve's custody note is corrected (the known fault of the pair before), and carving asks no room for the whole disk.
+- A disk that a restart of cdexp closed: the error says how to open it again.
+- evtx's audit policy is given grouped by setting.
+
+| Platform | Tier | Result | Time |
+| --- | --- | --- | --- |
+| macOS (this Mac, a clean worktree at 2ece25f, cdexp pinned at adaf8bb3; one process, the tests' own order) | 1 | 12,405 passed, 0 failed, 88 skipped (exit 0) | 23 min 9 s, beside cdexp's own run |
+| Windows 11 x64 (Azure VM; one process, the tests' own order) | 1 | 12,368 passed, 0 failed, 0 errors, 125 skipped (exit 0; the same skips as the pair before) | 26 min 5 s |
+| Windows 11 ARM64 (RTX) | 2 | 12,397 passed, 0 failed, 96 skipped (exit 0; the same skips as the pair before) | 27 min 33 s |
+| Linux ARM64 (ZGX) | 2 | (pending) | |
+
+cdexp's own whole runs (tools/ci.py, reported by its session): on this Mac 9,806 passed, 0 failed, 0 errors, and the two test files that need unrar apart, 32 passed; validation 15 reports, all met or partly met, as for the pair before; GUI sweep 968 of 968; Pythons 3.11 to 3.14, 192 passed each; both installs passed. On Windows x64 (Azure VM, reported by that machine's session): 9,842 passed, 0 failed, 149 skipped.
+
+No dependency of either changed since the pair before.
+
+**Known faults of this pair** (corrected since, for the next one), two in check-times on NTFS, and in the pairs before too. A finding given as `inconsistent`, "written outside NTFS", can be an ordinary change of a time:
+- a `logfile` finding, where the volume has no change journal, or one that starts after the file was created ($LogFile does not have every such change). Compare the file's created time with the oldest record of kind journal before reporting one;
+- a usn, logfile or history finding, where some of the change journal lies on sectors that the image's acquisition could not read. The job has `journal_lost` for the volume's own journals; with `history` or `also`, another copy's are not named.
+
+And in burns: over a change journal of which some lies on such sectors, 0 rows say "not found" with no word that the journal was not read whole.
+
+Also known, cdexp's: on ext2, ext3 and ext4, a file whose inode reads as zeros (a bad sector copied as zeros) is listed as kind "other" with 0 bytes and no note, and a copy or hash of it is that of an empty file. HFS+ and JFFS2 have such cases too.
+
+Deployed on this Mac on 2026-12-28, 22:29 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
+
 ### mcp-stable-20261228c: 7735bca (named 2026-12-28, tag object 8609b761ff697c8e5d9b455f6e6733a5cf7177a3)
 
 cdexp: `stable-20261228c` (a60e0f94, tag object e166173790765c3894b85967baa4cde4f19a68df).
