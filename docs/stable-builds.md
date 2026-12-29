@@ -112,6 +112,8 @@ And in burns: over a change journal of which some lies on such sectors, 0 rows s
 
 Also known, cdexp's: on ext2, ext3 and ext4, a file whose inode reads as zeros (a bad sector copied as zeros) is listed as kind "other" with 0 bytes and no note, and a copy or hash of it is that of an empty file. HFS+ and JFFS2 have such cases too.
 
+Known since 2026-12-28, after the naming, cdexp's, **and in every named build before this one** (its session ran the same image through a60e0f94 and through 00305204 of 2026-10-12, the first commit of cdexp/apple.py, with the same result; not reproduced here), so a rollback does not help: on HFS+, where one node of the volume's attributes file is damaged, every file with an extended attribute that it held is listed, copied and hashed as an empty file. One zeroed sector did that to 65 of 65 files of a test image. The index's `problems` say "unreadable extended attributes of PATH", but not that the size is wrong, and name at most 50. Until the fix: where an HFS+ index has one such problem, do not report any file of 0 bytes on that volume as empty, named there or not, nor use its hash.
+
 Deployed on this Mac on 2026-12-28, 22:29 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 Windows 11 x64 (laptop, live since 22:30:58 PST on 2026-12-28, reported by its session): both tags good; lock files unchanged; server_info gave the same pair, both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings); an exported file and 16 of 16 files of an NTFS-compressed image had the right SHA-256.
 
