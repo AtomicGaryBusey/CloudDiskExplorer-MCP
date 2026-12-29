@@ -109,6 +109,8 @@ Also known, cdexp's (reported by its session): on FAT, a long name whose 8.3 ent
 
 Deployed on this Mac on 2026-12-29, 02:58 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 
+Deployed on Windows 11 x64 on 2026-12-29, 03:00:32 PST (11:00:32 UTC), as its session reports: both tags good, their objects and commits as given here; lock files unchanged; the old server stopped first; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings). An export through the new server gave the expected SHA-256, and 16 of 16 NTFS-compressed files their right sizes and hashes. The HFS+ fix was not tried on the install itself: its tests passed in the tier 1 runs.
+
 ### mcp-stable-20261228d: 2ece25f (named 2026-12-28, tag object 74a8f8f8a5478187b4b82dfc7055da07984809e6)
 
 cdexp: `stable-20261228d` (adaf8bb3, tag object 784b5b56b99ba9a1702d1bffb69763a31d9bdf8b).
