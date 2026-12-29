@@ -3564,6 +3564,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     volume's description gives an MBR partition type in hex with its usual meaning (cdexp 38da9a0+:
     type=0x83 (MBR: Linux), not type=131): what the table says should be there; fs_type says what was found."""
     data, _ = await client.get("disks", disk, params={"refresh": refresh} if refresh else None)
+    changed = _disk_changed_said(data)
+    data = {**changed, **{k: v for k, v in data.items() if k != "source_changed"}}
     if "description" in data:
         data["description"] = _source(disk, data["description"])
     image = data.get("image") if isinstance(data.get("image"), str) else ""  # as cdexp gives it, no name hidden yet
@@ -11468,13 +11470,13 @@ NO_FILE_NOTE = ("kind other: this entry is no regular file (a device, a pipe, a 
 
 
 def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: str = "paths",
-           timed_out: float | None = None) -> dict[str, Any]:
+           timed_out: float | None = None, lead: dict[str, Any] | None = None) -> dict[str, Any]:
     """A batch tool's result within the page budget: items given back from the end until it fits.
     `next_index` is where to resume in `paths`; the left-over paths themselves are listed when they fit. timed_out:
     the call's max_seconds (that many seconds) ended it (backlog item 48), stopped max_seconds."""
     while True:
         rest = paths[len(items):]
-        result: dict[str, Any] = {"_untrusted": UNTRUSTED, "items": items, "next_index": len(items) if rest else None,
+        result: dict[str, Any] = {"_untrusted": UNTRUSTED, **(lead or {}), "items": items, "next_index": len(items) if rest else None,
                                   left_key: rest}
         if any("recovery" in item for item in items):
             result["recovery_note"] = RECOVERY_NOTE  # once, for every item with one
@@ -14321,7 +14323,7 @@ async def cdexp_hash_files(
         except ToolError as exc:
             item = {"path": path, "error": str(exc)}
         items.append(item)
-    return _batch(items, paths, "not_hashed", timed_out=max_seconds if timed_out else None)
+    return _batch(items, paths, "not_hashed", timed_out=max_seconds if timed_out else None, lead=await _disk_changed(disk))
 
 
 # -- raw ranges: hashed, or exported as one file -----------------------------------------------
@@ -14630,7 +14632,7 @@ async def cdexp_hash_range(
     watch = _Watch(disk)  # backlog item 41: whether a read waited out an outage, though the hash came
     got = await _hash_one(disk, volume, start, length, runs_given, max_seconds, watch)
     unread = await _range_unread(disk, volume, runs_given or [(start, length)])  # backlog items 65 and 73
-    return {"disk": disk, "volume": volume or None, **got, **unread, **watch.waited()}
+    return {**await _disk_changed(disk), "disk": disk, "volume": volume or None, **got, **unread, **watch.waited()}
 
 
 async def _hash_one(disk: str, volume: str, start: int | None, length: int | None,
@@ -14804,7 +14806,11 @@ async def cdexp_hash_ranges(
             results.pop()
             stopped = "page_budget"
             break
-    return result()
+    lead = await _disk_changed(disk)
+    while lead and _sent_bytes({**lead, **result()}) > RANGES_ROOM:  # its room only where it is said
+        results.pop()
+        stopped = stopped or "page_budget"
+    return {"_untrusted": UNTRUSTED, **lead, **result()}
 
 
 RANGES_ZEROS_NOTE = RANGE_ZEROS_NOTE.replace("data_is only_zeros: every byte of this range is zero, so its hash is",
@@ -24289,6 +24295,7 @@ async def cdexp_export_range(
     destination = target / file_name
     progress = {"bytes": 0, "written": 0}
     status, error, created, ended = "failed", "", False, False
+    changed: dict[str, Any] = {}
     watch = _Watch(disk)  # backlog item 41: whether a read waited out an outage, though the export finished
 
     def opened(fd: int) -> None:  # the file was made, but the caller was cancelled before it got the descriptor
@@ -24303,7 +24310,7 @@ async def cdexp_export_range(
         try:
             await _to_end(export.append, sinks, [{
                 "record": "end", "status": status, "error": error or None, "bytes_written": progress["written"],
-                "destination": str(destination) if created else None, "ended_at": _utc_now()}])
+                "destination": str(destination) if created else None, **({"source_changed": True} if changed else {}), "ended_at": _utc_now()}])
             return ""
         except OSError as exc:
             return _os_error(exc)
@@ -24334,17 +24341,18 @@ async def cdexp_export_range(
         except OSError as exc:
             verified, check = False, {"verified": False, "error": f"cannot read the written file ({_os_error(exc)})"}
         short = {} if runs_given else _short(volume, size, start, total, got["bytes"])
+        changed = await _disk_changed(disk)
         await _to_end(export.append, sinks, [{
             "record": "file", "exported_at": _utc_now(), "file_name": file_name,
             "source": {"disk": disk, "disk_source": about["disk_source"], "volume": volume or None, **where,
                        "size": size},
             "destination": str(destination), "bytes": got["bytes"],
-            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256", "sha384")}, "check": check, **short, **noted,
+            "hashes": {k: got[k] for k in ("md5", "sha1", "sha256", "sha384")}, "check": check, **short, **noted, **({"source_changed": True} if changed else {}),
             **({"data_is": got["data_is"]} if "data_is" in got else {}),  # only zeros: the hashes identify nothing
             # Backlog item 13: the download was cut off and read on from the first byte not received, this many times.
             **({"read_retries": got["read_retries"]} if got.get("read_retries") else {})}])
         status = "done" if verified else "not_verified"
-        result = {"status": status, "folder": str(target), "file": str(destination), **where, **got,
+        result = {**changed, "status": status, "folder": str(target), "file": str(destination), **where, **got,
                   "check": check, **short, **noted, "provenance_logs": [str(p) for p in logs], **watch.waited(),
                   **_cloud_note(base)}
         if unlogged := await end_record():
@@ -24359,6 +24367,7 @@ async def cdexp_export_range(
                  else f"{type(exc).__name__} while exporting the range")
         kept = (f"; {progress['written']} bytes were written to {destination}, which is left in place, incomplete"
                 if created else "")
+        changed = changed or await _disk_changed(disk)
         unlogged = await end_record()
         said = (f"The end record could not be written to every log ({unlogged}): the logs may show no end"
                 if unlogged else "The provenance log's end record says so")
@@ -24517,7 +24526,7 @@ async def _save_csv(base: Path, folder: str, name: str, default: str, disk: str,
         try:
             await _to_end(export.append, sinks, [{
                 "record": "end", "status": status, "error": error or None, "bytes_written": progress["written"],
-                "destination": str(destination) if created else None, "ended_at": _utc_now()}])
+                "destination": str(destination) if created else None, **({"source_changed": True} if noted.get("source_changed") else {}), "ended_at": _utc_now()}])
             return ""
         except OSError as exc:
             return _os_error(exc)
@@ -24710,6 +24719,7 @@ async def cdexp_export_find(
     rows, columns = _find_rows(rows, _typed_fields(asked.fields) if asked.types or asked.type_mismatch else asked.fields)
     notes = {k: v for k, v in answer.items() if k not in ("_untrusted", "matched", "incomplete") and isinstance(v, (str, int, bool, type(None)))}
     noted = {"search_notes": notes} if notes else {}
+    noted = {**await _disk_changed(disk), **noted}
     return await _save_csv(base, folder, name, "find", disk, volume, purpose, began, max_seconds, kind="find",
                            what={"disk": disk, "volume": volume, "search": given, "rows": len(rows)}, rows=len(rows), noted=noted,
                            said={"columns": columns, **({"ignored": ignored, "ignored_note": FIND_SAVE_IGNORED} if ignored else {})},
@@ -26371,6 +26381,31 @@ def _source_changed(job_id: Any, summary: Any = None) -> dict[str, Any]:
     """Of a job, as cdexp said when it ended; of its results, by their summary (feature result-source-changed) or where the job was seen."""
     said = _source_moved.get(str(job_id)) or isinstance(summary, dict) and summary.get("source_changed") is True
     return {"source_changed": True, "source_changed_note": SOURCE_CHANGED_NOTE} if said else {}
+
+
+# cdexp 245a6e63: whether the source of an open disk was seen to change, asked of the disk itself, for what no job of cdexp's does. false
+# and null (not known) are not said: of a remote file, false only means that no read has found another version.
+DISK_CHANGED_FEATURE = "disk-source-changed"
+DISK_CHANGED_NOTE = ("source_changed: the disk's source changed after cdexp opened it, so what is read of it can be of two versions. Say so "
+                     "in a report. For the examiner: find what wrote to it, compare its hash with the one taken at acquisition, and "
+                     "examine a copy that nothing writes to")
+
+
+async def _disk_changed(disk: str) -> dict[str, Any]:
+    """source_changed and its note for a call that has read `disk` without a job: asked after the read, so that it covers it."""
+    try:
+        if not await _declared(DISK_CHANGED_FEATURE):
+            return {}
+        answer, _ = await client.get("disks", disk, "source")
+        return _disk_changed_said(answer)
+    except Exception:  # noqa: BLE001 - a note is never the reason a call fails
+        return {}
+
+
+def _disk_changed_said(answer: dict[str, Any]) -> dict[str, Any]:
+    if answer.get("source_changed") is not True:
+        return {}
+    return {"source_changed": True, "source_changed_note": DISK_CHANGED_NOTE}
 
 
 READ_FAILURES_TOP = ("source_failures", "source_failures_note", "read_failures", "read_failures_note", "errors_unexpected",

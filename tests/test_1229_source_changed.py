@@ -155,3 +155,110 @@ async def test_an_export_from_a_changed_image_says_so_in_its_log_and_first(call,
         assert out["job"]["status"] == "done" and out["export"]["files"] == 1, out
         assert (list(out)[1:3] == list(LEAD)) is moved and ("source_changed" in out) is moved
         assert _end(export_root / folder).get("source_changed") is (True if moved else None)
+
+
+# -- what runs no job (cdexp 245a6e63, feature disk-source-changed): asked of the disk itself -----------------------------
+
+DISK_LEAD = {"source_changed": True, "source_changed_note": srv.DISK_CHANGED_NOTE}
+
+
+@pytest.mark.parametrize("answer, said", [({"source_changed": True}, True), ({"source_changed": False}, False), ({"source_changed": None}, False),
+                                          ({"source_changed": 1}, False), ({}, False), ([], False), (None, False), (RuntimeError("gone"), False)])
+async def test_only_a_change_that_was_seen_is_said_of_a_disk(monkeypatch, answer, said):
+    asked = []
+
+    async def get(*segments, params=None):
+        asked.append(segments)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, {}
+
+    async def declared(feature):
+        return feature == srv.DISK_CHANGED_FEATURE and has
+    monkeypatch.setattr(srv, "_declared", declared)
+    monkeypatch.setattr(srv.client, "get", get)
+    has = False
+    assert await srv._disk_changed("d") == {} and not asked  # an older cdexp is not asked
+    has = True
+    assert await srv._disk_changed("d") == (DISK_LEAD if said else {}) and asked == [("disks", "d", "source")]
+
+
+@pytest.mark.parametrize("moved, fits", [(False, 100), (True, 99)])
+async def test_a_full_page_of_hashes_gives_an_item_back_for_the_note(call, monkeypatch, moved, fits):
+    async def changed(_disk):
+        return DISK_LEAD if moved else {}
+    monkeypatch.setattr(srv, "_disk_changed", changed)
+    size = (await call("cdexp_hash_range", disk="floppy", offset=0, length=1))["size"]
+    out = await call("cdexp_hash_ranges", disk="floppy", items=[{"offset": size - 100 + n, "length": 1, "label": "x" * 64} for n in range(100)])
+    assert (len(out["items"]), out["next_index"], out["not_hashed"]) == ((100, None, []) if fits == 100 else (fits, fits, [fits]))
+    assert srv._sent_bytes(out) <= srv.RANGES_ROOM and (out.get("stopped") == "page_budget") is moved and ("source_changed" in out) is moved
+
+
+@pytest.mark.parametrize("moved", [True, False])
+async def test_what_ended_a_page_of_hashes_is_still_said_beside_the_note(call, monkeypatch, moved):
+    async def changed(_disk):
+        return DISK_LEAD if moved else {}
+    monkeypatch.setattr(srv, "_disk_changed", changed)
+    asked = []
+
+    async def one(*_a, **_k):
+        asked.append(1)
+        if len(asked) == 100:
+            raise srv.CdexpApiError(500, next(iter(srv.FATAL)), "gone " * 400)
+        return {"offset": 1474460, "length": 1, "bytes": 1, "md5": "0" * 32, "sha1": "0" * 40, "sha256": "0" * 64}
+    monkeypatch.setattr(srv, "_hash_one", one)
+    out = await call("cdexp_hash_ranges", disk="floppy", items=[{"offset": n, "length": 1, "label": "x" * 64} for n in range(100)])
+    assert out["stopped"] == "error" and ("source_changed" in out) is moved and out["next_index"] == len(out["items"])
+    assert (len(out["items"]) < 99) is moved  # without the note, nothing that was hashed is taken off
+
+
+def test_a_batch_counts_its_lead_in_the_page():
+    items = [{"path": f"/{n}", "bytes": 1, "sha256": "0" * 64} for n in range(2000)]
+    out = srv._batch(items, [i["path"] for i in items], "not_hashed", lead=DISK_LEAD)
+    assert list(out)[1:3] == list(LEAD) and 0 < len(out["items"]) < 2000 and srv._sent_bytes(out) <= srv.PAGE_BUDGET
+
+
+async def test_every_call_that_reads_without_a_job_says_it(call, cdexp_env, tmp_path, export_root):  # noqa: F811
+    if srv.DISK_CHANGED_FEATURE not in (await srv._features() or []):
+        pytest.skip("this cdexp does not say whether an open disk's source changed")
+    image = tmp_path / "nojob.img"
+    image.write_bytes(gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "floppy-1440.img.gz").read_bytes()))
+    subprocess.run([str(CDEXP), "add", "nojob", str(image)], env=cdexp_env, check=True, capture_output=True)
+    on = {"disk": "nojob", "volume": "0"}
+    await call("cdexp_index_volume", **on, wait_seconds=60)
+    found = (await call("cdexp_find", **on, pattern="*.*", limit=100))["entries"]
+    name = next(e["path"] for e in found if e.get("size") and not e.get("deleted") and not e.get("is_dir"))
+    for moved in (False, True):
+        if moved:
+            when = image.stat().st_mtime + 5
+            os.utime(image, (when, when))
+        outs = {
+            "info": await call("cdexp_disk_info", disk="nojob"),
+            "files": await call("cdexp_hash_files", **on, paths=[name]),
+            "range": await call("cdexp_hash_range", **on, offset=0, length=512),
+            "ranges": await call("cdexp_hash_ranges", **on, items=[{"offset": 0, "length": 512}]),
+            "export": await call("cdexp_export_range", **on, offset=0, length=512, purpose="a test", folder=f"range-{moved}"),
+            "find": await call("cdexp_export_find", **on, search={"pattern": "*.*"}, purpose="a test", folder=f"find-{moved}")}
+        for which, out in outs.items():
+            assert ({k: v for k, v in out.items() if k in LEAD} == DISK_LEAD) is moved, (which, out)
+            assert ("source_changed" in out) is moved, which
+            assert not moved or [k for k in out if k not in ("_untrusted", "status")][:2] == list(LEAD), (which, list(out))
+        for folder in (f"range-{moved}", f"find-{moved}"):
+            records = [json.loads(line) for line in (export_root / folder / export.LOG_NAME).read_text().splitlines()]
+            assert [r["record"] for r in records] == ["export", "file", "end"]
+            assert [r.get("source_changed") for r in records[1:]] == [True if moved else None] * 2, folder
+            assert "source_changed_note" not in records[-1]
+
+
+async def test_a_range_export_that_failed_says_it_in_its_end_record(call, monkeypatch, export_root):  # noqa: F811
+    async def changed(_disk):
+        return DISK_LEAD
+
+    async def fails(*_a, **_k):
+        raise srv.ToolError("the read failed")
+    monkeypatch.setattr(srv, "_disk_changed", changed)
+    monkeypatch.setattr(srv, "_read_range", fails)
+    with pytest.raises(Exception, match="the read failed"):
+        await call("cdexp_export_range", disk="floppy", offset=0, length=512, purpose="a test", folder="failed")
+    end = _end(export_root / "failed")
+    assert end["status"] == "failed" and end["source_changed"] is True
