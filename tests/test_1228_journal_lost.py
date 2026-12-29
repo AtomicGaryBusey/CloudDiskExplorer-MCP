@@ -19,7 +19,7 @@ SOME = (" was not read whole: of it, up to 512 of the bytes read for it lie on s
         "What it recorded there is missing here, and nothing else says so")
 NOT_KNOWN = ": not known without reading it: the image has sectors its acquisition could not read, and whether this is read from them is not known"
 KINDS = {"journal": "the change journal", "logfile": "$LogFile", "ext-journal": "the journal", "ext-deleted": "the journal", "xfs-log": "the log",
-         "check-times": "the change journal", "recycle-bin": "$LogFile"}
+         "check-times": "the change journal", "recycle-bin": "$LogFile", "burns": "the change journal"}
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -99,9 +99,11 @@ async def test_it_is_said_of_the_journals_of_a_real_ntfs_volume(call, cdexp_env,
         subprocess.run([str(CDEXP), "add", disk, str(tmp_path / f"{name}.E01")], env=cdexp_env, check=True, capture_output=True)
         volume = next(v["label"] for v in (await call("cdexp_disk_info", disk=disk))["volumes"] if v["fs_type"] == "ntfs")
         await call("cdexp_index_volume", disk=disk, volume=volume, wait_seconds=60)
-        for kind in ("journal", "logfile", *(("check-times",) if "test_check_times_says_it" in tests.read_text(encoding="utf-8") else ())):
+        for kind in ("journal", "logfile", *(("check-times",) if "test_check_times_says_it" in tests.read_text(encoding="utf-8") else ()),
+                     *(("burns",) if "def test_burns_does" in tests.read_text(encoding="utf-8") else ())):
             out = await call("cdexp_run_analysis", disk=disk, volume=volume, kind=kind, wait_seconds=60)
             assert out["job"]["status"] == "done", kind
             page = await call("cdexp_job_results", job_id=out["job"]["id"])
+            assert kind != "burns" or (page["total"] == 0 and page.get("no_rows") == ("not read" if name == "all" else None))
             assert page.get("journal_lost") == ("some" if name == "all" else None), kind
             assert any(n.startswith(KINDS[kind] + " was not read whole: ") for n in page["summary"]["notes"]) is (name == "all"), kind

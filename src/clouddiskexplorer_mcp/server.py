@@ -32807,7 +32807,7 @@ def _log_damage(analysis: Any, summary: Any) -> dict[str, Any]:
 
 # cdexp 6503d784 (c7b57d85: check-times, recycle-bin, ReFS; a note alone, no field): a journal that a job reads lies on sectors that the image's acquisition could not read.
 # They read as zeros, so as no record; the job said nothing, and 0 rows read as "nothing happened". Matched by its beginning.
-JOURNAL_LOST_KINDS = ("journal", "logfile", "ext-journal", "ext-deleted", "xfs-log", "check-times", "recycle-bin")
+JOURNAL_LOST_KINDS = ("journal", "logfile", "ext-journal", "ext-deleted", "xfs-log", "check-times", "recycle-bin", "burns")  # burns: da1fcc66
 # With history or also, check-times says it of another copy's too, by its label (cdexp 1b7eac5b): "the change journal of 0@vss1 was not ...".
 _JOURNAL_LOST = re.compile(r"(?:(?:the change journal|the \$LogFile) of .{1,300}?|the change journal|\$LogFile|the journal|the log)(?:(?P<some> was not read whole: of it, )|: not known without reading it: )")
 JOURNAL_LOST_NOTE = ("journal_lost: the journal or log that this analysis reads lies partly on sectors that the image's acquisition could "
