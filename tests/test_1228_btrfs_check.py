@@ -47,34 +47,54 @@ async def test_all_data_of_a_large_volume_over_a_network_is_refused_until_confir
 
 
 @pytest.mark.parametrize("description, volumes", [(LOCAL, _volume(64 * GIB)), (REMOTE, _volume(srv.COST_LARGE)),
-                                                  (REMOTE, _volume(fs_type="refs"))])
+                                                  (REMOTE, _volume(fs_type="ntfs"))])
 async def test_what_is_not_refused(monkeypatch, description, volumes):
     _cdexp(monkeypatch, description, volumes=volumes, features=(FEATURE,))
     assert await srv._too_costly("pc", "1", KIND, ALL) is None
 
 
-async def test_a_size_not_known_is_refused_in_its_own_words(monkeypatch):
+async def test_refs_is_refused_in_its_own_words(call, monkeypatch):
+    """ReFS reads each file kept with checksums, clusters that files share once for each: the volume's size is no bound there."""
+    _, posts = _cdexp(monkeypatch, REMOTE, volumes=_volume(fs_type="refs"))
+    with pytest.raises(ToolFailed) as refused:
+        await call("cdexp_run_analysis", disk="pc", volume="1", kind=KIND, options=ALL)
+    said = str(refused.value)
+    assert srv.REFS_CHECK_REFUSED.format(left=8 * GIB, gib=8.0, when="57 minutes",
+                                         pace="at 2.50 MB/s, a typical pace over a network") in said and not posts
+    assert "at most" not in srv.REFS_CHECK_REFUSED and "or more where files share clusters" in said
+    await call("cdexp_run_analysis", disk="pc", volume="1", kind=KIND, options=ALL, confirm_cost=cost_token(said))
+    await call("cdexp_run_analysis", disk="pc", volume="1", kind=KIND)  # the structures alone
+    assert [body for _, body in posts] == [ALL, {}]
+    for description, size in ((LOCAL, 64 * GIB), (REMOTE, srv.COST_LARGE)):
+        _cdexp(monkeypatch, description, volumes=_volume(size, "refs"))
+        assert await srv._too_costly("pc", "1", KIND, ALL) is None
+
+
+@pytest.mark.parametrize("fs_type, slow_words", [("btrfs", srv.BTRFS_CHECK_SIZE_SLOW), ("refs", srv.REFS_CHECK_SIZE_SLOW)])
+async def test_a_size_not_known_is_refused_in_its_own_words(monkeypatch, fs_type, slow_words):
     async def waits(_disk):
         return waiting
 
     async def slow(*_args):
         raise srv.PreStreamTimeout("slow")
 
-    async def btrfs(*_args):
-        return "btrfs"
+    async def known(*_args):
+        return fs_type
 
     _cdexp(monkeypatch, REMOTE, volumes=[], features=(FEATURE,), bytes_size=CdexpApiError(404, "no_volume", "none"))
     monkeypatch.setattr(srv, "_source_waits", waits)
-    monkeypatch.setattr(srv, "_fs_type", btrfs)
+    monkeypatch.setattr(srv, "_fs_type", known)
     waiting = True
     assert await srv._too_costly("pc", "at:4096", KIND, ALL) == srv.COST_WAITING[KIND]
     waiting = False
     monkeypatch.setattr(srv, "_range_size", slow)
-    assert await srv._too_costly("pc", "at:4096", KIND, ALL) == srv.BTRFS_CHECK_SIZE_SLOW.format(seconds=srv.RANGE_SIZE_ESTIMATE_SECONDS)
+    assert await srv._too_costly("pc", "at:4096", KIND, ALL) == slow_words.format(seconds=srv.RANGE_SIZE_ESTIMATE_SECONDS)
 
 
 async def test_the_help_and_the_readme(call):
-    more = (await call("cdexp_analysis_help", kind=KIND))["more"]
+    told = await call("cdexp_analysis_help", kind=KIND)
+    assert "a volume over 4 GiB is refused until confirmed; Btrfs: in more" in json.dumps({k: v for k, v in told.items() if k != "more"})
+    more = told["more"]
     for words in ("cdexp baf7121e+", "refused until confirmed", "superblock", "tree-block", "pointer", "data (", "unread", "limit",
                   "not \"sound\"", "files without checksums", "does not show that nothing was edited"):
         assert words in more, words

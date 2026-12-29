@@ -19192,7 +19192,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'check-volume (NTFS, ReFS): $MFTMirr against $MFT, boot sector against its backup, bad clusters, clusters '
         'marked used that no file owns, $Reparse and $ObjId against the files. ram_slack: bool (default false; also '
         "check every file's RAM slack, which Windows zeroes: reads one sector per file); integrity: bool (ReFS: check "
-        "every integrity stream's checksums; Btrfs: in more). On FAT12, FAT16 and FAT32 (feature check-volume-fat, cdexp 691f1ce+; "
+        "every integrity stream's checksums, which reads those files' data: over a network, a volume over 4 GiB is refused until confirmed; Btrfs: in more). On FAT12, FAT16 and FAT32 (feature check-volume-fat, cdexp 691f1ce+; "
         "no options, repairs nothing): fat-copies (a FAT unlike the first), boot (FAT32's backup boot sector), fsinfo "
         "(its free count against the FAT's), dirty (the clean-shutdown and hard-error bits), bad (clusters marked "
         "bad), chain (a live file's or folder's chain that loops, runs into a free or bad cluster, or is shorter or "
@@ -21006,15 +21006,27 @@ BTRFS_CHECK_SIZE_SLOW = ("not started: check-volume with integrity reads all dat
                          "hours. " + BTRFS_WITHOUT)
 BTRFS_CHECK_REFUSED = ("not started: check-volume with integrity reads all data that has a checksum, in every copy: at most the volume's "
                        "{left} bytes ({gib:.1f} GiB), for that about {when} {pace}. " + BTRFS_WITHOUT)
+# On ReFS it reads each file kept with checksums (an integrity stream), and clusters that files share once for each of them.
+REFS_WITHOUT = ("Without integrity it checks the volume's own structures alone, which is small; its coverage does not say how much data "
+                "has checksums. To check the data anyway")
+REFS_CHECK_SIZE_SLOW = ("not started: check-volume with integrity reads the data of every file that ReFS keeps checksums of, and this "
+                        "volume's size could not be read within {seconds:g} s (a 1-byte read), so its source answers slowly just now: "
+                        "the check could take hours. " + REFS_WITHOUT)
+REFS_CHECK_REFUSED = ("not started: check-volume with integrity reads the data of every file that ReFS keeps checksums of: from nothing, "
+                      "where no file has them, to the volume's {left} bytes ({gib:.1f} GiB), for that about {when} {pace}, or more where files "
+                      "share clusters. " + REFS_WITHOUT)
 WHOLE_READ_REFUSED = {"nonzero-map": (NONZERO_SIZE_SLOW, NONZERO_REFUSED), "mft-search": (MFT_SEARCH_SIZE_SLOW, MFT_SEARCH_REFUSED),
                       "check-volume": (BTRFS_CHECK_SIZE_SLOW, BTRFS_CHECK_REFUSED)}
+CHECK_VOLUME_REFUSED = {"btrfs": WHOLE_READ_REFUSED["check-volume"], "refs": (REFS_CHECK_SIZE_SLOW, REFS_CHECK_REFUSED)}
 
 
-async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any], kind: str = "nonzero-map") -> str | None:
-    """The refusal of nonzero-map (or mft-search, or check-volume with integrity on Btrfs, which have no start) over more than COST_LARGE (from start to the volume's end) on a source not known to
+async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any], kind: str = "nonzero-map",
+                           words: tuple[str, str] | None = None) -> str | None:
+    """The refusal of nonzero-map (or mft-search, or check-volume with integrity, which have no start; words: its two texts) over more than COST_LARGE (from start to the volume's end) on a source not known to
     be local; None otherwise, or when the volume's size is not known (and cdexp is not waiting out an outage)."""
     if await _disk_place(disk) == "local":
         return None
+    size_slow, refused = words or WHOLE_READ_REFUSED[kind]
     size = await _volume_extent(disk, volume)
     if size is None:
         if await _source_waits(disk):
@@ -21024,7 +21036,7 @@ async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any], kind
         except PreStreamTimeout:
             # Review of the 2026-11-12 backlog work: a source too slow to give one byte in time is the case the gate
             # is for; it is refused, never started as "size not known".
-            return WHOLE_READ_REFUSED[kind][0].format(seconds=RANGE_SIZE_ESTIMATE_SECONDS)
+            return size_slow.format(seconds=RANGE_SIZE_ESTIMATE_SECONDS)
         except (CdexpApiError, CdexpStartError, ToolError):
             return None
     start = _nonzero_number(options.get("start")) or 0
@@ -21038,7 +21050,7 @@ async def _nonzero_refusal(disk: str, volume: str, options: dict[str, Any], kind
     pace = (f"at {rate / 1e6:.2f} MB/s, the pace an earlier {'mft-search' if own else 'nonzero-map'} job here read this volume at" if mapped
             else f"at {rate / 1e6:.2f} MB/s, the pace measured on this volume by an earlier raw search here" if measured
             else f"at {rate / 1e6:.2f} MB/s, a typical pace over a network")
-    return WHOLE_READ_REFUSED[kind][1].format(left=left, gib=left / (1 << 30), when=_minutes(left / rate / 60), pace=pace)
+    return refused.format(left=left, gib=left / (1 << 30), when=_minutes(left / rate / 60), pace=pace)
 
 
 # Backlog item 53 (cdexp 167368b, feature nonzero-live): nonzero-map's live. It needs the volume's index (cdexp
@@ -22345,8 +22357,9 @@ async def _too_costly(disk: str, volume: str | None, kind: str, options: dict[st
         return await _nonzero_refusal(disk, volume, options)
     if kind == "mft-search" and volume:
         return await _nonzero_refusal(disk, volume, {}, kind)
-    if kind == "check-volume" and volume and options.get("integrity") is True and await _fs_type(disk, volume) == "btrfs":
-        return await _nonzero_refusal(disk, volume, {}, kind)
+    if kind == "check-volume" and volume and options.get("integrity") is True:
+        words = CHECK_VOLUME_REFUSED.get(await _fs_type(disk, volume) or "")
+        return await _nonzero_refusal(disk, volume, {}, kind, words) if words else None
     whole_prefetch = kind == "prefetch" and _no_path(options.get("path")) and not options.get("name") \
         and options.get("list") is not True  # backlog item 68: a list reads no file
     wide_content = kind == "doc-meta" and options.get("by_content") is True and _exif_wide(options.get("path"))
@@ -22814,7 +22827,7 @@ async def cdexp_run_analysis(
     confirm_cost: Annotated[CostConfirm, Field(description=(
         "A whole journal (none of under, since, until, name, ref, closes_only), exif with no path or over "
         "the root, /Users or one user's folder, or prefetch of a Prefetch folder of over 150 files with no name or "
-        "path, on a volume over 4 GiB, and check-image of a disk (or nonzero-map from start, mft-search, check-volume with integrity on Btrfs) over 4 GiB read over a network, is refused as too "
+        "path, on a volume over 4 GiB, and check-image of a disk (or nonzero-map from start, mft-search, check-volume with integrity on Btrfs or ReFS) over 4 GiB read over a network, is refused as too "
         "slow with a confirm_cost_token: pass that token here to start it with the same options (true is not "
         "enough). Narrowing is quicker. On a cdexp without parse-thread-safe, any analysis while another job runs "
         "is refused the same way"))] = False,
