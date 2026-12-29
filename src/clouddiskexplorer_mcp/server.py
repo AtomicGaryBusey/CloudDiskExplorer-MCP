@@ -2016,6 +2016,12 @@ FIND_NOT_READ_NONE = ("cdexp says a folder its index build could not read, or re
                       "absence from the volume. Rebuild the index with cdexp_index_volume rebuild: true before taking "
                       "it as one"
                       + REBUILD_AGAIN)
+# 2026-12-29: cdexp's note ends so where all of those folders are damaged (index.try_again), and the two above then said to build the
+# index again, against it. Taken at the note's end alone: folders' names, from the evidence, stand before it.
+_DAMAGED_SAID = re.compile(r"; indexing again would not bring (?:it|them) back: (?:it is|they are) damaged or overwritten on the disk\Z")
+_DAMAGED_END = " Building the index again changes nothing: they are damaged on the volume. Report that they could not be read"
+FIND_DAMAGED_NOTE = FIND_NOT_READ_NOTE.partition(" Rebuild the index")[0] + _DAMAGED_END
+FIND_DAMAGED_NONE = FIND_NOT_READ_NONE.partition(" Rebuild the index")[0] + _DAMAGED_END
 UNDER_UNREAD_NOTE = ("cdexp says this folder lies in a folder its index build could not read (unread): it is missing "
                      "from the index, not known to be absent from the volume, so nothing was searched; rebuild the "
                      "index with cdexp_index_volume rebuild: true"
@@ -9305,7 +9311,9 @@ async def _find(*,
     elif result.get("not_read"):
         # "nothing in it matches" would be wrong: the folder, one above it, or (backlog item 40, cdexp 4fbf780,
         # find-unread-anywhere) one below it or anywhere on the volume, was not read
-        result["not_read_note"] = FIND_NOT_READ_NOTE if rows else FIND_NOT_READ_NONE
+        damaged = _DAMAGED_SAID.search(unquote(cdexp_notes.get("note") or ""))
+        result["not_read_note"] = ((FIND_DAMAGED_NOTE if rows else FIND_DAMAGED_NONE) if damaged else
+                                   FIND_NOT_READ_NOTE if rows else FIND_NOT_READ_NONE)
     elif not rows and not _same_path(under, "/") and noise_excluded:
         result["under_note"] = NOISE_UNDER_NOTE
     elif not rows and not _same_path(under, "/"):

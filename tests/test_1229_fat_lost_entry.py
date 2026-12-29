@@ -11,6 +11,8 @@ import pytest
 from conftest import CDEXP, CDEXP_SRC, ToolFailed
 from test_export import export_root  # noqa: F401
 
+import clouddiskexplorer_mcp.server as srv
+
 NAME = "/A long file name.txt"
 LOST = "the 8.3 entry that should follow its long name holds nothing or is a deleted one: its size, times and contents are not known"
 
@@ -40,6 +42,8 @@ async def test_every_tool_says_it_of_a_real_volume(call, cdexp_env, tmp_path, ex
     assert LOST in stat["entry"]["entry_note"]
     assert LOST in json.dumps(await call("cdexp_find", **on, pattern="A long file name.txt", kind=["other"], fields=["size"]))
     assert "1980" not in json.dumps([entry, stat])
+    none = await call("cdexp_find", **on, pattern="zz*")  # "/" was read in part, by damage: no rebuild brings the rest back
+    assert none["matched"] == 0 and none["not_read_note"] == srv.FIND_DAMAGED_NONE
     for tool, given in [("cdexp_read_file", {}), ("cdexp_search_file", {"pattern": "x"})]:
         with pytest.raises(ToolFailed, match="its size, times and contents are not known"):
             await call(tool, **on, path=NAME, **given)

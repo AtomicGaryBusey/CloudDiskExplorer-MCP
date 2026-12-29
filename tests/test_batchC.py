@@ -10,6 +10,8 @@ absence unknown; cdexp_find's notes say an unread folder could hold matches; dif
 sizes a hashed diff's folder side where the diff includes deleted entries."""
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import pytest
 from test_batchA import BACKUP, OPTIONS, _bytes_gate
 from test_r1110b import GIB
@@ -510,12 +512,16 @@ async def test_a_file_state_with_unread_is_unknown(monkeypatch, unread):
         assert files == ((sticky["path"].casefold(), 3, 1, False),)
 
 
-async def _find(monkeypatch, rows, unread, under="/", **more):
+UNREAD_SAID = "1 folder(s) under the volume could not be read when the index was built"
+
+
+
+async def _find(monkeypatch, rows, unread, under="/", said=UNREAD_SAID, **more):
     async def select(disk, volume, pattern, deleted, under, kind, exclude, with_=None, utc_offset="", extra=None,
                      notes=None, whole=False):
         notes["unread"] = unread
         if unread == "1":
-            notes["note"] = "1 folder(s) under the volume could not be read when the index was built"
+            notes["note"] = said
         return rows, False, True
 
     async def nothing(*_args, **_kwargs):
@@ -540,6 +546,22 @@ async def test_find_says_an_unread_folder_could_hold_matches(monkeypatch, rows, 
     if note:
         assert "no match here is not an absence" in srv.FIND_NOT_READ_NONE
         assert "may not be all of them" in srv.FIND_NOT_READ_NOTE
+
+
+DAMAGED_END = "; indexing again would not bring them back: they are damaged or overwritten on the disk"
+
+
+@pytest.mark.parametrize("end, damaged", [
+    (DAMAGED_END, True), ("; indexing again would not bring it back: it is damaged or overwritten on the disk", True),
+    ("; index the volume again to try them again", False), (f" (/a{DAMAGED_END}): index the volume again to try them again", False)])
+async def test_find_does_not_send_to_a_rebuild_that_brings_nothing_back(monkeypatch, end, damaged):
+    """The two notes said the opposite of one another (2026-12-29). A folder's name can hold cdexp's words: the end alone counts."""
+    for rows, usual, other in [([], srv.FIND_NOT_READ_NONE, srv.FIND_DAMAGED_NONE),
+                               ([_entry("/a.pst", size=1)], srv.FIND_NOT_READ_NOTE, srv.FIND_DAMAGED_NOTE)]:
+        out = await _find(monkeypatch, rows, "1", said=quote("1 folder(s) under the volume could not be read" + end))
+        assert out["not_read_note"] == (other if damaged else usual) and out["not_read"] is True
+        assert (await _find(monkeypatch, rows, "1", said=None))["not_read_note"] == usual  # the flag alone
+        assert "ebuild" not in other and "changes nothing" in other and "missing from the index, so " in other
 
 
 async def test_find_by_count_only_says_it_too(monkeypatch):
