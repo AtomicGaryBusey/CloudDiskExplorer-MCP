@@ -9,8 +9,11 @@ import subprocess
 
 import pytest
 from conftest import CDEXP, CDEXP_SRC
+from test_carve import _cdexp
+from test_export import export_root  # noqa: F401
 
 import clouddiskexplorer_mcp.server as srv
+from clouddiskexplorer_mcp import export
 
 LEAD = {"source_changed": True, "source_changed_note": srv.SOURCE_CHANGED_NOTE}
 
@@ -107,3 +110,48 @@ async def test_a_job_on_a_changed_image_still_reads_its_index(call, cdexp_env, t
     after = [await call("cdexp_run_analysis", **on, kind=k, options=o, wait_seconds=30) for k, o in runs]
     assert min(before) > 0 and [out["job"]["result"]["rows"] for out in after] == before
     assert all(out["source_changed"] is True for out in after)
+
+
+# -- what an export and a carve write into the case ----------------------------------------------------------------------
+
+def _end(folder):
+    end = json.loads((folder / export.LOG_NAME).read_text().splitlines()[-1])
+    assert end["record"] == "end" and "source_changed_note" not in end
+    return end
+
+
+@pytest.mark.parametrize("changed", [True, False, None])
+async def test_a_carves_end_record_and_answer_say_it(call, monkeypatch, export_root, changed):  # noqa: F811
+    monkeypatch.setenv(srv.CARVE_ENV, "1")
+    await call("cdexp_list_disks")  # cdexp runs: its server is asked whether it does
+    _cdexp(monkeypatch)
+    monkeypatch.setattr(srv, "EXPORT_POLL", 0)
+
+    async def job(job_id):
+        generation, number = job_id.split("-")
+        return srv._job_out({**_job(changed, id=number), "result": {"rows": 0}}, generation)
+    monkeypatch.setattr(srv, "_job", job)
+    out = await call("cdexp_carve", disk="pc", volume="1", purpose="a test", folder="carved", wait_seconds=30)
+    assert out["job"]["status"] == "done" and (list(out)[1:3] == list(LEAD)) is (changed is True)
+    end = _end(export_root / "carved")
+    assert end.get("source_changed") is (changed or None)
+
+
+async def test_an_export_from_a_changed_image_says_so_in_its_log_and_first(call, cdexp_env, tmp_path, export_root):  # noqa: F811
+    if "source-reads" not in (await srv._features() or []):
+        pytest.skip("this cdexp does not say how a job's reads went")
+    image = tmp_path / "out.img"
+    image.write_bytes(gzip.decompress((CDEXP_SRC / "tests" / "fixtures" / "floppy-1440.img.gz").read_bytes()))
+    subprocess.run([str(CDEXP), "add", "out", str(image)], env=cdexp_env, check=True, capture_output=True)
+    on = {"disk": "out", "volume": "0"}
+    await call("cdexp_index_volume", **on, wait_seconds=60)
+    found = (await call("cdexp_find", **on, pattern="*.*", limit=100))["entries"]
+    name = next(e["path"] for e in found if e.get("size") and not e.get("deleted") and not e.get("is_dir"))
+    for folder, moved in (("still", False), ("moved", True)):
+        if moved:
+            when = image.stat().st_mtime + 5
+            os.utime(image, (when, when))
+        out = await call("cdexp_export", **on, paths=[name], purpose="a test", folder=folder, wait_seconds=60)
+        assert out["job"]["status"] == "done" and out["export"]["files"] == 1, out
+        assert (list(out)[1:3] == list(LEAD)) is moved and ("source_changed" in out) is moved
+        assert _end(export_root / folder).get("source_changed") is (True if moved else None)

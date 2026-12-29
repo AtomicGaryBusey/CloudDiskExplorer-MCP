@@ -23640,7 +23640,8 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                 return _export_summary(status, message, errors, files, logs, failed)
             if job.get("status") != "running":
                 status, message, errors = str(job.get("status")), str(job.get("message", "")), job.get("errors") or []
-                short = {k: v for k, v in _source_failures_said(job).items() if k == "source_failures"}
+                short = {k: v for k, v in {**_source_failures_said(job), **_source_changed(job_id)}.items()
+                         if k in ("source_failures", "source_changed")}  # the fact, without its note
                 copied = _EXPORTED.search(message)
                 if status == "done" and copied and int(copied.group(1)) != len(files):
                     status = "done_with_gaps"
@@ -23884,7 +23885,8 @@ async def cdexp_export(
     }
     # Nothing that can fail comes between starting the job and following it.
     _exports[job["id"]] = asyncio.create_task(_follow_export(job["id"], disk, volume, target, logs, header, identity))
-    result: dict[str, Any] = {"_untrusted": UNTRUSTED, "job": await _wait(job, wait_seconds, ctx), "folder": str(target),
+    waited = await _wait(job, wait_seconds, ctx)
+    result: dict[str, Any] = {"_untrusted": UNTRUSTED, **_source_changed(job["id"]), "job": waited, "folder": str(target),
                               "provenance_logs": [str(p) for p in logs], **_cloud_note(base)}
     summary = await _export_result(job["id"], 5.0 if wait_seconds else 0)
     if summary is not None:
@@ -24035,7 +24037,8 @@ async def _follow_carve(job_id: str, target: Path, everything: Path, identity: t
                 end = {"status": status if status in ("done", "error", "cancelled") else "unknown",
                        **({"carved_files": rows} if rows is not None else {}),
                        **({"read_failures": failed} if failed else {}),
-                       **({"ended_early": True} if _ended_early(job) else {})}
+                       **({"ended_early": True} if _ended_early(job) else {}),
+                       **({"source_changed": True} if _source_changed(job_id) else {})}
                 break
     finally:
         record = {"record": "end", "job": job_id, **end, **checked, "folder": str(target), "ended_at": _utc_now()}
@@ -24175,7 +24178,7 @@ async def _carve_started(disk: str, volume: str, volume_info: Any, disk_info: di
     check = {}
     if isinstance(waited, dict) and waited.get("status") != "running":
         check = await _carve_result(job["id"], 5.0)  # its end record, before the answer that says it ended
-    result: dict[str, Any] = {"_untrusted": UNTRUSTED, **check, "job": waited,
+    result: dict[str, Any] = {"_untrusted": UNTRUSTED, **_source_changed(job["id"]), **check, "job": waited,
                               "folder": str(target), "provenance_logs": [str(own), str(everything)],
                               "custody_note": CARVE_CUSTODY_NOTE, **_cloud_note(base)}
     if unlogged:
