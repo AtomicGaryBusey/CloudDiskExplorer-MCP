@@ -116,6 +116,7 @@ Known since 2026-12-28, after the naming, cdexp's, **and in every named build be
 
 Deployed on this Mac on 2026-12-28, 22:29 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 Windows 11 x64 (laptop, live since 22:30:58 PST on 2026-12-28, reported by its session): both tags good; lock files unchanged; server_info gave the same pair, both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings); an exported file and 16 of 16 files of an NTFS-compressed image had the right SHA-256.
+Windows 11 ARM64 (RTX, live since 00:51:58 PST on 2026-12-29, reported by its session): cdexp's own whole run of adaf8bb3 first, 9,846 passed, 0 failed, 137 skipped, sweep 968 of 968; both tags good; server_info gave the same pair, both dirty false; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform; an exported file had the right SHA-256.
 
 ### mcp-stable-20261228c: 7735bca (named 2026-12-28, tag object 8609b761ff697c8e5d9b455f6e6733a5cf7177a3)
 
