@@ -102,7 +102,7 @@ New since 20261229:
 | Windows 11 ARM64 (RTX) | 2 | 12,500 passed, 0 failed, 96 skipped (exit 0; one process; the same skips as the pair before) | 28:32 |
 | Linux ARM64 (ZGX) | 2 | (not run: its session is offline) | |
 
-cdexp's own whole runs (tools/ci.py): on this Mac 9,953 passed, 0 failed, and the 32 tests that need unrar apart; GUI sweep 968 of 968 (reported by its session). On Windows x64 (Azure VM): 9,989 passed, 0 failed, 149 skipped (reported by that machine's session). Not run on Windows ARM64.
+cdexp's own whole runs (tools/ci.py): on this Mac 9,953 passed, 0 failed, and the 32 tests that need unrar apart; GUI sweep 968 of 968 (reported by its session). On Windows x64 (Azure VM): 9,989 passed, 0 failed, 149 skipped (reported by that machine's session). On Windows ARM64: 9,993 passed, 0 failed, 137 skipped (reported by that machine's session).
 
 **Known in it, and the one to act on (cdexp's; found by its session on 2026-12-29 after the naming, and reproduced here): a job can say that nothing was found where there is something.** Where a local image file's size or time changes after its volume was indexed and opened, a job on that volume reads an empty index and ends as done with 0 rows.
 On a test image a grep went from 161 rows to 0 and a timeline from 637 to 0, while cdexp_find still found all 322 entries. Nothing in the answer says why. The same was seen with 20261229 (900dd255); by its session, the code is from 2026-10-12, so every named build is expected to have it. Remote disks are not expected to, and were not tried.
@@ -119,6 +119,8 @@ Known in it, cdexp's (reported by its session, whose own record lists more). The
 Deployed on this Mac on 2026-12-29, 12:51 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 
 Deployed on Windows 11 x64 on 2026-12-29, 12:51:59 PST (20:51:59 UTC), as its session reports: both tags good, their objects and commits as given here; no lock changes; the old server stopped first; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings). An export through the new server gave the expected SHA-256, and 16 of 16 NTFS-compressed files their right sizes and hashes.
+
+Deployed on Windows 11 ARM64 on 2026-12-29, 14:45:09 PST, as its session reports, after cdexp's run above passed there: both tags good, their objects and commits as given here; server_info gave the pair with both dirty false; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform. An index was rebuilt (1,443 names) and an export gave the expected SHA-256. What is new for ext, XFS and damaged folders was not tried through the live server.
 
 Rollback: 20261229.
 
