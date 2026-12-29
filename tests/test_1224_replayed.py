@@ -16,12 +16,12 @@ import clouddiskexplorer_mcp.server as srv
 VIEW = {"label": "0@replayed", "fs_type": "ext", "indexed": False, "replayed": {"of": "0", "note": "n"}}
 
 
-@pytest.fixture(params=["ext4-cut", "xfs-cut"])
+@pytest.fixture(params=["ext4-cut", "xfs-cut", "btrfs-cut"])
 def cut(saved, request):  # noqa: F811
-    module = "xfsreplay.py" if request.param == "xfs-cut" else "replayed.py"
+    module = {"xfs-cut": "xfsreplay.py", "btrfs-cut": "btrfsreplay.py"}.get(request.param, "replayed.py")
     if not (CDEXP_SRC / "cdexp" / module).is_file():
         pytest.skip(f"this cdexp makes no view of {request.param}")
-    return saved(request.param)
+    return saved("btrfs-cut-2" if request.param == "btrfs-cut" else request.param)
 
 
 async def test_the_view_is_offered_with_the_volume_and_marked_when_read(call, cut, monkeypatch):
@@ -88,7 +88,7 @@ async def test_a_view_that_left_out_fast_commits_warns_too(monkeypatch):
 async def test_what_is_read_from_a_view_says_so_too(call, cut):
     for volume in ("0", "0@replayed"):
         await call("cdexp_index_volume", disk=cut, volume=volume, wait_seconds=60)
-        for tool, more in (("cdexp_stat", {"path": "/d"}), ("cdexp_read_bytes", {"offset": 1024, "length": 64}),
+        for tool, more in (("cdexp_stat", {"path": "/"}), ("cdexp_read_bytes", {"offset": 1024, "length": 64}),
                            ("cdexp_hash_range", {"offset": 0, "length": 1024}),
                            ("cdexp_run_analysis", {"kind": "timeline", "wait_seconds": 30})):
             out = await call(tool, disk=cut, volume=volume, **more)

@@ -1522,8 +1522,8 @@ JOURNAL_WARNING = ("this volume was not unmounted cleanly, or its journal is on 
                    "(on XFS, most of them), be listed though deleted or renamed since, or be older than Linux would show "
                    "them. Report nothing as absent from this volume on a listing, a search or an analysis of its files "
                    "alone, and say this in a report. cdexp_volume_info's notes say how much is known; kind xfs-log (XFS) "
-                   "or ext-journal (ext) lists what the journal holds (of Btrfs, whose journal here is its log tree, those notes "
-                   "alone give the first names). For the examiner: keep the image as it is, let "
+                   "or ext-journal (ext) lists what the journal holds (of Btrfs, whose journal here is its log tree, no kind does: those "
+                   "notes give the first names). For the examiner: keep the image as it is, let "
                    "Linux mount a second copy, which replays the journal, and examine both")
 _journal_behind: set[tuple[str, str]] = set()  # volumes whose journal cdexp said was not replayed
 # An index of before cdexp 4c822ad3 is used on and says nothing of the journal: that is not known, and not clean. A volume is
@@ -1556,7 +1556,8 @@ def _journal_set(key: tuple[str, str], state: set[tuple[str, str]]) -> None:
 
 
 # cdexp 4c15fc47 (feature replayed-view): where an ext3 or ext4 volume's journal (since 43e68b59, feature
-# replayed-view-xfs, an XFS version 5 volume's log too) holds what is not in place, a second volume
+# replayed-view-xfs, an XFS version 5 volume's log too; since 69e06b41, feature replayed-btrfs, a Btrfs volume's log tree) holds
+# what is not in place, a second volume
 # shows it with the journal replayed in memory. Both are evidence: the volume as it lies still lists what the view has not.
 REPLAYED_SUFFIX = "@replayed"
 _replayed_views: dict[tuple[str, str], str] = {}  # a volume with such a view: the view's label

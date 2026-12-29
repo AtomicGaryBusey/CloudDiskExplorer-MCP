@@ -27,7 +27,7 @@ ELSEWHERE = ("the journal is on another device: whether it holds changes not yet
 def saved(tmp_path_factory, cdexp_env):
     """A fixture of cdexp's saved as a disk, by its name; skipped where this cdexp has none of it."""
     def save(name: str) -> str:
-        source = FIXTURES / f"kernel-{name}.img.xz"
+        source = FIXTURES / (f"{name}.img.xz" if name.startswith("btrfs-cut-") else f"kernel-{name}.img.xz")
         if not source.is_file():
             pytest.skip(f"this cdexp has no kernel-{name} fixture")
         disk = "jr-" + name

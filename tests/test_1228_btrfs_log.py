@@ -8,6 +8,7 @@ import subprocess
 
 import pytest
 from conftest import CDEXP, CDEXP_SRC
+from test_1224_journal import saved  # noqa: F401 - the fixture
 
 import clouddiskexplorer_mcp.server as srv
 
@@ -43,8 +44,8 @@ def test_the_volume_list_tells(said, state):
     assert _state() == state
 
 
-def test_the_texts_name_it_and_offer_no_view_or_kind_of_it():
-    assert "of Btrfs, whose journal here is its log tree, those notes alone give the first names" in srv.JOURNAL_WARNING
+def test_the_texts_name_it_and_offer_no_kind_of_it():
+    assert "of Btrfs, whose journal here is its log tree, no kind does: those notes give the first names" in srv.JOURNAL_WARNING
     assert "ext, XFS or Btrfs" in srv.JOURNAL_UNKNOWN_WARNING and "d58244f1+" in srv.JOURNAL_UNKNOWN_WARNING
 
 
@@ -66,11 +67,25 @@ async def test_volumes_that_linux_wrote(call, cdexp_env, tmp_path, monkeypatch, 
             monkeypatch.setattr(srv, memory, set())
         out = await call(tool, **given)
         assert (out.get("journal_warning") == srv.JOURNAL_WARNING) is behind and "journal_unknown" not in out, tool
-        assert "replayed_volume" not in json.dumps(out), tool
+        assert ("replayed_volume" in json.dumps(out)) is (behind and "replayed-btrfs" in (await srv._features() or [])), tool
     flags = [f for f in (await call("cdexp_flagged"))["flagged"] if f.get("disk") == on["disk"]]
+    for flag in flags:  # cdexp 69e06b41 makes a view of it
+        assert flag.pop("replayed_volume", "0@replayed") == "0@replayed"
     assert ({"flag": "journal_not_replayed", **on} in flags) is behind and not [f for f in flags if f["flag"] == "volume_problems"]
     if behind:
         listed = json.loads((fixtures / "btrfs-log.json").read_text(encoding="utf-8"))
         gone = {row[0] for row in listed["after"]} - {row[0] for row in listed["before"]}
         info = json.dumps((await call("cdexp_volume_info", **on))["notes"])
         assert len(gone) == 4 and all(path.rsplit("/", 1)[-1] in info for path in gone)
+
+
+async def test_one_that_linux_would_not_mount_is_warned_of_and_has_no_view(call, saved):  # noqa: F811
+    if "replayed-btrfs" not in (await srv._features() or []):
+        pytest.skip("this cdexp makes no view of Btrfs")
+    disk = saved("btrfs-cut-140")
+    listed = await call("cdexp_disk_info", disk=disk)
+    assert listed["journal_warning_volumes"] == ["0"] and "replayed_volumes" not in listed
+    assert "Linux would not mount the volume" in listed["volumes"][0]["not_replayed"]
+    built = await call("cdexp_index_volume", disk=disk, volume="0", wait_seconds=60)
+    assert built["journal_warning"] == srv.JOURNAL_WARNING and "replayed_volume" not in built
+    assert "There is no 0@replayed view of it" in " ".join(built["problems"])
