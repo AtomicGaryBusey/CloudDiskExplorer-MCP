@@ -104,6 +104,10 @@ New since 20261229:
 
 cdexp's own whole runs (tools/ci.py): on this Mac 9,953 passed, 0 failed, and the 32 tests that need unrar apart; GUI sweep 968 of 968 (reported by its session). On Windows x64 (Azure VM): 9,989 passed, 0 failed, 149 skipped (reported by that machine's session). Not run on Windows ARM64.
 
+**Known in it, and the one to act on (cdexp's; found by its session on 2026-12-29 after the naming, and reproduced here): a job can say that nothing was found where there is something.** Where a local image file's size or time changes after its volume was indexed and opened, a job on that volume reads an empty index and ends as done with 0 rows.
+On a test image a grep went from 161 rows to 0 and a timeline from 637 to 0, while cdexp_find still found all 322 entries. Nothing in the answer says why. The same was seen with 20261229 (900dd255); by its session, the code is from 2026-10-12, so every named build is expected to have it. Remote disks are not expected to, and were not tried.
+**Until it is corrected:** do not trust 0 rows from a job on a local image that can have been written to since it was opened. cdexp_index_volume with rebuild: true makes the jobs right again (tried here); without rebuild it answers that the index is reused, and they stay empty. Better, examine a copy that nothing writes to.
+
 Known in it, cdexp's (reported by its session, whose own record lists more). The first four are corrected after it:
 
 - On ext2, ext3 and ext4, an entry's kind is what the folder that names it says. Where its inode says another, a link has no target and a folder no files (0b4e55c7).
