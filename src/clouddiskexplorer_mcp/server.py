@@ -1489,15 +1489,19 @@ _index_newest: dict[tuple[str, str], int | float] = {}  # (disk, volume) -> fini
 # cleanly as it lies. Against Linux after its replay, 65 of 100 such XFS volumes lacked 9 in 10 of their entries, and
 # 80 of 239 of ext4 differed (cdexp notreplayed.py). cdexp's texts begin with one of these (before that cdexp, ext's
 # alone); where all that Linux would replay is in place already, the files read as Linux shows them: no warning.
-_JOURNAL_SAID = re.compile(r"the (?:log was not replayed|journal needs recovery|(?:log|journal) is on another device): ")
+# cdexp d58244f1: Btrfs too, whose log tree holds what programs synced last. Its text quotes names from the volume, so words after
+# its beginning decide nothing; it is given only where something is not in place, or that is not known.
+_JOURNAL_SAID = re.compile(r"the (?:log (?:tree )?was not replayed|journal needs recovery|(?:log|journal) is on another device): ")
+_LOG_TREE = "the log tree "
 _JOURNAL_IN_PLACE = " is in place already: the files read as Linux would show them"
-JOURNAL_FS = ("ext", "xfs")
+JOURNAL_FS = ("ext", "xfs", "btrfs")
 JOURNAL_WARNING = ("this volume was not unmounted cleanly, or its journal is on another device: changes that only the "
                    "journal holds are not in this listing, which is of the volume as it lies. Files can be missing here "
                    "(on XFS, most of them), be listed though deleted or renamed since, or be older than Linux would show "
                    "them. Report nothing as absent from this volume on a listing, a search or an analysis of its files "
                    "alone, and say this in a report. cdexp_volume_info's notes say how much is known; kind xfs-log (XFS) "
-                   "or ext-journal (ext) lists what the journal holds. For the examiner: keep the image as it is, let "
+                   "or ext-journal (ext) lists what the journal holds (of Btrfs, whose journal here is its log tree, those notes "
+                   "alone give the first names). For the examiner: keep the image as it is, let "
                    "Linux mount a second copy, which replays the journal, and examine both")
 _journal_behind: set[tuple[str, str]] = set()  # volumes whose journal cdexp said was not replayed
 # An index of before cdexp 4c822ad3 is used on and says nothing of the journal: that is not known, and not clean. A volume is
@@ -1505,11 +1509,12 @@ _journal_behind: set[tuple[str, str]] = set()  # volumes whose journal cdexp sai
 _journal_unknown: set[tuple[str, str]] = set()
 _journal_clean: set[tuple[str, str]] = set()  # cdexp answered that the journal holds nothing that is not in place
 JOURNAL_UNKNOWN_WARNING = (
-    "it is not known whether this volume's journal holds changes that are not in place: its index does not say (an older cdexp "
-    "built it, or the volume was opened by its offset). That is not the same as none. If the file system is ext or XFS and was not "
+    "it is not known whether this volume's journal (on Btrfs, its log tree) holds changes that are not in place: its index does not say (an older cdexp "
+    "built it, or the volume was opened by its offset). That is not the same as none. If the file system is ext, XFS or Btrfs and was not "
     "unmounted cleanly, files can be missing here, be listed though deleted or renamed since, or be older than Linux would "
     "show them. Until it is known, report nothing as absent from this volume on a listing, a search or an analysis of its files "
-    "alone, and say this in a report. cdexp_volume_info on the volume reads the journal and settles it")
+    "alone, and say this in a report. cdexp_volume_info on the volume reads the journal and settles it (of Btrfs with cdexp "
+    "d58244f1+; an older one never says)")
 
 
 def _journal_set(key: tuple[str, str], state: set[tuple[str, str]]) -> None:
@@ -1573,7 +1578,7 @@ def _views_listed(disk: str, volumes: Any) -> None:
 def _journal_said(texts: Any) -> bool:
     """Whether one of cdexp's texts says that a journal holds changes the listing lacks, or that this is not known."""
     return isinstance(texts, list) and any(
-        isinstance(s, str) and _JOURNAL_SAID.match(s) and _JOURNAL_IN_PLACE not in s for s in texts)
+        isinstance(s, str) and _JOURNAL_SAID.match(s) and (s.startswith(_LOG_TREE) or _JOURNAL_IN_PLACE not in s) for s in texts)
 
 
 def _journal_none(disk: str, volume: str) -> None:
@@ -1601,13 +1606,13 @@ def _journal_metadata(disk: str, volume: str, metadata: Any) -> bool:
     notes, fields = metadata.get("notes"), metadata.get("fields")
     if (isinstance(fields, dict) and fields.get("journal_clean", False) is True
             or isinstance(notes, list) and any(isinstance(n, str) and _JOURNAL_SAID.match(n) for n in notes)
-            or metadata.get("fs_type") and isinstance(notes, list) and isinstance(fields, dict)
+            or metadata.get("fs_type") not in (None, "", "btrfs") and isinstance(notes, list) and isinstance(fields, dict)
             and "journal_clean" not in fields and "journal-not-replayed" in (_features_seen or ())):
         _journal_set((disk, volume), _journal_clean)
     return False
 
 
-# cdexp 4c822ad3 (feature journal-verdict): an indexed ext or XFS volume's own answer; before it, only the words said so.
+# cdexp 4c822ad3 (feature journal-verdict): an indexed ext or XFS volume's own answer (Btrfs: d58244f1); before it, only the words said so.
 def _journal_told(disk: str, volume: dict[str, Any]) -> bool | None:
     """What a volume of cdexp's volume list says of its journal, remembered: whether to warn (also where cdexp does not
     know, its null), or None where the list does not tell; of an indexed volume that is kept as not known, unless its
@@ -1669,7 +1674,7 @@ async def _journal_no_rows(disk: Any, volume: Any, total: Any) -> dict[str, Any]
 
 
 async def _journal_read(disk: str, volume: str) -> None:
-    """Ask an ext or XFS volume's metadata of its journal; an index built by an older cdexp does not say. Never the reason
+    """Ask an ext, XFS or Btrfs volume's metadata of its journal; an index built by an older cdexp does not say. Never the reason
     a call fails."""
     try:
         fs_type = await _fs_type(disk, volume)

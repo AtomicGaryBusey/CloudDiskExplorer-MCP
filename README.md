@@ -398,6 +398,7 @@ It was last checked against cdexp `8302027`.
 | `errors_unexpected` first on a `grep` or `yara` job, its pages and `cdexp_flagged`: files not searched to their end because of an error cdexp did not expect | `bc5b1ed7` (feature `search-errors-unexpected`; an older build names such files only in the notes) |
 | `check-volume` on XFS version 5: the checksum in each block of the volume's own structures | `f5f5a81d` (feature `check-volume-xfs`; refused without it) |
 | `check-volume` on Btrfs: every copy of the superblock and of each tree block, and with `integrity` of all data that has a checksum | `baf7121e` (feature `check-volume-btrfs`; refused without it) |
+| `journal_warning` on a Btrfs volume whose log tree was not replayed: the files synced last are not listed | `d58244f1` (no feature; with an older build `journal_unknown` is given instead, and nothing settles it) |
 | `damage_passed` beside a file's bytes, hash, type and matches: its own record on the volume is damaged (NTFS, Btrfs) | `9c84d85d` (feature `damage-passed`; before, `cdexp_stat`'s `entry_note` alone says it) |
 | `partial_dirs` on an index job and in later warnings: folders read in part, told apart from those not read | `9c84d85d` (feature `partial-dirs`; an older build counts both as not read) |
 | diff's results as CSV: `cdexp_export_results` and `cdexp_job_result_text` format `csv` for a diff | `ba47d8a6` (feature `diff-csv`; an older build refuses it, naming the formats it has) |
