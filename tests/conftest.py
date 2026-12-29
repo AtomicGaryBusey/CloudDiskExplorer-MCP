@@ -451,6 +451,7 @@ def _per_test_memory(monkeypatch):
     monkeypatch.setattr(srv, "_journal_behind", set())
     monkeypatch.setattr(srv, "_volume_problems", {})
     monkeypatch.setattr(srv, "_volumes_unread", {})
+    monkeypatch.setattr(srv, "_list_unread", {})
     monkeypatch.setattr(srv, "_images_cut", {})
     monkeypatch.setattr(srv, "_images_looked", set())
     monkeypatch.setattr(srv, "_journal_looked", set())
