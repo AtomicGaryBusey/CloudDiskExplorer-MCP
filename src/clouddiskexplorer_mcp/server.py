@@ -1030,7 +1030,7 @@ def _describe(exc: CdexpApiError) -> str:
     elif exc.code == SOURCE_WAITING:
         text += "; " + _source_waiting_note(exc.extra.get("retry_after"))
     elif _unread_404(exc):  # cdexp 52aa865, unread-flag
-        text += "; " + NOT_FOUND_UNREAD_NOTE
+        text += "; " + (NOT_FOUND_DAMAGED_NOTE if _DAMAGED_SAID.search(exc.message) else NOT_FOUND_UNREAD_NOTE)
     elif _slack_404(exc):  # backlog item 87 (cdexp 4c06bef6, slack-name-404)
         text += "; " + _slack_404_note(exc)
     elif exc.code == EXTENTS_NOT_BUILT:  # cdexp 50f94aa, find-shared
@@ -1428,10 +1428,15 @@ UNREAD_HEADER = "X-Cdexp-Unread"
 UNREAD_OPEN = f" {UNREAD_NOTE_WORDS} ("
 UNREAD_TAIL = ("): what it holds is missing from the index, not absent from the volume; index the volume again to try "
                "it again")
+# 2026-12-29: cdexp's words end so where the folders not read are damaged on the disk (index.try_again), its 404s' in a bracket, and the
+# notes here then said to build the index again, against it. Taken at the end alone: folders' names, from the evidence, stand before it.
+_DAMAGED_SAID = re.compile(r"; indexing again would not bring (?:it|them) back: (?:it is|they are) damaged or overwritten on the disk\)?\Z")
+_DAMAGED_END = " Building the index again changes nothing: the damage is on the volume. Report that it could not be read"
 NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies, or may lie, in a folder its index build could not read (unread): "
                          "the path is not known to be absent from the volume, only from the index; rebuild the index "
                          "with cdexp_index_volume rebuild: true before taking it as missing"
                          + REBUILD_AGAIN)
+NOT_FOUND_DAMAGED_NOTE = NOT_FOUND_UNREAD_NOTE.partition("; rebuild the index")[0] + "." + _DAMAGED_END
 # Backlog item 87 (cdexp 4c06bef6, slack-name-404): a 404 for a slack name's path (ext and XFS; entry, ls of the path,
 # download-ticket, download and open-inner) carries slack_name: true and inode (the number it named, or null). On ext
 # that inode may be another file's now (cdexp gives the slack row a ref only while the inode is a deleted one), so the
@@ -2016,16 +2021,13 @@ FIND_NOT_READ_NONE = ("cdexp says a folder its index build could not read, or re
                       "absence from the volume. Rebuild the index with cdexp_index_volume rebuild: true before taking "
                       "it as one"
                       + REBUILD_AGAIN)
-# 2026-12-29: cdexp's note ends so where all of those folders are damaged (index.try_again), and the two above then said to build the
-# index again, against it. Taken at the note's end alone: folders' names, from the evidence, stand before it.
-_DAMAGED_SAID = re.compile(r"; indexing again would not bring (?:it|them) back: (?:it is|they are) damaged or overwritten on the disk\Z")
-_DAMAGED_END = " Building the index again changes nothing: they are damaged on the volume. Report that they could not be read"
 FIND_DAMAGED_NOTE = FIND_NOT_READ_NOTE.partition(" Rebuild the index")[0] + _DAMAGED_END
 FIND_DAMAGED_NONE = FIND_NOT_READ_NONE.partition(" Rebuild the index")[0] + _DAMAGED_END
 UNDER_UNREAD_NOTE = ("cdexp says this folder lies in a folder its index build could not read (unread): it is missing "
                      "from the index, not known to be absent from the volume, so nothing was searched; rebuild the "
                      "index with cdexp_index_volume rebuild: true"
                      + REBUILD_AGAIN)
+UNDER_DAMAGED_NOTE = UNDER_UNREAD_NOTE.partition("; rebuild the")[0] + "." + _DAMAGED_END
 # Backlog item 87 (cdexp 4c06bef6, slack-name-404): a 404 with slack_name true for /etc, or for find's under.
 UNDER_SLACK_NOTE = ("cdexp says this folder is a deleted name that its parent's own directory blocks still hold "
                     "(slack_name): it is in no index, so nothing was searched under it, and it is not known to be "
@@ -2077,7 +2079,7 @@ async def _empty_under(disk: str, volume: str, under: str) -> dict[str, Any]:
         return _link_of(await entry(under), under) or {"under_note": "the folder exists; nothing in it matches"}
     except CdexpApiError as exc:
         if _unread_404(exc):  # backlog item 39: missing from the index, not known to be absent
-            return {"under_note": UNDER_UNREAD_NOTE}
+            return {"under_note": UNDER_DAMAGED_NOTE if _DAMAGED_SAID.search(exc.message) else UNDER_UNREAD_NOTE}
         if _slack_404(exc):  # backlog item 87: a deleted folder's name its parent's blocks hold, not "no such"
             return {"under_note": UNDER_SLACK_NOTE}
         if exc.code != "not_found":

@@ -44,6 +44,10 @@ async def test_every_tool_says_it_of_a_real_volume(call, cdexp_env, tmp_path, ex
     assert "1980" not in json.dumps([entry, stat])
     none = await call("cdexp_find", **on, pattern="zz*")  # "/" was read in part, by damage: no rebuild brings the rest back
     assert none["matched"] == 0 and none["not_read_note"] == srv.FIND_DAMAGED_NONE
+    with pytest.raises(ToolFailed) as missing:
+        await call("cdexp_stat", **on, path="/gone.txt")
+    assert srv.NOT_FOUND_DAMAGED_NOTE in str(missing.value) and srv.NOT_FOUND_UNREAD_NOTE not in str(missing.value)
+    assert (await call("cdexp_find", **on, pattern="zz*", under="/gone"))["not_read_note"] == srv.FIND_DAMAGED_NONE
     for tool, given in [("cdexp_read_file", {}), ("cdexp_search_file", {"pattern": "x"})]:
         with pytest.raises(ToolFailed, match="its size, times and contents are not known"):
             await call(tool, **on, path=NAME, **given)
