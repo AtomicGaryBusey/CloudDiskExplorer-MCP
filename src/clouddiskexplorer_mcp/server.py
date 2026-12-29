@@ -1441,7 +1441,7 @@ def _all_damaged(note: Any) -> bool:
 
 def _no_rebuild(note: str) -> str:
     """One of the notes here that end by sending to a rebuild, for folders that a rebuild reads no more of."""
-    return note.partition(" Rebuild the index")[0] + _DAMAGED_END
+    return note.partition(" Rebuild ")[0] + _DAMAGED_END
 
 
 NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies, or may lie, in a folder its index build could not read (unread): "
@@ -33120,6 +33120,7 @@ DIFF_UNREAD_NOTE = ("the summary's unread_directories (each with the side, A or 
                     "removed nor the same. Rebuild that side's index with cdexp_index_volume rebuild: true, then run "
                     "the diff again"
                     + REBUILD_AGAIN)
+_DIFF_UNREAD_SAID = re.compile(r"warning: [0-9]+ director(?:y|ies) could not be read, or not whole, ")
 
 
 # Backlog item 10 (cdexp 47a3235): summary.roots, where each side was compared from ("/" the whole volume) and whether
@@ -33150,7 +33151,9 @@ def _diff_unread(analysis: Any, summary: Any) -> dict[str, str]:
     """For a diff that left out directories an index could not read (cdexp 9f48f6e), the fixed note on them."""
     if analysis == "diff" and isinstance(summary, dict) and (
             (_number(summary.get("not_compared")) or 0) > 0 or summary.get("unread_directories")):
-        return {"not_compared_note": DIFF_UNREAD_NOTE}
+        notes = summary.get("notes")  # cdexp's own on those folders says at its end whether another index would read them
+        damaged = isinstance(notes, list) and any(isinstance(n, str) and _DIFF_UNREAD_SAID.match(n) and _DAMAGED_SAID.search(n) for n in notes)
+        return {"not_compared_note": _no_rebuild(DIFF_UNREAD_NOTE) if damaged else DIFF_UNREAD_NOTE}
     return {}
 
 
