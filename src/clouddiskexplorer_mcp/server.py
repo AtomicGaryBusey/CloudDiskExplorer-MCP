@@ -11409,6 +11409,11 @@ HASHED_NOTHING_NOTE = ("data_is: only_zeros, every byte read of this file is zer
                        "file of so many zeros, or of every empty file: a match with another file, or with a list, is no sign that "
                        "the two are the same file. The zeros of a deleted file can be what is left of its clusters, not what "
                        "it held")
+# 2026-12-28: a device, a socket or a pipe gave 0 bytes and "empty", as an empty file does; and before cdexp 4209abdd so did an
+# ext file whose inode is lost. Links are told by _link_fields.
+HASHED_OTHER_NOTE = ("kind other: this entry is no regular file (a device, a pipe, a socket), or its record on the disk is damaged, so it "
+                     "gave no bytes to read. Its hash is that of no data, not of an empty file's contents: do not report it as an "
+                     "empty file. cdexp_stat gives what is known of it")
 
 
 def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: str = "paths",
@@ -11431,6 +11436,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
         result.update(_damage_notes(items))
         if any("data_is" in item for item in items):
             result["data_is_note"] = HASHED_NOTHING_NOTE
+        if any(item.get("kind") == "other" for item in items):
+            result["kind_note"] = HASHED_OTHER_NOTE
         if timed_out is not None:
             result["stopped"] = "max_seconds"
             if rest:
@@ -14197,6 +14204,7 @@ async def cdexp_hash_files(
                             **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {}),
                             **({"never_read_note": NEVER_READ_NOTE} if nevers else {}),
                             **({"data_errors_note": DATA_ERRORS_NOTE} if wrongs else {}),
+                            "kind_note": HASHED_OTHER_NOTE,
                             "data_is_note": HASHED_NOTHING_NOTE,  # its data may be nothing but zeros (acf_4edf5a97)
                             **_damage_notes([passes])}) \
                 > PAGE_BUDGET:
@@ -14248,7 +14256,8 @@ async def cdexp_hash_files(
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
                                     "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
                                     **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told),
-                                    **({"data_is": "only_zeros" if size else "empty"} if zeros else {})}
+                                    **({"data_is": "only_zeros" if size else "empty"} if zeros else {}),
+                                    **({"kind": "other"} if entry.get("kind") == "other" and not size else {})}
             if crc32:
                 item["crc32"] = f"{crc:08x}"
             if cut.get("retries"):
