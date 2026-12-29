@@ -96,7 +96,7 @@ Since mcp-stable-20261228b (each with its reasons and tests in docs/history.md):
 | --- | --- | --- | --- |
 | macOS (this Mac, a clean worktree at 7735bca, cdexp pinned at a60e0f94, the test files in four parts at once, each its own `--basetemp`) | 1 | 12,260 passed, 0 failed, 88 skipped (exit 0) | 7 min 26 s (the longest part, beside cdexp's own run) |
 | Windows 11 x64 (Azure VM; one process, the tests' own order) | 1 | 12,223 passed, 0 failed, 125 skipped (exit 0) | 25 min 7 s |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX) | 2 | 12,252 passed, 0 failed, 96 skipped (exit 0; the pair before had 94: 2 more POSIX-only cases in tests/test_zgx_1223_folders.py) | 27 min 35 s |
 | Linux ARM64 (ZGX) | 2 | (pending) | |
 
 Also on this Mac, the same two commits in one process and the tests' own order: 12,260 passed, 0 failed, 88 skipped (21 min 47 s).
@@ -111,6 +111,8 @@ A first candidate, 62075a9 with 93eaf2dd, passed on this Mac and was not named: 
 
 Deployed on this Mac on 2026-12-28 by 13:49 PST: both tags good; server_info gave the pair with both dirty false, doctor exit 0 (23 ok, 2 missing). The checkouts were changed before this session's old server had stopped (its stop command failed); it was then stopped, and the server checked is one started after the change.
 Windows 11 x64 (laptop, reported by 13:51 PST): both tags good; lock files unchanged; server_info gave the same pair, both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings); an export verified, and 16 of 16 test files exported from a new index with the right SHA-256.
+
+Windows 11 ARM64 (RTX, live since 16:51 PST on 2026-12-28): both tags good; server_info gave the pair with both dirty false; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform; one exported file verified; `compressed-end` found none on an index of 1,443 names. cdexp's own whole run there: 9,722 passed, 0 failed, 137 skipped.
 
 ### mcp-stable-20261228b: cc05f0f (named 2026-12-28, tag object af8894c1d764871a91a4be6e53285d93d12d990d)
 
