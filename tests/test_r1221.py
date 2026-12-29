@@ -3265,6 +3265,7 @@ async def test_systems_packages_job_stays_unread_and_its_installs_given_only_who
     ({"read_failures": 2, "read_failures_note": "n"}, srv.SYSTEM_INSTALLS_UNREAD),
     ({"partial_rows": 2, "partial_note": "n"}, srv.SYSTEM_INSTALLS_UNREAD),
     ({"paths_not_read": ["/a"], "paths_not_read_note": "n"}, srv.SYSTEM_INSTALLS_UNREAD),
+    ({"source_changed": True, "source_changed_note": "n"}, srv.SYSTEM_INSTALLS_NONE),
     ({"concurrent_jobs": ["1-1"], "concurrent_note": "n"}, srv.SYSTEM_INSTALLS_NONE)])
 async def test_system_says_what_its_packages_job_could_not_read(monkeypatch, gap, note):
     _installs(monkeypatch, {"job": {"id": "1-4", "status": "done"}, **gap})

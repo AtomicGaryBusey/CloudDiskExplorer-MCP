@@ -727,7 +727,7 @@ def _entry_offsets(fn: Any, kwargs: dict[str, Any], result: Any) -> Any:
 # Round r1215, item 2: the notes that lead every page of a job by earlier rounds' decisions (overlapping jobs, a
 # cancelled job's kept rows, failed reads) stay whole there, never left out to the list.
 _LEADS_EVERY_PAGE = frozenset({"concurrent_note", "concurrent_reads_note", "partial_note", "read_failures_note",
-                               "source_failures_note",
+                               "source_failures_note", "source_changed_note",
                                "reads_recovered_note", "no_rows_note"})
 
 
@@ -1334,6 +1334,10 @@ def _job_out(job: Any, generation: int) -> Any:
             job.update(message=message, **_evtx_counts(dirty, uncounted))
         if job.get("source_failures") is not None:
             job["source_failures"] = _source_failures(job["source_failures"])
+        if isinstance(job.get("source_reads"), dict):  # cdexp 4ba7956a: on each job that has ended and used a disk
+            _source_moved[job["id"]] = job["source_reads"].get("changed") is True
+            while len(_source_moved) > FLAGGED_MAX:
+                del _source_moved[next(iter(_source_moved))]
         for key in ("message", "errors", "title", "source_waiting", "source_trying"):  # cdexp's text, which can name the source
             if key in job:
                 job[key] = _scrub_all(job[key])
@@ -16133,7 +16137,7 @@ async def _system_installs(disk: str, volume: str) -> dict[str, Any]:
         for memory in (_results_read, _typed_given):
             memory.pop(str(job["id"]), None)
         # The review's second finding: what the job could not read is said here too, and then none marked is not said.
-        gaps = {k: started[k] for k in (*CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP, *PATHS_MISSING_TOP) if k in started}
+        gaps = {k: started[k] for k in (*CONCURRENT_TOP, *PARTIAL_TOP, *SOURCE_CHANGED_TOP, *READ_FAILURES_TOP, *PATHS_MISSING_TOP) if k in started}
         out = {**gaps, **out}
         name = "typed_installs" if started.get("typed_installs") else "typed_installs_at_least"
         listed = started.get(name)
@@ -23191,7 +23195,7 @@ async def cdexp_run_analysis(
         # A job's title and message can quote the evidence (names from the disk).
         job, waited = await _waited(started["job"], wait_seconds, ctx)
         job = _shown(await _finished(job))
-        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + READ_FAILURES_TOP + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP
+        top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + SOURCE_CHANGED_TOP + READ_FAILURES_TOP + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP
                + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP + STORES_TOP
                + CLIENTS_TOP + VIDEOS_TOP + DISK_NOT_READ_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
@@ -23303,7 +23307,7 @@ async def cdexp_run_analysis(
         # burn files, row counts), which lead a result by earlier rounds' decisions, not before them.
         # Engineering review D-916: every hoisted group leads (CLIENTS_TOP, VIDEOS_TOP, UNREAD_BYTES_TOP and ZIPSCAN_TOP
         # had come after options_read_as).
-        head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *READ_FAILURES_TOP,
+        head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *SOURCE_CHANGED_TOP, *READ_FAILURES_TOP,
                                         *PATHS_MISSING_TOP, *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *MAIL_KINDS_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
                                         *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *DISK_NOT_READ_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
                                         *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
@@ -26351,6 +26355,21 @@ LIMIT_NOT_KEPT_NOTE = ("partial_rows: INCOMPLETE. The comparison did not end: wh
 STOPPED_NOTES = {PATTERN_TIMEOUT: PATTERN_NOTE, FETCH_LIMIT: FETCH_LIMIT_NOTE, LIMIT_NOT_KEPT: LIMIT_NOT_KEPT_NOTE}  # by error_code, and the summary's key of that name
 NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
 PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
+# cdexp 4ba7956a (feature source-reads): a job's source_reads.changed. Only the job's message said it: its results and cdexp_flagged did not.
+SOURCE_CHANGED_TOP = ("source_changed", "source_changed_note")
+SOURCE_CHANGED_NOTE = ("source_changed: the disk's source changed after cdexp opened it (a remote file has another version, a local image "
+                       "another size or time). What was read can be of two versions: the volume's index can be of one and this job's rows "
+                       "of the other. Say so in a report. For the examiner: evidence must not change while it is examined. Find what "
+                       "wrote to it, compare its hash with the one taken at acquisition, and examine a copy that nothing writes to")
+_source_moved: dict[str, bool] = {}  # tagged ID of an ended job -> whether cdexp saw its source change
+
+
+def _source_changed(job_id: Any, summary: Any = None) -> dict[str, Any]:
+    """Of a job, as cdexp said when it ended; of its results, by their summary (feature result-source-changed) or where the job was seen."""
+    said = _source_moved.get(str(job_id)) or isinstance(summary, dict) and summary.get("source_changed") is True
+    return {"source_changed": True, "source_changed_note": SOURCE_CHANGED_NOTE} if said else {}
+
+
 READ_FAILURES_TOP = ("source_failures", "source_failures_note", "read_failures", "read_failures_note", "errors_unexpected",
                      "errors_unexpected_note")
 
@@ -26770,7 +26789,7 @@ def _errors_unexpected(summary: Any) -> dict[str, Any]:
 def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
     """read_failures (a count above 0, from the job or its result's summary) and its fixed note; none without one.
     reads_recovered (cdexp 5cdea2e), where above 0, adds its note. source_failures, where there, says it all first."""
-    said = _source_failures_said(job, summary)
+    said = {**_source_failures_said(job, summary), **(_source_changed(job.get("id")) if isinstance(job, dict) else {})}
     recovered = next((n for w in (job, summary) if isinstance(w, dict) and (n := _count(w.get("reads_recovered")))),
                      None)
     out = {"reads_recovered": recovered, "reads_recovered_note": READS_RECOVERED_NOTE} if recovered else {}
@@ -26781,7 +26800,7 @@ def _read_failures(job: Any, summary: Any) -> dict[str, Any]:
             ended = (isinstance(job, dict) and job.get("status") in ("error", "cancelled")
                      or isinstance(summary, dict) and summary.get("cancelled") is True)
             note = READ_FAILURES_ENDED_NOTE if ended else READ_FAILURES_JOB_NOTE if per_job else READ_FAILURES_NOTE
-            return {**said, "read_failures": count, **({} if said else {"read_failures_note": note}), **out}
+            return {**said, "read_failures": count, **({} if "source_failures" in said else {"read_failures_note": note}), **out}
     return {**said, **out}
 
 
@@ -27848,7 +27867,9 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         if isinstance(job, dict) and job.get("kind") == "analysis" and job.get("status") in ("error", "cancelled"):
             changed = {"index_changed_note": INDEX_CHANGED_NOTE} if job.get("error_code") == "index_changed" else {}
             return {**changed, **_read_failures(job, None), **job}
-        return {**_source_failures_said(job), **job} if isinstance(job, dict) and job.get("kind") == "export" else job
+        if not isinstance(job, dict):
+            return job
+        return {**(_source_failures_said(job) if job.get("kind") == "export" else {}), **_source_changed(job.get("id")), **job}
     if str(job.get("id")) in _ranges_jobs:  # review of the 2026-11-12 work: this server's own check, no evtx run's notes
         return job
     partial = _partial(job)
@@ -28659,6 +28680,7 @@ FLAG_NOTES = {
     "cdrom_records": CDROM_TYPE_NOTE,
     "read_failures": READ_FAILURES_NOTE,
     "errors_unexpected": ERRORS_UNEXPECTED_NOTE,
+    "source_changed": SOURCE_CHANGED_NOTE,
     "source_failures": SOURCE_FAILURES_NOTE + SOURCE_FAILURES_ENDED + SOURCE_FAILURES_RUN + SOURCE_FAILURES_INDEX,
     # Review of 5c4129e: the flag carries missing_readers where cdexp gave it, and notes had no words for that field.
     "stores_not_read": STORES_NOT_READ_NOTE + ". " + MISSING_READERS_NOTE,
@@ -28740,6 +28762,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
                       "count": len(out["concurrent_jobs"]) + (_count(out.get("concurrent_jobs_left_out")) or 0)})
     if _count(out.get("concurrent_reads")):  # backlog item 56
         flags.append({"flag": "concurrent_reads", "count": out["concurrent_reads"]})
+    if out.get("source_changed") is True:
+        flags.append({"flag": "source_changed"})
     if isinstance(out.get("source_failures"), dict):
         flags.append({"flag": "source_failures", **{k: v for k, v in out["source_failures"].items()
                                                     if k in ("reads", "files", "index_folders", "ended_early")}})
@@ -30555,6 +30579,9 @@ async def cdexp_list_jobs() -> dict[str, Any]:
     earlier cdexp gui, which exited with their results."""
     jobs, generation = await _job_list()
     listed = [_zero_rows_said(_job_out(job, generation)) for job in jobs]
+    for job in listed:  # how each job's reads went is on its own status; here only where its source changed
+        if isinstance(job, dict) and not _source_moved.get(str(job.get("id"))):
+            job.pop("source_reads", None)
     return {"_untrusted": UNTRUSTED, **_lost_jobs(generation), **await _unread_jobs(jobs),
             **({"zero_rows_note": ZERO_ROWS_NOTE} if any("zero_rows" in job for job in listed) else {}), "jobs": listed}
 
@@ -30829,7 +30856,7 @@ async def cdexp_job_status(job_id: JobId, wait_seconds: WaitSeconds = 0, ctx: Co
     # Round 37, item 2: the other unread jobs, counted, on each finished job's status.
     unread = await _unread_jobs(but=str(job.get("id"))) if job.get("status") == "done" or _partial(job) else {}
     unread = {**_flagged_since(job), **unread}  # round r1218, item 1
-    failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + KEPT_BEFORE_TOP + PARTIAL_TOP + READ_FAILURES_TOP
+    failures = {k: job[k] for k in CONCURRENT_TOP + INDEX_BESIDE_TOP + KEPT_BEFORE_TOP + PARTIAL_TOP + SOURCE_CHANGED_TOP + READ_FAILURES_TOP
                 + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP
                 if isinstance(job, dict) and k in job}
     result = {"_untrusted": UNTRUSTED, **failures, **unread, **job, **_wait_report(job, waited), **_time_left(job)}
@@ -30894,7 +30921,7 @@ def _forget_jobs(tagged: set[str]) -> None:
     Backlog item 43: the paces kept from finished jobs (_prefetch_pace, _lnk_pace, _nonzero_pace, _mft_pace and the search paces)
     are kept. Each is a fact about the disk and volume (how fast this source reads), not about the job: it stays as
     true after the job's rows are gone, and each holds only the finished time of the job it came from, never its ID."""
-    for memory in (_index_jobs, _runs, _jobs_started, _job_options, _no_rows_seen, _flag_checked, _results_read, _typed_given, _rows_here_given, _rows_here_picked,
+    for memory in (_index_jobs, _runs, _jobs_started, _job_options, _no_rows_seen, _flag_checked, _source_moved, _results_read, _typed_given, _rows_here_given, _rows_here_picked,
                    _flag_failed, _job_overlaps, _job_read_overlaps, _unread_extents,
                    _notes_given, _plain_pages, _phases, _raw_messages):
         for job_id in tagged:
@@ -31990,7 +32017,8 @@ async def cdexp_job_results(
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
     failures = {**await _journal_no_rows(*(_runs.get(str(job_id)) or (None, None))[:2], total),
-                **_no_rows(page.get("summary"), total), **failures, **_errors_unexpected(page.get("summary"))}
+                **_no_rows(page.get("summary"), total), **_source_changed(job_id, page.get("summary")), **failures,
+                **_errors_unexpected(page.get("summary"))}
     if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
         failures = {"partial_rows": total, "partial_note": PARTIAL_NOTE, **failures}
