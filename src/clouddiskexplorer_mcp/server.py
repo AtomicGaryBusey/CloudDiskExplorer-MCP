@@ -9604,6 +9604,8 @@ async def cdexp_read_file(
             out["tail_note"] = TAIL_PAST_SIZE_NOTE
     if kinds:
         out.update(_download_kind(told, link_cut=link_cut))
+        if out.get("kind") == "other" and not data:
+            out["kind_note"] = NO_FILE_NOTE
     if recovery := _recovery(told):
         out.update(recovery, recovery_note=RECOVERY_NOTE)
     if second := _second_fat(told):
@@ -11411,9 +11413,9 @@ HASHED_NOTHING_NOTE = ("data_is: only_zeros, every byte read of this file is zer
                        "it held")
 # 2026-12-28: a device, a socket or a pipe gave 0 bytes and "empty", as an empty file does; and before cdexp 4209abdd so did an
 # ext file whose inode is lost. Links are told by _link_fields.
-HASHED_OTHER_NOTE = ("kind other: this entry is no regular file (a device, a pipe, a socket), or its record on the disk is damaged, so it "
-                     "gave no bytes to read. Its hash is that of no data, not of an empty file's contents: do not report it as an "
-                     "empty file. cdexp_stat gives what is known of it")
+NO_FILE_NOTE = ("kind other: this entry is no regular file (a device, a pipe, a socket), or its record on the disk is damaged, so it "
+                "gave no bytes to read. A hash of it is that of no data, and no match in it is no search of any contents: do not report "
+                "it as an empty file. cdexp_stat gives what is known of it")
 
 
 def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: str = "paths",
@@ -11436,8 +11438,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
         result.update(_damage_notes(items))
         if any("data_is" in item for item in items):
             result["data_is_note"] = HASHED_NOTHING_NOTE
-        if any(item.get("kind") == "other" for item in items):
-            result["kind_note"] = HASHED_OTHER_NOTE
+        if any(item.get("kind") == "other" and item.get("bytes") == 0 for item in items):
+            result["kind_note"] = NO_FILE_NOTE
         if timed_out is not None:
             result["stopped"] = "max_seconds"
             if rest:
@@ -12352,6 +12354,8 @@ async def cdexp_search_file(
     linked = _download_kind(told, short=True, link_cut=await _declared(LINK_CUT_FEATURE)) if kinds else {}
     if "link_note" in linked:
         result.update(linked, link_note=LINK_OWN_NOTE.format(what=LINK_OWN_WHAT["search"]))
+    elif linked.get("kind") == "other" and not scanned:
+        result.update(kind="other", kind_note=NO_FILE_NOTE)
     if recovery := _recovery(told):
         result.update(recovery, recovery_note=RECOVERY_NOTE)
     if second := _second_fat(told):
@@ -14204,7 +14208,7 @@ async def cdexp_hash_files(
                             **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {}),
                             **({"never_read_note": NEVER_READ_NOTE} if nevers else {}),
                             **({"data_errors_note": DATA_ERRORS_NOTE} if wrongs else {}),
-                            "kind_note": HASHED_OTHER_NOTE,
+                            "kind_note": NO_FILE_NOTE,
                             "data_is_note": HASHED_NOTHING_NOTE,  # its data may be nothing but zeros (acf_4edf5a97)
                             **_damage_notes([passes])}) \
                 > PAGE_BUDGET:
