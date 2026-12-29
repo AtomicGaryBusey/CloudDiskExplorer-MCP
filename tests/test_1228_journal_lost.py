@@ -47,6 +47,12 @@ def test_another_copys_journal_counts_too(name):
     assert "can be an ordinary change whose record was lost" in srv.JOURNAL_LOST_NOTE
 
 
+def test_the_help_says_when_a_finding_is_firm():
+    said = srv.ANALYSIS_HELP["check-times"]
+    assert "inconsistent is the firm finding, note is not" in said and "reaches back to the file's creation" in said
+    assert "before 26538a45 can call a logfile finding inconsistent without that" in said
+
+
 @pytest.mark.parametrize("kind, summary", [
     ("timeline", {"notes": ["the journal" + SOME]}), ("journal", None), ("journal", {}), ("journal", {"notes": "the journal" + SOME}),
     ("journal", {"notes": [None, "a file named the journal" + SOME, "the journal was read whole"]})])

@@ -20254,6 +20254,12 @@ _help_more("check-times", (  # cdexp adoptions (2026-11-13), backlog item 50 (cd
     "On exFAT written by macOS, access times are not kept as files are read: an access time macOS wrote alone (no "
     "created or modified time in the same minute) is weak evidence of when the file was read, and can fall before "
     "its creation; its created and modified times read right as UTC."))
+_help_more("check-times", (  # cdexp 1b7eac5b and 26538a45: no feature tells them, so it is said for every cdexp
+    "severity: inconsistent is the firm finding, note is not. A usn, logfile or history finding rests on a record that the change "
+    "journal does not have, and $LogFile does not have every change of a time made through Windows' API. So it shows a write outside "
+    "NTFS only where the change journal was read whole and reaches back to the file's creation. A cdexp before 26538a45 can call a "
+    "logfile finding inconsistent without that (no change journal, or one that starts later): compare the file's created time with the "
+    "oldest record of kind journal before reporting one as made outside NTFS."))
 _help_more("ext-deleted", (
     "journal_volume (feature ext-external-journal, cdexp dc90676+, refused without it): the label of this disk's "
     "volume that holds the file system's external journal (mke2fs -O journal_dev; without it a note gives the "
