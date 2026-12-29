@@ -81,6 +81,41 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261229b: d05eafe (named 2026-12-29, tag object 8938c22932a9a7123aea5b374aa773253bb0965b)
+
+cdexp: `stable-20261229b` (a4fe3732, tag object bdf448d40be704964be6426fad94b73c34e4706c).
+
+New since 20261229:
+
+- **The known faults of the pair before are closed (cdexp).** On JFFS2, a file with a damaged node says so wherever it is read. On F2FS, a file whose inode was overwritten, a volume whose first superblock lost its feature bits, and names lost with a sector of their folder are each said. On FAT and exFAT, a file whose 8.3 entry was overwritten is said, and so are names that can be missing after a sector of zeros.
+- Where a folder can have lost names, `names_lost_warning` (or `names_lost_unknown`) comes first in a listing, a search and an analysis of 0 rows.
+- An ext or XFS volume that lost its superblock opens by a copy (cdexp), and says so. On ext, what a copy does not keep (how it was unmounted, what is free) is null.
+- A Btrfs volume whose log tree was not replayed has a LABEL@replayed view (cdexp), as ext and XFS have. A ref is of one volume: from a volume to its view, go by path.
+- diff no longer gives an unchanged file as modified because its number in cdexp's list moved (cdexp; Btrfs, UDF, ISO 9660, archives, SquashFS, cramfs, EROFS).
+- Reading, searching or hashing a device or a pipe says that there was nothing to read (`kind_note`).
+- Where cdexp says that a folder is damaged on the disk itself, no answer advises building the index again.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,508 passed, 0 failed, 88 skipped (exit 0; one process, and the same in 4 parts) | 22:39 |
+| Windows 11 x64 | 1 | 12,471 passed, 0 failed, 0 errors, 125 skipped (exit 0; one process; the same skips as the pair before) | 27:36 |
+| Windows 11 ARM64 (RTX) | 2 | 12,500 passed, 0 failed, 96 skipped (exit 0; one process; the same skips as the pair before) | 28:32 |
+| Linux ARM64 (ZGX) | 2 | (not run: its session is offline) | |
+
+cdexp's own whole runs (tools/ci.py): on this Mac 9,953 passed, 0 failed, and the 32 tests that need unrar apart; GUI sweep 968 of 968 (reported by its session). On Windows x64 (Azure VM): 9,989 passed, 0 failed, 149 skipped (reported by that machine's session). Not run on Windows ARM64.
+
+Known in it, cdexp's (reported by its session, whose own record lists more). The first four are corrected after it:
+
+- On ext2, ext3 and ext4, an entry's kind is what the folder that names it says. Where its inode says another, a link has no target and a folder no files (0b4e55c7).
+- On ext4, changes that are in fast commits alone are left out of the replayed view, which says so; with nothing else pending there is no view (9256c676).
+- An XFS version 4 volume has no replayed view. Of version 5, a view is made of some volumes that Linux refuses to mount (e1ed4d18).
+- Nothing says that a local image changed while it was read (4ba7956a).
+- Not corrected: the contents that ext-deleted recovers can be another file's, with only the standing words that free blocks may have been overwritten.
+
+Deployed on this Mac on 2026-12-29, 12:51 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
+
+Rollback: 20261229.
+
 ### mcp-stable-20261229: 014d772 (named 2026-12-29, tag object 955eae83ed3e5262dbf5ea35da80e1593d9d3036)
 
 cdexp: `stable-20261229` (900dd255, tag object aaa937f6e03e615de7ca21e0d5d90025adf03e86).
