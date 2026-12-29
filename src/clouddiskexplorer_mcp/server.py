@@ -1571,6 +1571,22 @@ LIST_UNREAD_UNKNOWN = (
     "list of files was made from any of them: that is not known, and files can be missing here. Build the index again once "
     "(cdexp_index_volume with rebuild: true), which settles it, before reporting anything as absent from this volume")
 _LIST_UNREAD_SAID = "of what the list of files is made from, "
+# cdexp 9a0b0611 (2026-12-29, no feature): on FAT and exFAT, a folder's end reads as a sector overwritten with zeros does, and the names
+# after it are in no listing. The index's build compares the clusters in use with those that listed entries name, and gives its finding
+# among the volume's problems alone: a search for such a name answered "0 matches", complete.
+NAMES_LOST_WARNING = (
+    "clusters of this volume are in use that no listed entry names, and at least one folder ends where a sector of zeros begins: names "
+    "can have been overwritten there, and files can be missing from every listing. Report nothing as absent from this volume on a "
+    "listing, a search or an analysis of its files alone, and say this in a report. cdexp_disk_info's problems of the volume give the "
+    "folders; what the lost files held can still be on the disk (cdexp_search_bytes)")
+NAMES_LOST_UNKNOWN = (
+    "at least one folder of this volume ends where a sector of zeros begins, as where names were overwritten, and cdexp could not tell "
+    "whether any were: files can be missing here. cdexp_disk_info's problems of the volume say why. Report nothing as absent from this "
+    "volume on its files alone without saying so")
+# Matched at the start only: folders' names, from the evidence, stand at the end.
+_NAMES_LOST_SAID = re.compile(r"[0-9,]{1,20} (?:chain|cluster)\(s\)(?: of clusters)? are in use, and nothing that is listed names them")
+_NAMES_LOST_UNTOLD = re.compile(r"whether (?:names are missing is not known|clusters are in use that nothing listed names )")
+_names_lost: dict[tuple[str, str], bool] = {}  # volumes that can lack names so (True), or where cdexp could not tell (False)
 _list_unread: dict[tuple[str, str], bool] = {}  # volumes whose list was made from such sectors (True), or where that is not known (False)
 
 
@@ -1594,6 +1610,8 @@ def _journal_fields(disk: str, volume: str) -> dict[str, Any]:
                            {"journal_unknown": JOURNAL_UNKNOWN_WARNING} if (disk, volume) in _journal_unknown else {})
     if (lost := _list_unread.get((disk, volume))) is not None:
         out.update({"list_unread_warning": LIST_UNREAD_WARNING} if lost else {"list_unread_unknown": LIST_UNREAD_UNKNOWN})
+    if (lost := _names_lost.get((disk, volume))) is not None:
+        out.update({"names_lost_warning": NAMES_LOST_WARNING} if lost else {"names_lost_unknown": NAMES_LOST_UNKNOWN})
     if view := _replayed_views.get((disk, volume)):
         out.update(replayed_volume=view, replayed_volume_note=REPLAYED_OFFERED)
     if isinstance(volume, str) and volume.endswith(REPLAYED_SUFFIX):
@@ -1732,7 +1750,8 @@ async def _journal_no_rows(disk: Any, volume: Any, total: Any) -> dict[str, Any]
         return {}
     await _journal_look(disk, volume)
     said = _journal_fields(disk, volume)
-    return said if said.keys() & {"journal_warning", "journal_unsure", "journal_unknown", "list_unread_warning", "list_unread_unknown"} else {}
+    return said if said.keys() & {"journal_warning", "journal_unsure", "journal_unknown", "list_unread_warning", "list_unread_unknown",
+                                  "names_lost_warning", "names_lost_unknown"} else {}
 
 
 async def _journal_read(disk: str, volume: str) -> None:
@@ -1802,7 +1821,7 @@ def _problems_listed(disk: str, volumes: Any, waiting: Any = None) -> None:
     list (_whole_list) sets all of the disk's: one with none, or no longer listed, is forgotten (Codex's review of 91486079, Low).
     Any other only adds: it takes nothing off, of a volume that it has either (Codex's review of c3b322c0)."""
     if _whole_list(volumes, waiting):
-        for memory in (_volume_problems, _volumes_unread, _list_unread):  # those that it has are set again below
+        for memory in (_volume_problems, _volumes_unread, _list_unread, _names_lost):  # those that it has are set again below
             for key in [k for k in memory if k[0] == disk]:
                 del memory[key]
     for v in volumes if isinstance(volumes, list) else ():
@@ -1816,6 +1835,10 @@ def _problems_listed(disk: str, volumes: Any, waiting: Any = None) -> None:
         if v["label"].endswith(REPLAYED_SUFFIX):
             continue
         said = v["problems"] if isinstance(v.get("problems"), list) else []
+        if any(isinstance(p, str) and _NAMES_LOST_SAID.match(p) for p in said):
+            _names_lost[key] = True
+        elif any(isinstance(p, str) and _NAMES_LOST_UNTOLD.match(p) for p in said):
+            _names_lost.setdefault(key, False)
         journal = sum(1 for p in said if _about_journal(p))
         lists = sum(1 for p in said if lost and isinstance(p, str) and p.startswith(_LIST_UNREAD_SAID))
         count = max(_count(v.get("problem_count")) or 0, len(said)) - journal - lists  # those have flags of their own
@@ -23368,8 +23391,9 @@ NOTHING_FROM_NOTE = ("nothing_from: paths asked for from which cdexp copied noth
 # cdexp 0ec24076 (export-left-out, asked for here): how many entries below the folders exported have no contents to copy, by kind.
 # They have no row in the manifest; message says it too, at its end.
 LEFT_OUT_KINDS = ("symlink", "junction", "other")
-LEFT_OUT_NOTE = ("left_out: entries below the folders asked for that were not copied, as they have no contents of their own, by kind (other: a "
-                 "device, a pipe, a socket, or an entry whose type is not known). cdexp_find with under and kind lists them")
+LEFT_OUT_NOTE = ("left_out: entries below the folders asked for that were not copied, by kind. Links, devices, pipes and sockets have no "
+                 "contents of their own. other can also be a file whose record on the disk is lost or damaged: what it held is not known, "
+                 "so do not report it as empty. cdexp_find with under and kind lists them, with entry_note where cdexp says why")
 
 
 def _left_out(job: dict[str, Any]) -> dict[str, int]:
@@ -27173,7 +27197,7 @@ def _forget_disk_facts(disk: Any, generation: Any = None) -> None:
             if generation is not None and built_in(key) == str(generation)}
     for memory in (_incomplete, _index_newest, _prefetch_stopped, _prefetch_cleared, _index_beside_seen, _journal_behind,
                    _journal_unknown, _journal_clean, _journal_unsure, _journal_looked, _replayed_views, _volume_problems,
-                   _volumes_unread, _list_unread):
+                   _volumes_unread, _list_unread, _names_lost):
         for key in [k for k in memory if k[0] == disk and k not in kept]:
             memory.discard(key) if isinstance(memory, set) else memory.pop(key)
     _images_cut.pop(disk, None)
