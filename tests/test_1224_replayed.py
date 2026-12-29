@@ -16,13 +16,16 @@ import clouddiskexplorer_mcp.server as srv
 VIEW = {"label": "0@replayed", "fs_type": "ext", "indexed": False, "replayed": {"of": "0", "note": "n"}}
 
 
-@pytest.fixture(params=["ext4-cut", "xfs-cut", "xfs-cut-v4", "btrfs-cut"])
+@pytest.fixture(params=["ext4-cut", "ext4-cut-fast", "xfs-cut", "xfs-cut-v4", "btrfs-cut"])
 def cut(saved, request):  # noqa: F811
     module = {"xfs-cut": "xfsreplay.py", "xfs-cut-v4": "xfsreplay.py", "btrfs-cut": "btrfsreplay.py"}.get(request.param, "replayed.py")
     if not (CDEXP_SRC / "cdexp" / module).is_file():
         pytest.skip(f"this cdexp makes no view of {request.param}")
     if request.param == "xfs-cut-v4" and "is made of XFS version 5 only" in (CDEXP_SRC / "cdexp" / module).read_text(encoding="utf-8"):
         pytest.skip("this cdexp makes no view of an XFS version 4 volume")
+    if request.param == "ext4-cut-fast" and '"replayed-fast-commits"' not in (
+            CDEXP_SRC / "cdexp" / "gui" / "server.py").read_text(encoding="utf-8"):
+        pytest.skip("this cdexp does not replay fast commits")
     return saved("btrfs-cut-2" if request.param == "btrfs-cut" else request.param)
 
 
@@ -54,7 +57,11 @@ async def test_the_view_is_offered_with_the_volume_and_marked_when_read(call, cu
                 refs[volume] = {e["ref"]: e["path"] for e in out["entries"]}
     assert names["0"] != names["0@replayed"]
     # The same number is another file in the view: both notes say to go by path
-    assert [ref for ref, path in refs["0"].items() if refs["0@replayed"].get(ref, path) != path]
+    moved = [ref for ref, path in refs["0"].items() if refs["0@replayed"].get(ref, path) != path]
+    if cut == "jr-ext4-cut-fast":  # its fast commits only made files
+        assert not moved and names["0@replayed"] - names["0"] == {f"/d/made{n}.txt" for n in range(3)}
+    else:
+        assert moved
     assert "go from one to the other by path" in srv.REPLAYED_OFFERED and "another file: go by path" in srv.REPLAYED_NOTE
 
 
