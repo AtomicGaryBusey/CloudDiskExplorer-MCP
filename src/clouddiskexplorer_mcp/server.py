@@ -23344,6 +23344,30 @@ NOT_EXPORTED_MARK = "NOT EXPORTED"
 NOT_EXPORTED_NOTE = ("not_exported lists files cdexp could not copy (each with cdexp's reason; the provenance logs record "
                      "them as not_exported): they are not in the export folder")
 
+# Checking CDE's correction of 2026-12-28: cdexp takes only regular files, so an export of a path that is something else (a
+# device, a socket; before 4209abdd an ext file whose inode is lost) ended as done, "Exported 0 of 0 file(s)", no error.
+NOTHING_FROM_NOTE = ("nothing_from: paths asked for from which cdexp copied nothing, and gave no reason: a folder with no files (or only "
+                     "deleted ones, without deleted: true), or an entry that is no regular file, such as a device, or one whose record "
+                     "on the disk is damaged. They are not in the export folder, and that does not say that they are empty: "
+                     "cdexp_stat gives each one's kind and notes")
+
+
+def _nothing_from(paths: list[str], rows: list[tuple[str, Any]]) -> list[str]:
+    """The paths asked for that no row of the manifest (its path and ref, the not exported ones too) belongs to. [] where a row
+    belongs to none of them (it came by another spelling, or a folder's @N), as nothing is then known of the others."""
+    def plain(path: str) -> str:
+        return unicodedata.normalize("NFC", path).casefold().strip("/")
+
+    def holds(asked: str, row: tuple[str, Any]) -> bool:
+        if re.fullmatch(r"@\d+", asked):
+            return str(row[1]) == asked[1:]
+        asked, path = plain(asked), plain(row[0])
+        return not asked or path == asked or path.startswith((asked + "/", asked + ":"))
+
+    if any(not any(holds(p, row) for p in paths) for row in rows):
+        return []
+    return [p for p in dict.fromkeys(paths) if not any(holds(p, row) for row in rows)]
+
 
 # cdexp 62fd5d5b (asked for here; no feature, the manifest's header says it): a deleted file's copy has clusters and
 # clusters_in_use in its row, "unknown" in both where they cannot be worked out, both empty for a live or resident file.
@@ -23504,6 +23528,8 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
     manifest = export.Manifest(target / export.MANIFEST_NAME)
     files: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []  # overnight item c0: rows cdexp marked NOT EXPORTED
+    seen: list[tuple[str, Any]] = []  # every row's path and ref
+    nothing: list[str] = []
     status, message, errors = "interrupted", "", []
     short: dict[str, Any] = {}  # what the disk's source did not give, for the end record
     lost = False  # cdexp did not answer for the job, so the folder's manifest is looked at once more
@@ -23514,6 +23540,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
         records = [_not_exported_record(disk, volume, job_id, row) if _not_exported(row)
                    else await _file_record(disk, volume, job_id, row, target, ask) for row in rows]
         await _to_end(export.append, logs, records)
+        seen.extend((r["source"]["path"], r["source"]["ref"]) for r in records)
         files.extend({"path": r["source"]["path"], "destination": r["destination"], "sha256": r["hashes"]["sha256"],
                       "verified": r["check"]["verified"], **({"cut_short": True} if "cut_short" in r else {}),
                       **({"data_is": r["data_is"]} if "data_is" in r else {}),
@@ -23540,7 +23567,9 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                 if status == "done" and copied and int(copied.group(1)) != len(files):
                     status = "done_with_gaps"
                     message += f" (but {len(files)} file(s) are in the provenance log)"
-                return _export_summary(status, message, errors, files, logs, failed)
+                if status == "done":
+                    nothing = _nothing_from(header.get("requested", {}).get("paths", []), seen)
+                return _export_summary(status, message, errors, files, logs, failed, nothing)
             await asyncio.sleep(EXPORT_POLL)
     except asyncio.CancelledError:
         message = EXPORT_INTERRUPTED
@@ -23562,6 +23591,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
             await asyncio.shield(asyncio.to_thread(export.append, logs, [{
                 "record": "end", "job": job_id, "status": status, "message": message, "errors": errors,
                 "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed), **short,
+                **({"nothing_from": nothing} if nothing else {}),
                 **({"cut_short": n} if (n := _cut_copies(files).get("cut_short")) else {}),
                 **({"not_whole": n} if (n := _part_copies(files).get("not_whole")) else {}),
                 **({"read_past_damage": n} if (n := _damaged_copies(files).get("read_past_damage")) else {}),
@@ -23571,11 +23601,14 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
 
 
 def _export_summary(status: str, message: str, errors: list, files: list[dict[str, Any]],
-                    logs: list[Path], failed: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                    logs: list[Path], failed: list[dict[str, Any]] | None = None,
+                    nothing: list[str] | None = None) -> dict[str, Any]:
     unverified = [f for f in files if not f["verified"]]
     failed = failed or []
     gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
             "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
+    if nothing:
+        gone.update(nothing_from_count=len(nothing), nothing_from=_fit(nothing, PAGE_BUDGET // 8), nothing_from_note=NOTHING_FROM_NOTE)
     return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
             **gone, **_part_copies(files), **_damaged_copies(files), **_cut_copies(files), **_reused(files), **_zeros_copies(files), "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
