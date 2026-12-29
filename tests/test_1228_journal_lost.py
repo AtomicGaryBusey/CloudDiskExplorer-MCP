@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import gzip
 import lzma
+import mmap
+import shutil
 import subprocess
 
 import pytest
@@ -70,10 +72,15 @@ async def test_it_is_said_of_the_journals_of_a_real_ntfs_volume(call, cdexp_env,
         pytest.skip("this cdexp says nothing of it")
     tests = CDEXP_SRC / "tests" / "test_journals_listed_never_read.py"
     packed = next((CDEXP_SRC / "tests" / "fixtures").glob("history.*.?z"))
-    raw = (lzma if packed.suffix == ".xz" else gzip).decompress(packed.read_bytes())
-    raw += bytes(-len(raw) % 32768)
-    for name, lost in (("all", range(0, len(raw), 512)), ("last", [len(raw) - 512])):
-        (tmp_path / f"{name}.E01").write_bytes(_e01(raw, list(lost)))
+    unpacked = tmp_path / "unpacked"  # 800 MiB: on the disk, mapped, and never whole in memory
+    with (lzma if packed.suffix == ".xz" else gzip).open(packed) as source, unpacked.open("wb") as target:
+        shutil.copyfileobj(source, target, 1 << 20)
+        target.write(bytes(-target.tell() % 32768))
+    with unpacked.open("rb") as held, mmap.mmap(held.fileno(), 0, access=mmap.ACCESS_READ) as raw:
+        images = {name: _e01(raw, list(lost)) for name, lost in (("all", range(0, len(raw), 512)), ("last", [len(raw) - 512]))}
+    unpacked.unlink()
+    for name, image in images.items():
+        (tmp_path / f"{name}.E01").write_bytes(image)
         disk = f"lost-ntfs-{name}"
         subprocess.run([str(CDEXP), "add", disk, str(tmp_path / f"{name}.E01")], env=cdexp_env, check=True, capture_output=True)
         volume = next(v["label"] for v in (await call("cdexp_disk_info", disk=disk))["volumes"] if v["fs_type"] == "ntfs")
