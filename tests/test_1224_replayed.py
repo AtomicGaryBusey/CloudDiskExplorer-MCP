@@ -16,11 +16,13 @@ import clouddiskexplorer_mcp.server as srv
 VIEW = {"label": "0@replayed", "fs_type": "ext", "indexed": False, "replayed": {"of": "0", "note": "n"}}
 
 
-@pytest.fixture(params=["ext4-cut", "xfs-cut", "btrfs-cut"])
+@pytest.fixture(params=["ext4-cut", "xfs-cut", "xfs-cut-v4", "btrfs-cut"])
 def cut(saved, request):  # noqa: F811
-    module = {"xfs-cut": "xfsreplay.py", "btrfs-cut": "btrfsreplay.py"}.get(request.param, "replayed.py")
+    module = {"xfs-cut": "xfsreplay.py", "xfs-cut-v4": "xfsreplay.py", "btrfs-cut": "btrfsreplay.py"}.get(request.param, "replayed.py")
     if not (CDEXP_SRC / "cdexp" / module).is_file():
         pytest.skip(f"this cdexp makes no view of {request.param}")
+    if request.param == "xfs-cut-v4" and "is made of XFS version 5 only" in (CDEXP_SRC / "cdexp" / module).read_text(encoding="utf-8"):
+        pytest.skip("this cdexp makes no view of an XFS version 4 volume")
     return saved("btrfs-cut-2" if request.param == "btrfs-cut" else request.param)
 
 

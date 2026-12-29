@@ -1556,9 +1556,8 @@ def _journal_set(key: tuple[str, str], state: set[tuple[str, str]]) -> None:
 
 
 # cdexp 4c15fc47 (feature replayed-view): where an ext3 or ext4 volume's journal (since 43e68b59, feature
-# replayed-view-xfs, an XFS version 5 volume's log too; since 69e06b41, feature replayed-btrfs, a Btrfs volume's log tree) holds
-# what is not in place, a second volume
-# shows it with the journal replayed in memory. Both are evidence: the volume as it lies still lists what the view has not.
+# replayed-view-xfs, an XFS version 5 volume's log too, and since e1ed4d18 a version 4 one's; since 69e06b41, feature
+# replayed-btrfs, a Btrfs volume's log tree) holds what is not in place, a second volume shows it with the journal replayed in memory. Both are evidence: the volume as it lies still lists what the view has not.
 REPLAYED_SUFFIX = "@replayed"
 _replayed_views: dict[tuple[str, str], str] = {}  # a volume with such a view: the view's label
 REPLAYED_OFFERED = ("replayed_volume is this volume with its journal replayed in memory by cdexp: about what Linux would show "
