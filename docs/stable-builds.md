@@ -114,6 +114,8 @@ Known in it, cdexp's (reported by its session, whose own record lists more). The
 
 Deployed on this Mac on 2026-12-29, 12:51 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 
+Deployed on Windows 11 x64 on 2026-12-29, 12:51:59 PST (20:51:59 UTC), as its session reports: both tags good, their objects and commits as given here; no lock changes; the old server stopped first; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings). An export through the new server gave the expected SHA-256, and 16 of 16 NTFS-compressed files their right sizes and hashes.
+
 Rollback: 20261229.
 
 ### mcp-stable-20261229: 014d772 (named 2026-12-29, tag object 955eae83ed3e5262dbf5ea35da80e1593d9d3036)
