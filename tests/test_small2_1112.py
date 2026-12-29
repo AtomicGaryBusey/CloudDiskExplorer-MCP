@@ -588,6 +588,13 @@ def _search_find(monkeypatch, headers: dict, features: list[str]):
     _features(monkeypatch, features)
 
 
+async def test_search_files_sends_to_no_rebuild_that_brings_nothing_back(call, monkeypatch):
+    note = "/usr/php could not be read when the index was built (x): ...; indexing again would not bring it back: it is damaged or overwritten on the disk"
+    _search_find(monkeypatch, {srv.UNREAD_HEADER: "1", "X-Cdexp-Note": quote(note)}, [srv.UNREAD_FLAG])
+    out = await call("cdexp_search_files", disk="web", volume="2", pattern="x", under="/usr/php/lib")
+    assert out["not_read"] is True and out["not_read_note"] == srv._no_rebuild(srv.SEARCH_FILES_NOT_READ)
+
+
 @pytest.mark.parametrize("headers, features, expected", [
     ({srv.UNREAD_HEADER: "1"}, [srv.UNREAD_FLAG], True),
     ({srv.UNREAD_HEADER: "0"}, [srv.UNREAD_FLAG], False),

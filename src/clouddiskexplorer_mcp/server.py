@@ -1432,6 +1432,18 @@ UNREAD_TAIL = ("): what it holds is missing from the index, not absent from the 
 # notes here then said to build the index again, against it. Taken at the end alone: folders' names, from the evidence, stand before it.
 _DAMAGED_SAID = re.compile(r"; indexing again would not bring (?:it|them) back: (?:it is|they are) damaged or overwritten on the disk\)?\Z")
 _DAMAGED_END = " Building the index again changes nothing: the damage is on the volume. Report that it could not be read"
+
+
+def _all_damaged(note: Any) -> bool:
+    """Whether an X-Cdexp-Note, as sent, ends in cdexp's word that the folders not read are damaged on the disk."""
+    return bool(_DAMAGED_SAID.search(unquote(str(note or ""))))
+
+
+def _no_rebuild(note: str) -> str:
+    """One of the notes here that end by sending to a rebuild, for folders that a rebuild reads no more of."""
+    return note.partition(" Rebuild the index")[0] + _DAMAGED_END
+
+
 NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies, or may lie, in a folder its index build could not read (unread): "
                          "the path is not known to be absent from the volume, only from the index; rebuild the index "
                          "with cdexp_index_volume rebuild: true before taking it as missing"
@@ -2021,8 +2033,7 @@ FIND_NOT_READ_NONE = ("cdexp says a folder its index build could not read, or re
                       "absence from the volume. Rebuild the index with cdexp_index_volume rebuild: true before taking "
                       "it as one"
                       + REBUILD_AGAIN)
-FIND_DAMAGED_NOTE = FIND_NOT_READ_NOTE.partition(" Rebuild the index")[0] + _DAMAGED_END
-FIND_DAMAGED_NONE = FIND_NOT_READ_NONE.partition(" Rebuild the index")[0] + _DAMAGED_END
+FIND_DAMAGED_NOTE, FIND_DAMAGED_NONE = _no_rebuild(FIND_NOT_READ_NOTE), _no_rebuild(FIND_NOT_READ_NONE)
 UNDER_UNREAD_NOTE = ("cdexp says this folder lies in a folder its index build could not read (unread): it is missing "
                      "from the index, not known to be absent from the volume, so nothing was searched; rebuild the "
                      "index with cdexp_index_volume rebuild: true"
@@ -2262,7 +2273,7 @@ async def _unread_doubt(disk: str, volume: str, route: str, found: list[Any]) ->
                         pass  # the count is not known: the rest is
                 count = _unread_count(disk, volume, headers)
                 return {"not_read": True, **({"unread_folders": count} if count else {}),
-                        "not_read_note": SYSTEM_UNREAD_NOTE.format(
+                        "not_read_note": (_no_rebuild(SYSTEM_UNREAD_NOTE) if _DAMAGED_SAID.search(exc.message) else SYSTEM_UNREAD_NOTE).format(
                             what=UNREAD_WHAT[family], count=" (unread_folders in all)" if count else ""), **out}
     except Exception:  # noqa: BLE001 - never the reason a call fails
         pass
@@ -9313,8 +9324,7 @@ async def _find(*,
     elif result.get("not_read"):
         # "nothing in it matches" would be wrong: the folder, one above it, or (backlog item 40, cdexp 4fbf780,
         # find-unread-anywhere) one below it or anywhere on the volume, was not read
-        damaged = _DAMAGED_SAID.search(unquote(cdexp_notes.get("note") or ""))
-        result["not_read_note"] = ((FIND_DAMAGED_NOTE if rows else FIND_DAMAGED_NONE) if damaged else
+        result["not_read_note"] = ((FIND_DAMAGED_NOTE if rows else FIND_DAMAGED_NONE) if _all_damaged(cdexp_notes.get("note")) else
                                    FIND_NOT_READ_NOTE if rows else FIND_NOT_READ_NONE)
     elif not rows and not _same_path(under, "/") and noise_excluded:
         result["under_note"] = NOISE_UNDER_NOTE
@@ -13700,7 +13710,8 @@ async def cdexp_search_files(
     # Backlog item 37: the selection's own find says when under lies in a folder the index build could not read
     # (X-Cdexp-Unread, else cdexp's note): files there are missing from the selection, not absent from the volume.
     said = await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note"))
-    unread = ({"not_read": True, "not_read_note": SEARCH_FILES_NOT_READ} if said else
+    unread = ({"not_read": True, "not_read_note": _no_rebuild(SEARCH_FILES_NOT_READ) if _all_damaged(cdexp_notes.get("note"))
+               else SEARCH_FILES_NOT_READ} if said else
               {"not_read": None, "not_read_note": NOTE_CUT_UNREAD} if said is None else {})  # backlog item 49
     await _journal_look(disk, volume)
     unread = {**_journal_fields(disk, volume), **unread}  # a file the listing lacks was not searched
@@ -17822,6 +17833,7 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
     # Hunt 3, item 1: a find of the whole volume says whether a folder went unread; then no count here is the volume's.
     unread_folders = _unread_count(disk, volume, headers)
     unread = _find_unread(headers) or unread_folders is not None
+    unread_damaged = _all_damaged(headers.get("X-Cdexp-Note"))
     # Recycled files are live files to the file system: the Recycle Bin's index files are where they show.
     recycled: list[str] = []
     recycled_more = False  # hunt 3, item 7: cdexp's find stopped at its limit, so there can be more
@@ -17935,7 +17947,7 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
                 counted[key] = f"at least {counted[key]}" if counted[key] else None
         result = {"_untrusted": UNTRUSTED, "not_read": True,
                   **({"unread_folders": unread_folders} if unread_folders else {}),
-                  "not_read_note": TRIAGE_UNREAD_NOTE, **result}
+                  "not_read_note": _no_rebuild(TRIAGE_UNREAD_NOTE) if unread_damaged else TRIAGE_UNREAD_NOTE, **result}
     result = {"_untrusted": UNTRUSTED, **_index_warning(disk, volume), **_problems_of(info, volume), **result}
     if metadata and metadata.get("notes"):
         result["volume_notes"] = metadata["notes"]  # cdexp's own: hidden sectors, dirty flags, a fresh format

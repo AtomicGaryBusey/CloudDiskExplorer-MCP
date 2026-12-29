@@ -112,7 +112,7 @@ SUMS = ("accounts", "system", "network", "usb", "timezone")
 
 
 @pytest.mark.parametrize("seen", [True, False])
-async def test_an_unread_windows_folder_is_no_none(call, disk_of, seen):
+async def test_an_unread_windows_folder_is_no_none(call, disk_of, monkeypatch, seen):
     name = f"badw{seen}"
     label, job = await disk_of(name, WINDOWS_TREE, "WINDOWS")
     assert job["incomplete"] is True
@@ -123,11 +123,21 @@ async def test_an_unread_windows_folder_is_no_none(call, disk_of, seen):
         assert out["found"] == [] and out["not_read"] is True and out["unread_folders"] == 1, tool
         assert "System32\\config" in out["not_read_note"] and "WINDOWS" not in out["not_read_note"]
         assert "(unread_folders in all)" in out["not_read_note"]
+        assert "Building the index again changes nothing" in out["not_read_note"] and "ebuild" not in out["not_read_note"]  # it is damaged
         assert "note" not in out and "none_found_note" not in out
         assert ("index_warning" in out) is seen
     triage = await call("cdexp_triage", disk=name, volume=label)
     assert triage["not_read"] is True and triage["unread_folders"] == 1
-    assert triage["not_read_note"] == srv.TRIAGE_UNREAD_NOTE
+    assert triage["not_read_note"] == srv._no_rebuild(srv.TRIAGE_UNREAD_NOTE)
+    get = srv.client.get
+
+    async def unanswered(*segments, **more):  # as where the disk's source did not answer: a rebuild can help
+        found, headers = await get(*segments, **more)
+        return found, {**headers, "X-Cdexp-Note": "1 folder(s) ...; index the volume again to try them again"} if segments[-1] == "find" else headers
+    monkeypatch.setattr(srv.client, "get", unanswered)
+    monkeypatch.setattr(srv, "UNREAD_HEADER", "x-cdexp-unread")  # (httpx gives lower-case names, once copied)
+    again = await call("cdexp_triage", disk=name, volume=label)
+    assert again["not_read_note"] == srv.TRIAGE_UNREAD_NOTE
     assert triage["deleted"]["count"] is None and ("index_warning" in triage) is seen
 
 
@@ -197,6 +207,7 @@ async def test_macos_own_folders_too(call, monkeypatch, fs_type, tool):
     _unread(monkeypatch, fs_type, [], [MAC[tool]], NOTE)
     out = await call("cdexp_" + tool, disk="mac", volume="1")
     assert out["not_read"] is True and out["unread_folders"] == 7 and "macOS" in out["not_read_note"]
+    assert "rebuild: true" in out["not_read_note"]  # cdexp does not say that it is damaged
     _unread(monkeypatch, fs_type, [], ["/Users"], NOTE)
     assert "not_read" not in await call("cdexp_" + tool, disk="mac", volume="1")
 
