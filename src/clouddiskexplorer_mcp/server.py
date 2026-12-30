@@ -5957,9 +5957,13 @@ EXT_OTHER_DATA_NOTE = ("overwritten_rows counts this job's rows whose recovery s
                        "file_type are of what is there now, in whole or in part another file's: never report that "
                        "content, hash or type as the deleted file's, and an export or a hash of those runs is not of it")
 # cdexp 5b47778a (2026-12-25; the journal's bitmaps with 259a1160): the block that lists an ext2/3 file's blocks can be another's by now.
-EXT_UNSURE_NOTE = ("blocks_unsure_rows counts this job's rows whose recovery says not known to be the file's blocks: the block that lists "
-                   "the file's blocks can be another file's by now, so what it lists can be anything. They have no sha256. Never report "
-                   "the content at their data_runs as the deleted file's; an export or a hash of those runs is not known to be of it")
+# cdexp f9bb54f9: nor is it known whose they are where another deleted inode names them and no time tells which had them last. Every
+# build before it began such a row "recoverable" and gave its hash, so the words that say so are read as well, wherever they stand.
+EXT_UNSURE_NOTE = ("blocks_unsure_rows counts this job's rows whose blocks are not known to be the deleted file's, by recovery: another "
+                   "deleted inode names some of them too and nothing tells which file had them last, or the block that lists them can be "
+                   "another file's by now. Never report the content at their data_runs, or a sha256 or file_type of it, as the deleted "
+                   "file's, also where recovery begins with recoverable (cdexp before f9bb54f9, which gives a sha256 there too); an "
+                   "export or a hash of those runs is not known to be of it")
 EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows that cdexp says are only zeros (in recovery, contents, data, "
                   "blocks_state or note, by the kind): all of the data reads as "
                   "zeros (discarded by TRIM, never written, filled with zeros when used again, or the file held zeros). "
@@ -5968,7 +5972,8 @@ EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows that cdexp says are on
 EXT_OTHER_SHOWN_NOTE = ("overwritten_shown lists the rows on this page (their places on it, from 0) whose data_runs, "
                         "sha256 and file_type are of other data written since, not the deleted file's")
 EXT_UNSURE_SHOWN_NOTE = ("blocks_unsure_shown lists the rows on this page (their places on it, from 0) whose data_runs are not known to be "
-                         "the deleted file's: the block that lists them can be another file's by now")
+                         "the deleted file's, nor is a sha256 or file_type of them: another file can have had those blocks since")
+_BLOCKS_CONTESTED = re.compile(r"; [0-9]+ of its blocks are named by another deleted inode too \(")
 EXT_ZEROS_SHOWN_NOTE = ("only_zeros_shown lists the rows on this page (their places on it, from 0) whose data is all "
                         "zeros: not recovered, and their sha256 matches every other file of zeros of that size")
 
@@ -5982,8 +5987,8 @@ def _other_data(row: Any) -> str | None:
     if text.startswith("an older state of the file:"):
         text = text.partition("the older one is ")[2]
     return "overwritten" if text.startswith("overwritten:") else \
-        "blocks_unsure" if text.startswith("not known to be the file's blocks") else \
-        "only_zeros" if text.startswith("only zeros") else None
+        "only_zeros" if text.startswith("only zeros") else \
+        "blocks_unsure" if text.startswith("not known to be the file's blocks") or _BLOCKS_CONTESTED.search(text) else None
 
 
 # cdexp f37183e2 (feature only-zeros): the other kinds that recover files say it too, each in a column of its own, before or
@@ -35093,10 +35098,11 @@ UNREAD_HASH_NOTE = ("groups_with_unread_bytes counts the groups holding a row wi
 # cdexp c95c9273 and 17070b73: ext-deleted keeps the sha256 of a row whose blocks held other data since, or read as zeros.
 OTHER_DATA_HASH_NOTE = ("groups_with_other_data counts the groups holding a row whose sha256 does not tell one file from "
                         "another (other_data_rows in each, and data_is on the row). overwritten (from ext-deleted's "
-                        "recovery): the bytes there now are in whole or in part another file's. only_zeros: all of them are "
+                        "recovery): the bytes there now are in whole or in part another file's. blocks_unsure (from it "
+                        "too): they can be another deleted file's. only_zeros: all of them are "
                         "zeros, and every such file of one size has that hash. empty: no bytes, and every empty file has that "
                         "hash. A match in such a row does not show that the two were the same file, so these groups are left "
-                        "out of groups_across_jobs: read an overwritten group's other rows on their own")
+                        "out of groups_across_jobs: read the other rows of an overwritten or blocks_unsure group on their own")
 
 
 # Backlog of 2026-12-23: only an ext-deleted row said that its hash is of zeros (its recovery). A file of zeros or an
@@ -35491,8 +35497,9 @@ _help_more("ext-deleted", (  # cdexp c95c9273, 17070b73
     "but some held other data since, so data_runs, sha256 and file_type are of that data, never report them as this "
     "file's; \"an older state of the file:\" the last list of blocks is lost and an earlier version is given (the words "
     "after \"the older one is\" say what became of its blocks); \"only zeros\": discarded (TRIM), never written, zero-filled when used again, or the file held zeros, "
-    "so nothing was recovered (not said with hash: false); \"not known to be the file's blocks:\" (cdexp 5b47778a+) the block that "
-    "lists them can be another file's by now, so they can be anything (no sha256); \"partly reallocated\" may add that more blocks held other "
+    "so nothing was recovered (not said with hash: false); \"not known to be the file's blocks:\" (cdexp 5b47778a+) another "
+    "deleted inode names them too, or the block that lists them can be another file's by now, so they can be anything (no sha256; "
+    "cdexp before f9bb54f9 begins the first \"recoverable\", with a sha256, and says \"named by another deleted inode too\" later on); \"partly reallocated\" may add that more blocks held other "
     "data since. \"recoverable\" is still not proof: a file made and deleted between two journal commits leaves no "
     "trace of having used a block. Without the feature none of the first three is said, and a \"recoverable\" row's "
     "content and hash can be another file's."))

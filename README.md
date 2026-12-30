@@ -585,7 +585,7 @@ It was last checked against cdexp `8302027`.
 | `log_damage`: a `$LogFile` not read whole, first on the job and in `cdexp_flagged` | feature `logfile-damage-fields` (older builds say it in a note, `check-times` in its coverage only) |
 | `cdexp_accounts`: the sudo rules that match no account (`sudo_unmatched`) | `fef7609d` (feature `linux-sudo-unmatched`; older builds: how many there are) |
 | `journal`: `overwritten_before_delete` on `lifecycles` rows; `fat-orphans`: `summary.volume_geometry` | `3f0d3183`, `5655b4e0` (features `journal-overwritten-before-delete`, `fat-orphans-volume-geometry`; older builds do not give them) |
-| ext-deleted: rows whose list of blocks can be another file's by now (`blocks_unsure_rows`); blocks that only the journal's block bitmaps show given to another file since are `overwritten` | `5b47778a`, `259a1160` (no feature: older builds call such rows recoverable, with a hash) |
+| ext-deleted: rows whose blocks are not known to be the file's (`blocks_unsure_rows`): another deleted inode names them, or their list can be another file's; blocks that only the journal's block bitmaps show given to another file since are `overwritten` | `f9bb54f9`, `5b47778a`, `259a1160` (no feature: older builds call such rows recoverable, with a hash; the first are marked there too) |
 | `check-volume` on XFS: quota records checked too; on FAT and exFAT, the finding `folder` | `b8ea249a`, `c717b954` (no feature) |
 | `persistence` on ext and XFS: programs with file capabilities | `371367a5` (feature `persistence-capabilities`) |
 

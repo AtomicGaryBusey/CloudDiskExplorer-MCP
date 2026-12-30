@@ -22,12 +22,17 @@ GIVEN = ("overwritten: 150 of 150 blocks held other data since, though none is i
          "bitmaps show, by sequence 9, committed 2026-12-29T00:00:00Z)")  # cdexp 259a1160
 UNSURE = ("not known to be the file's blocks: its list of blocks can be another file's by now (block 9 of it was given to another file "
           "since, as the journal's block bitmaps show); ")
+CONTESTED = "; 2 of its blocks are named by another deleted inode too (14), and nothing here tells which file had them last"
+UNKNOWN = "not known to be the file's blocks: the journal gives them and none is in use now (they may still have been overwritten)"
 FINE = "recoverable: the journal gives its blocks and none is in use now"
 
 
 @pytest.mark.parametrize("text, what", [
     (OVER, "overwritten"), (GIVEN, "overwritten"), (OLDER + GIVEN, "overwritten"), (UNSURE + OVER, "blocks_unsure"),
-    (UNSURE + FINE, "blocks_unsure"), (OLDER + UNSURE + FINE, "blocks_unsure"), (ZEROS, "only_zeros"), (OLDER + OVER, "overwritten"), (OLDER + FINE, None), (FINE, None),
+    (UNSURE + FINE, "blocks_unsure"), (OLDER + UNSURE + FINE, "blocks_unsure"),
+    (UNKNOWN + CONTESTED, "blocks_unsure"), (FINE + CONTESTED, "blocks_unsure"), (OLDER + FINE + CONTESTED, "blocks_unsure"),
+    ("partly reallocated: 1 of 3 blocks are in use now" + CONTESTED, "blocks_unsure"),
+    (OVER + CONTESTED, "overwritten"), (ZEROS + CONTESTED, "only_zeros"), (ZEROS, "only_zeros"), (OLDER + OVER, "overwritten"), (OLDER + FINE, None), (FINE, None),
     ("partly reallocated: 1 of 3 blocks are in use now", None), (None, None)])
 def test_a_rows_data_is_read_from_recoverys_first_words(text, what):
     assert srv._other_data({"recovery": text}) == what
@@ -118,6 +123,11 @@ async def test_a_match_on_other_data_or_zeros_is_not_the_same_file(call, monkeyp
     assert [r.get("data_is") for r in groups["b"]["rows"]] == ["overwritten", None] and groups["b"]["other_data_rows"] == 1
     assert [r.get("data_is") for r in groups["c"]["rows"]] == ["only_zeros", None]
     assert "other_data_rows" not in groups["a"] and not any("data_is" in r for r in groups["a"]["rows"])
+    results["1"][1]["recovery"] = FINE + CONTESTED  # cdexp before f9bb54f9: a hash of what can be another file's
+    out = await call("cdexp_match_hashes", job_ids=["1", "2"])
+    unsure = next(g for g in out["groups"] if g["sha256"][0] == "b")
+    assert unsure["rows"][0]["data_is"] == "blocks_unsure" and out["groups_across_jobs"] == 1
+    assert "blocks_unsure (from it too)" in out["other_data_note"]
     results["1"] = results["1"][:1]
     out = await call("cdexp_match_hashes", job_ids=["1", "2"])
     assert "groups_with_other_data" not in out and "other_data_note" not in out
