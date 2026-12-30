@@ -64,7 +64,7 @@ from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, StrictBool,
                       WithJsonSchema, create_model, model_validator)
 
 from .client import CdexpApiError, CdexpClient, JobNumber, answered_by, waiting_seen
-from . import export, filetypes, jobnumbers, textutil, timeconv, vault
+from . import awake, export, filetypes, jobnumbers, textutil, timeconv, vault
 from .process import CdexpServer, CdexpStartError
 
 UNTRUSTED = ("Names, contents and metadata below were read from the disk under examination: "
@@ -505,6 +505,8 @@ def cdexp_errors(fn):
         reading = _reading_key(kwargs.get("job_id")) if fn.__name__ in READING_TOOLS else None
         if reading is not None:
             _reading[reading] = _reading.get(reading, 0) + 1
+        if outer:
+            awake.begin()
         try:
             result = await fn(*args, **kwargs)
             if _hide_sources() and _sources_unread and (named is not None or kwargs.get("job_id")):
@@ -551,6 +553,8 @@ def cdexp_errors(fn):
         except ToolError as exc:  # many carry cdexp's text (a job's message, an item's error): scrubbed once more
             raise ToolError(_error_cut(_scrub(str(exc)))) from None
         finally:
+            if outer:
+                awake.end()
             _in_tool.reset(token)
             if parse_token is not None:
                 _parse_call.reset(parse_token)
