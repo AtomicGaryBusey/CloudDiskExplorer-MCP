@@ -6116,7 +6116,12 @@ _EVTX_LOST = re.compile(
     r"its header counts records [0-9]+ to [0-9]+, and (?P<records>[0-9]+) of them are not read: [0-9]+(?:, [0-9]+)*(?: and [0-9]+ more)?"
     r"|no whole record in bytes [0-9]+ to [0-9]+(?:, bytes [0-9]+ to [0-9]+)*(?: and [0-9]+ more)? of it, inside its records: what was there is lost"
     r"|(?P<whole>all zeros, though the file header counts it; its records are lost|no chunk header \(ElfChnk\) and no whole record; not read))", re.S)
-EVTX_LOST_NOTE = ("event_records_lost: event logs here have places whose records are gone. chunks counts the 64 KiB chunks that lost some, "
+# A log file that ends before its header says, or inside a chunk: one file can have both notes.
+_EVTX_CUT = re.compile(
+    r"(?P<file>(?:.*: )?)(?:the file header counts [0-9]+ chunk\(s\), but the file ends at byte [0-9]+, in or before chunk [0-9]+: it is cut short"
+    r"|chunk [0-9]+ \(offset [0-9]+\): only [0-9]+ of [0-9]+ bytes \(the file is cut short\); its records are read as far as they go)", re.S)
+EVTX_LOST_NOTE = ("event_records_lost: event logs here have places whose records are gone. logs_cut_short counts the log files that end too early, "
+                  "so what came after, if anything, is missing (it can be the newest records). chunks counts the 64 KiB chunks that lost some, "
                   "whole_chunks those of them that hold no record at all, and records the ones that the chunks' own headers count and that "
                   "were not read (those that could not be decoded included; how many a whole chunk held is not known). So 0 rows, or no row "
                   "for an event, is no sign that it was not logged. The summary's notes name each log and place, and the record numbers. A bad "
@@ -6127,10 +6132,13 @@ EVTX_LOST_NOTE = ("event_records_lost: event logs here have places whose records
 def _events_lost(summary: Any) -> dict[str, int]:
     """What a finished job's notes say event logs lost, as counts; {} for none."""
     notes = summary.get("notes") if isinstance(summary, dict) else None
-    found = [m for n in (notes if isinstance(notes, list) else ()) if isinstance(n, str) and (m := _EVTX_LOST.fullmatch(n))]
+    notes = [n for n in notes if isinstance(n, str)] if isinstance(notes, list) else []
+    found = [m for n in notes if (m := _EVTX_LOST.fullmatch(n))]
+    cut = len({m["file"] for n in notes if (m := _EVTX_CUT.fullmatch(n))})
     whole, records = len({m["chunk"] for m in found if m["whole"]}), sum(int(m["records"] or 0) for m in found)
-    return {"chunks": len({m["chunk"] for m in found}), **({"whole_chunks": whole} if whole else {}),
-            **({"records": records} if records else {})} if found else {}
+    return {**({"logs_cut_short": cut} if cut else {}), **({"chunks": len({m["chunk"] for m in found})} if found else {}),
+            **({"whole_chunks": whole} if whole else {}),
+            **({"records": records} if records else {})}
 
 
 def _unread_note(analysis: Any, summary: Any, job: Any = None, forte_read: bool = False) -> dict[str, Any]:
