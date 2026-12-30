@@ -586,6 +586,7 @@ It was last checked against cdexp `8302027`.
 | `cdexp_accounts`: the sudo rules that match no account (`sudo_unmatched`) | `fef7609d` (feature `linux-sudo-unmatched`; older builds: how many there are) |
 | `journal`: `overwritten_before_delete` on `lifecycles` rows; `fat-orphans`: `summary.volume_geometry` | `3f0d3183`, `5655b4e0` (features `journal-overwritten-before-delete`, `fat-orphans-volume-geometry`; older builds do not give them) |
 | ext-deleted: rows whose blocks are not known to be the file's (`blocks_unsure_rows`): another deleted inode names them, or their list can be another file's; blocks that only the journal's block bitmaps show given to another file since are `overwritten` | `f9bb54f9`, `5b47778a`, `259a1160` (no feature: older builds call such rows recoverable, with a hash; the first are marked there too) |
+| xfs-deleted and reiserfs-deleted: the same rows, with no hash (`blocks_unsure_rows`); xfs-deleted's hashes of extents that the log does not confirm are marked with any cdexp (`extents_unlogged_rows`) | `72d22a68` (no feature: older builds call such rows free now, with a hash) |
 | `check-volume` on XFS: quota records checked too; on FAT and exFAT, the finding `folder` | `b8ea249a`, `c717b954` (no feature) |
 | `persistence` on ext and XFS: programs with file capabilities | `371367a5` (feature `persistence-capabilities`) |
 

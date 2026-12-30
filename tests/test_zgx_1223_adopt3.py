@@ -151,3 +151,79 @@ async def test_blocks_that_were_given_to_another_file_since_are_told_on_a_real_v
     fine = [i for i, r in enumerate(page["rows"]) if str(r["recovery"]).startswith("recoverable")]
     assert fine and not set(fine) & {*page["overwritten_shown"], *page.get("blocks_unsure_shown", [])}
     assert {**out, **out["job"]}["overwritten_rows"] == len(page["overwritten_shown"])
+
+
+XFS_UNSURE = ("not known to be the file's blocks: they are free now, and inode 77, a file deleted at a time not known, names some of them too")
+
+
+@pytest.mark.parametrize("kind, column, unsure, fine", [
+    ("xfs-deleted", "blocks_state", XFS_UNSURE, "free now (they may still have been overwritten while free)"),
+    ("xfs-deleted", "blocks_state", "not known to be the file's blocks: they are free now, and were not compared with those that other "
+                                    "deleted files name (too many)", "not read"),
+    ("reiserfs-deleted", "reused_by", "not known: too many blocks to compare with those of the others", "the file system's own tree"),
+    ("reiserfs-deleted", "reused_by", "not known: too many blocks to compare with those of the others; known: the file system's own tree", None)])
+async def test_the_other_kinds_rows_whose_blocks_are_not_known_to_be_the_files(kind, column, unsure, fine):
+    """The words agreed with cdexp's session on 2026-12-29, each in its kind's own column."""
+    rows = [{column: fine}, {column: unsure}, {column: unsure}]
+    counts = await srv._row_counts(f"adopt3-{kind}-{fine}-{len(unsure)}", kind, rows, len(rows))
+    assert counts["blocks_unsure_rows"] == 2 and counts["blocks_unsure_rows_note"] == srv.EXT_UNSURE_NOTE
+    assert "only_zeros_rows" not in counts
+    assert srv._ext_data_shown(kind, rows)["blocks_unsure_shown"] == [1, 2]
+    assert srv._ext_data_shown(kind, rows[:1]) == {}
+
+
+def test_zeros_are_said_before_a_doubt_in_another_kinds_row():
+    row = {"blocks_state": XFS_UNSURE, "note": "only zeros: its blocks were discarded (TRIM) or never written"}
+    assert srv._other_data(row) == "only_zeros" and srv._other_data(None) is None
+
+
+UNLOGGED = ("the log does not hold its list of extents: this one is as last written in the inode, which may be older than the file's end, "
+            "or an earlier file's with this inode number")
+
+
+async def test_a_hash_of_extents_that_the_log_does_not_hold_is_marked():
+    free, logged = "free now (they may still have been overwritten while free)", "the extents are the log's last list for it"
+    rows = [{"blocks_state": free, "blocks_sha256": "a" * 64, "note": logged},
+            {"blocks_state": free, "blocks_sha256": "b" * 64, "note": UNLOGGED},
+            {"blocks_state": free, "blocks_sha256": None, "note": UNLOGGED},           # no hash to be wrong
+            {"blocks_state": XFS_UNSURE, "blocks_sha256": None, "note": UNLOGGED},
+            {"blocks_state": free, "blocks_sha256": "c" * 64, "note": "a word before; " + UNLOGGED + "; one after"},
+            {"blocks_state": free, "blocks_sha256": "d" * 64, "note": UNLOGGED + "; only zeros: its blocks were discarded"}]
+    counts = await srv._row_counts("adopt3-unlogged", "xfs-deleted", rows, len(rows))
+    assert (counts["extents_unlogged_rows"], counts["blocks_unsure_rows"], counts["only_zeros_rows"]) == (2, 1, 1)
+    assert counts["extents_unlogged_rows_note"] == srv.XFS_UNLOGGED_NOTE
+    for note in (srv.XFS_UNLOGGED_NOTE, srv.XFS_UNLOGGED_SHOWN_NOTE):  # both halves, as agreed with cdexp's session
+        assert "bytes are there, not that they were this" in note
+    shown = srv._ext_data_shown("xfs-deleted", rows)
+    assert shown["extents_unlogged_shown"] == [1, 4] and shown["extents_unlogged_shown_note"] == srv.XFS_UNLOGGED_SHOWN_NOTE
+    assert "extents_unlogged_shown" not in srv._ext_data_shown("xfs-deleted", rows[:1] + rows[2:4])
+
+
+async def test_a_page_that_asks_for_the_hash_has_the_column_of_the_doubt():
+    assert {"data", "reused_by"} <= set(srv.COLUMNS_WITH["reiserfs-deleted"]["sha256"])
+
+
+async def test_blocks_that_two_deleted_xfs_files_name_are_told_on_a_real_volume(call, cdexp_env, tmp_path):
+    """cdexp 72d22a68's own volume, which Linux wrote."""
+    source = FIXTURES / "kernel-xfs-named-by-two.img.xz"
+    if not source.is_file():
+        pytest.skip("this cdexp has no kernel-xfs-named-by-two fixture")
+    image = tmp_path / "two.img"
+    image.write_bytes(lzma.decompress(source.read_bytes()))
+    subprocess.run([str(CDEXP), "add", "bytwo", str(image)], env=cdexp_env, check=True, capture_output=True)
+    label = (await call("cdexp_disk_info", disk="bytwo"))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk="bytwo", volume=label, wait_seconds=60)
+    out = await call("cdexp_run_analysis", disk="bytwo", volume=label, kind="xfs-deleted", wait_seconds=60)
+    rows, places, unlogged, offset = [], [], [], 0
+    while offset is not None:
+        page = await call("cdexp_job_results", job_id=out["job"]["id"], offset=offset, limit=200)
+        places += [offset + i for i in page.get("blocks_unsure_shown", [])]
+        unlogged += [offset + i for i in page.get("extents_unlogged_shown", [])]
+        rows += page["rows"]
+        offset = page.get("next_offset")
+    said = [i for i, r in enumerate(rows) if "names some of them too" in str(r["blocks_state"])]
+    assert said and places == said and not any(rows[i].get("blocks_sha256") for i in said)
+    assert unlogged == [i for i, r in enumerate(rows) if r.get("blocks_sha256") and "the log does not hold" in str(r["note"])
+                        and "only zeros" not in r["note"]]
+    counts = {**out, **out["job"]}
+    assert counts["blocks_unsure_rows"] == len(said) and counts.get("extents_unlogged_rows", 0) == len(unlogged)

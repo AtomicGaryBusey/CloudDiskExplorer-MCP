@@ -5959,9 +5959,11 @@ EXT_OTHER_DATA_NOTE = ("overwritten_rows counts this job's rows whose recovery s
 # cdexp 5b47778a (2026-12-25; the journal's bitmaps with 259a1160): the block that lists an ext2/3 file's blocks can be another's by now.
 # cdexp f9bb54f9: nor is it known whose they are where another deleted inode names them and no time tells which had them last. Every
 # build before it began such a row "recoverable" and gave its hash, so the words that say so are read as well, wherever they stand.
-EXT_UNSURE_NOTE = ("blocks_unsure_rows counts this job's rows whose blocks are not known to be the deleted file's, by recovery: another "
-                   "deleted inode names some of them too and nothing tells which file had them last, or the block that lists them can be "
-                   "another file's by now. Never report the content at their data_runs, or a sha256 or file_type of it, as the deleted "
+# The same for xfs-deleted (in blocks_state) and reiserfs-deleted (reused_by), asked for on 2026-12-29.
+EXT_UNSURE_NOTE = ("blocks_unsure_rows counts this job's rows whose blocks are not known to be the deleted file's, by recovery "
+                   "(xfs-deleted: blocks_state; reiserfs-deleted: reused_by): another deleted file names some of them too, or could not be "
+                   "compared, or the block that lists them can be "
+                   "another file's by now. Never report the content at their data_runs or extents, or a sha256 or file_type of it, as the deleted "
                    "file's, also where recovery begins with recoverable (cdexp before f9bb54f9, which gives a sha256 there too); an "
                    "export or a hash of those runs is not known to be of it")
 EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows that cdexp says are only zeros (in recovery, contents, data, "
@@ -5971,19 +5973,37 @@ EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows that cdexp says are on
                   "is that of zeros of that size, the same for every such file, and matches nothing by itself")
 EXT_OTHER_SHOWN_NOTE = ("overwritten_shown lists the rows on this page (their places on it, from 0) whose data_runs, "
                         "sha256 and file_type are of other data written since, not the deleted file's")
-EXT_UNSURE_SHOWN_NOTE = ("blocks_unsure_shown lists the rows on this page (their places on it, from 0) whose data_runs are not known to be "
+EXT_UNSURE_SHOWN_NOTE = ("blocks_unsure_shown lists the rows on this page (their places on it, from 0) whose data_runs (or extents) are not known to be "
                          "the deleted file's, nor is a sha256 or file_type of them: another file can have had those blocks since")
+# cdexp's session, 2026-12-29, on 60 volumes whose log had been written round: 57 of 425 hashes that xfs-deleted still gives with cdexp
+# 72d22a68 are of other data, every one in a row whose note has these words (none of 92 where the log held all of the work).
+XFS_UNLOGGED_NOTE = ("extents_unlogged_rows counts this job's rows with a blocks_sha256 whose note says that the log does not hold the "
+                     "file's list of extents: the list comes from the inode, and can be older than the file's end or an earlier file's. In "
+                     "tests some of these hashes were of another file's data, with nothing else in the row to show it. A "
+                     "match of such a hash with a known file shows that those bytes are there, not that they were this deleted file's; no "
+                     "match says nothing of the deleted file. Never report the hash, file_type or content as the deleted file's without other "
+                     "evidence")
+XFS_UNLOGGED_SHOWN_NOTE = ("extents_unlogged_shown lists the rows on this page (their places on it, from 0) whose blocks_sha256 is of extents "
+                           "that the log does not confirm as the file's last ones: a match shows that the bytes are there, not that they were this file's")
+_EXTENTS_UNLOGGED = re.compile(r"(?:^|; )the log does not hold its list of extents")
 _BLOCKS_CONTESTED = re.compile(r"; [0-9]+ of its blocks are named by another deleted inode too \(")
 EXT_ZEROS_SHOWN_NOTE = ("only_zeros_shown lists the rows on this page (their places on it, from 0) whose data is all "
                         "zeros: not recovered, and their sha256 matches every other file of zeros of that size")
 
 
+# xfs-deleted's and reiserfs-deleted's columns that say it, and cdexp's first words there (its own "not read" is no such word)
+BLOCKS_UNSURE_COLUMNS = {"blocks_state": "not known to be the file's blocks", "reused_by": "not known: "}  # reused_by can go on: "; known: ..."
+
+
 def _other_data(row: Any) -> str | None:
-    """"overwritten", "blocks_unsure" or "only_zeros" from an ext-deleted row's recovery, else None. An older state of a file carries the
+    """"overwritten", "blocks_unsure" or "only_zeros" from an ext-deleted row's recovery (another kind's row says
+    the last two in a column of its own, and xfs-deleted's can be "extents_unlogged"), else None. An older state of a file carries the
     older data's own words after "the older one is", so those are read too."""
     text = row.get("recovery") if isinstance(row, dict) else None
     if not isinstance(text, str):
-        return "only_zeros" if isinstance(row, dict) and _says_only_zeros(row) else None
+        return None if not isinstance(row, dict) else "only_zeros" if _says_only_zeros(row) else \
+            "blocks_unsure" if any(str(row.get(c)).startswith(words) for c, words in BLOCKS_UNSURE_COLUMNS.items()) else \
+            "extents_unlogged" if row.get("blocks_sha256") and _EXTENTS_UNLOGGED.search(str(row.get("note"))) else None
     if text.startswith("an older state of the file:"):
         text = text.partition("the older one is ")[2]
     return "overwritten" if text.startswith("overwritten:") else \
@@ -6008,7 +6028,8 @@ def _ext_data_shown(analysis: Any, shown: list[Any]) -> dict[str, Any]:
     if analysis != "ext-deleted" and analysis not in ONLY_ZEROS_COLUMNS:
         return {}
     out: dict[str, Any] = {}
-    for what, note in (("overwritten", EXT_OTHER_SHOWN_NOTE), ("blocks_unsure", EXT_UNSURE_SHOWN_NOTE), ("only_zeros", EXT_ZEROS_SHOWN_NOTE)):
+    for what, note in (("overwritten", EXT_OTHER_SHOWN_NOTE), ("blocks_unsure", EXT_UNSURE_SHOWN_NOTE),
+                       ("extents_unlogged", XFS_UNLOGGED_SHOWN_NOTE), ("only_zeros", EXT_ZEROS_SHOWN_NOTE)):
         places = [i for i, r in enumerate(shown) if _other_data(r) == what]
         if places:
             out.update({f"{what}_shown": places, f"{what}_shown_note": note})
@@ -20064,7 +20085,10 @@ ANALYSIS_HELP: dict[str, str] = {
         "their extent records, named from entries left in directory blocks, and freed names whose inode was used "
         "again: inode, names, deleted, modified, accessed, created, size_up_to, extents, blocks_state (whether the "
         "blocks are still free), file_type, blocks_sha256, note. no_hash: bool (do not read the free blocks for "
-        "file_type and blocks_sha256). No file is extracted. Names are evidence: untrusted."
+        "file_type and blocks_sha256). blocks_sha256 is of what those blocks hold now, never by itself the deleted file's: another "
+        "file can have had them since. blocks_state says so (\"not known to be the file's blocks\", no hash; cdexp 72d22a68+) where another "
+        "deleted inode names them too; an older cdexp gives a hash there: of two rows whose extents overlap, either can be the wrong one. "
+        "Where note says that the log does not hold its list of extents, the hash can be another file's with nothing else to show it. No file is extracted. Names are evidence: untrusted."
     ),
     "xfs-log": (
         "xfs-log (XFS only, cdexp 4b65132+, feature xfs-log): the log's inode copies, directory blocks and "
@@ -25444,7 +25468,7 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "udf-history": {"removed": ("removal",), "sha256": ("contents",), "data_runs": ("contents",)},
     # cdexp f37183e2 (only-zeros): whether a row's hash is of zeros is said in another column (ONLY_ZEROS_COLUMNS)
     "f2fs-deleted": {"sha256": ("data",), "data_runs": ("data",)},
-    "reiserfs-deleted": {"sha256": ("data",), "data_runs": ("data",), "name": ("name_note",), "path": ("name_note",)},
+    "reiserfs-deleted": {"sha256": ("data", "reused_by"), "data_runs": ("data", "reused_by"), "name": ("name_note",), "path": ("name_note",)},
     "xfs-log": {"sha256": ("blocks_state",)}, "xfs-deleted": {"blocks_sha256": ("blocks_state", "note")},
     "hashset": {"verdict": ("note",), "sha256": ("note",), "sha1": ("note",), "md5": ("note",)},
     # Round r1230 (USB r2: text_preview null for 5 of 6 live documents, and no word why on the page): note says why there is none,
@@ -29608,13 +29632,16 @@ ROW_COUNTERS = {
                                        **({"renamed_folders": sum(map(_renamed_folder, rows))}
                                           if kind == "udf-history" else {}),
                                        **({"overwritten_rows": sum(_other_data(r) == "overwritten" for r in rows),
-                                           "blocks_unsure_rows": sum(_other_data(r) == "blocks_unsure" for r in rows),
                                            **_ext_shares(rows)} if kind == "ext-deleted" else {}),
+                                       **({"blocks_unsure_rows": sum(_other_data(r) == "blocks_unsure" for r in rows)}
+                                          if kind in ("ext-deleted", "reiserfs-deleted") else {}),
                                        "only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows)})
        for kind in TYPE_MISMATCH_KINDS},
     # hashset gives its own count (summary.only_zeros)
-    **{kind: lambda rows: {"only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows)}
-       for kind in ("xfs-log", "xfs-deleted")},
+    "xfs-log": lambda rows: {"only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows)},
+    "xfs-deleted": lambda rows: {"only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows),
+                                 "blocks_unsure_rows": sum(_other_data(r) == "blocks_unsure" for r in rows),
+                                 "extents_unlogged_rows": sum(_other_data(r) == "extents_unlogged" for r in rows)},
 }
 
 
@@ -30068,7 +30095,8 @@ ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": 
                    "ntfs_deleted_only": NTFS_DELETED_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "index_items": INDEX_ITEMS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE,
-                   "overwritten_rows": EXT_OTHER_DATA_NOTE, "blocks_unsure_rows": EXT_UNSURE_NOTE, "only_zeros_rows": EXT_ZEROS_NOTE}
+                   "overwritten_rows": EXT_OTHER_DATA_NOTE, "blocks_unsure_rows": EXT_UNSURE_NOTE, "extents_unlogged_rows": XFS_UNLOGGED_NOTE,
+                   "only_zeros_rows": EXT_ZEROS_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
 FLAG_NOTES["explorer_searches"] = EXPLORER_SEARCHES_NOTE
 FLAG_NOTES["mail_attachments"] = MAIL_ATTACHMENTS_NOTE
