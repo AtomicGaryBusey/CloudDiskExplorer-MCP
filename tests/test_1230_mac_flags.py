@@ -73,10 +73,39 @@ async def test_an_empty_list_of_a_folder_whose_contents_are_in_the_cloud(call, m
     assert told["dataless"] is True and told["dataless_note"] == srv.DATALESS_FOLDER_NOTE
     asked.clear()
     await call("cdexp_ls", path="/", **mac)
-    assert asked == []  # a folder with entries costs no second read
+    assert asked == []  # the root has no such mark
     assert (await call("cdexp_stat", path="/hidden", **mac))["dataless_note"] == srv.DATALESS_FOLDER_NOTE
     assert (await call("cdexp_stat", path="/masked", **mac))["dataless_note"] == srv.DATALESS_FILE_NOTE
     assert "dataless_note" not in await call("cdexp_stat", path="/name-000.txt", **mac)
+
+
+async def test_a_short_list_of_a_folder_whose_contents_are_partly_in_the_cloud(call, mac, monkeypatch):
+    asked = _mark(monkeypatch, {"/hidden"})
+    get = srv.client.get
+
+    async def with_entries(*segments, **more):  # what is in the root, as what macOS has fetched of /hidden
+        if segments[-1] == "ls":
+            more = {**more, "params": {**more["params"], "path": "/"}}
+        return await get(*segments, **more)
+
+    monkeypatch.setattr(srv.client, "get", with_entries)
+    told = await call("cdexp_ls", path="/hidden", limit=2, **mac)
+    assert len(told["entries"]) == 2 and told["dataless"] is True and told["dataless_note"] == srv.DATALESS_FOLDER_NOTE
+    assert asked == ["/hidden"]
+    asked.clear()
+    later = await call("cdexp_ls", path="/hidden", limit=2, offset=2, **mac)
+    assert later["entries"] and "dataless" not in later and asked == []  # said on the first page alone
+
+    marked = srv.client.get
+
+    async def not_a_mac(*segments, **more):  # rows as on any other file system, which have no such field
+        body, headers = await marked(*segments, **more)
+        if segments[-1] == "ls":
+            body = [{k: v for k, v in row.items() if k != "mac_flags"} for row in body]
+        return body, headers
+
+    monkeypatch.setattr(srv.client, "get", not_a_mac)
+    assert "dataless" not in await call("cdexp_ls", path="/hidden", limit=2, **mac) and asked == []
 
 
 async def test_the_look_at_an_empty_folder_never_fails_the_list(call, mac, monkeypatch):

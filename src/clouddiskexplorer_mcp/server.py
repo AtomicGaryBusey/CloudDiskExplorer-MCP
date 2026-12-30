@@ -1217,7 +1217,7 @@ def _dataless(entry: Any) -> bool:
 
 
 async def _dataless_folder(disk: str, volume: str, path: str) -> dict[str, Any]:
-    """For an empty listing: whether macOS marks the folder dataless. One read of its entry, and never a reason to fail."""
+    """For a listing's first page: whether macOS marks the folder dataless. One read of its entry, and never a reason to fail."""
     try:
         if not await _declared(MAC_FLAGS_FEATURE):
             return {}
@@ -4640,7 +4640,8 @@ async def cdexp_ls(
     if out.get("total") is not None and (out.get("not_read") or (
             deleted == "only" and counted.get("slack_state") in ("capped", "not-read"))):
         out["total_at_least"] = True
-    if not rows and not offset and path.strip("/"):
+    # A list with entries can be short too. cdexp's rows have mac_flags on APFS and HFS+ alone: elsewhere nothing more is asked.
+    if not offset and path.strip("/") and (not rows or "mac_flags" in rows[0]):
         out.update(await _dataless_folder(disk, volume, path))
     if not page and not offset and deleted == "include" and not path.strip("/"):
         fs_type = await _fs_type(disk, volume)
