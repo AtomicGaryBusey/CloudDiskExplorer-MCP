@@ -1031,6 +1031,8 @@ def _describe(exc: CdexpApiError) -> str:
                  "stream reads one whole")
     elif exc.code == "rate_limited" and "retry_after" in exc.extra:
         text += f"; retry after {exc.extra['retry_after']} s"
+    elif sys.platform == "darwin" and MACOS_REFUSED.search(exc.message):
+        text += "; " + MACOS_REFUSED_NOTE
     elif exc.code in ("open_failed", "source_unreachable") or (exc.code == "no_disk"
                                                                 and not exc.message.startswith("unknown disk")):
         text += "; " + OPEN_FAILED_NOTE
@@ -1161,6 +1163,14 @@ IMAGE_LOCKED_NOTE = ("the whole image is encrypted (an Apple disk image, a LUKS-
 
 # Round 23: a remote E01's first open failed (a connection reset; "segment 6 is missing"), and the same call made again
 # opened it. cdexp keeps no disk whose open failed (gui/state.py), so the next call opens it anew.
+# 2026-12-30: macOS's privacy settings refuse an app the Desktop, Documents and Downloads folders and removable or network volumes, with
+# "Operation not permitted" (EPERM; the file's own permissions give EACCES). cdexp 4444aa3b says so and names the app "that cdexp runs
+# in, such as Terminal": here that is the one this server was started from.
+MACOS_REFUSED = re.compile(r"\[Errno 1\] Operation not permitted|macOS refused it")
+MACOS_REFUSED_NOTE = ("macOS refused cdexp the disk's file, most likely by its privacy settings: calling again gives the same. A person "
+                      "allows the app that this server was started from (the Claude app, or the terminal) in System Settings > Privacy & "
+                      "Security, under Files & Folders or Full Disk Access, and starts that app again; or moves the image out of "
+                      "the Desktop, Documents and Downloads folders and adds it anew. Nothing was learned about the disk")
 OPEN_FAILED_NOTE = ("cdexp keeps nothing of an open that failed, and had already tried each request several times: "
                     "call the tool again to open the disk anew (a remote image's reset connection or missing segment "
                     "is often a passing network fault). If it fails the same way again, a person checks the source "

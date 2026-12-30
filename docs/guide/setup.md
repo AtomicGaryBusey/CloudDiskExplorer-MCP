@@ -115,6 +115,8 @@ To change a setting, add one more `-e` to the command. For example, a setting le
 
 For a large volume, the first index can be a long task.
 
+On macOS, the privacy settings can prevent access to files in the Desktop, Documents and Downloads folders, and on removable disks. The error message is "Operation not permitted". Keep the disk images in a different folder. Alternatively, in **System Settings** > **Privacy & Security**, give access to the app that starts the server. Then start that app again.
+
 ## Install a new version
 
 1. Select the new named pair.
