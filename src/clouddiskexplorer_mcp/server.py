@@ -1381,6 +1381,34 @@ async def _skipped_info(disk: str) -> dict[str, Any] | None:
     return info if _layout_skipped(info) else None
 
 
+# cdexp 32b1b0c5 (export-known-bad): known_bad of an export's job, up to 100 "PATH: SETS" of copies whose SHA-256 is that of a file that a
+# finished hashset job on the volume matched. cdexp's manifest and this server's logs say it at each copy (notes), so a job gives a few.
+KNOWN_BAD_LISTED = 100
+KNOWN_BAD_COPIES_ROOM = 2000
+KNOWN_BAD_COPIES_NOTE = ("known_bad_copies: files of this export with the contents of a file that a finished hashset job matched to a known-bad "
+                         "hash set, the first ones with the sets. The copies are in the export folder now: say so to the person first, and that they "
+                         "must not open or run them. notes in cdexp-manifest.csv and in the provenance logs says it at each such copy. An export "
+                         "with no such field is not checked by that: it knows only the matches of hashset jobs that ended before it")
+
+
+def _fit_names(names: list[str], budget: int) -> list[str]:
+    """The first of these names that fit; where not even one does, its beginning (_fit takes rows, and fails on a name alone)."""
+    used = 0
+    for i, name in enumerate(names):
+        used += _sent_bytes(name)
+        if used > budget:
+            return names[:i] or [name[:budget // 8] + CELL_CUT_MARK]
+    return names
+
+
+def _known_bad_copies(listed: Any) -> dict[str, Any]:
+    names = [_visible(_scrub(n)) for n in listed if isinstance(n, str)] if isinstance(listed, list) else []
+    if not names:
+        return {}
+    return {"known_bad_copies_count": len(names), **({"known_bad_copies_at_least": True} if len(names) >= KNOWN_BAD_LISTED else {}),
+            "known_bad_copies": _fit_names(names, KNOWN_BAD_COPIES_ROOM), "known_bad_copies_note": KNOWN_BAD_COPIES_NOTE}
+
+
 def _job_out(job: Any, generation: int) -> Any:
     if isinstance(job, dict) and "id" in job:
         job = {**job, "id": f"{generation}-{job['id']}"}
@@ -1393,6 +1421,8 @@ def _job_out(job: Any, generation: int) -> Any:
             message, dirty = _EVTX_MESSAGE_DIRTY.subn("", message)
             message, uncounted = _EVTX_MESSAGE_UNCOUNTED.subn("", message)
             job.update(message=message, **_evtx_counts(dirty, uncounted))
+        if "known_bad" in job:
+            job = {**_known_bad_copies(job.pop("known_bad")), **job}
         if job.get("source_failures") is not None:
             job["source_failures"] = _source_failures(job["source_failures"])
         if isinstance(job.get("source_reads"), dict):  # cdexp 4ba7956a: on each job that has ended and used a disk
@@ -23826,6 +23856,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
     seen: list[tuple[str, Any]] = []  # every row's path and ref
     nothing: list[str] = []
     left: dict[str, int] = {}
+    bad: dict[str, Any] = {}
     status, message, errors = "interrupted", "", []
     short: dict[str, Any] = {}  # what the disk's source did not give, for the end record
     lost = False  # cdexp did not answer for the job, so the folder's manifest is looked at once more
@@ -23865,9 +23896,10 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                     status = "done_with_gaps"
                     message += f" (but {len(files)} file(s) are in the provenance log)"
                 left = _left_out(job)
+                bad = {k: v for k, v in job.items() if k.startswith("known_bad_copies")}
                 if status == "done":
                     nothing = _nothing_from(header.get("requested", {}).get("paths", []), seen)
-                return _export_summary(status, message, errors, files, logs, failed, nothing, left)
+                return _export_summary(status, message, errors, files, logs, failed, nothing, left, bad)
             await asyncio.sleep(EXPORT_POLL)
     except asyncio.CancelledError:
         message = EXPORT_INTERRUPTED
@@ -23890,6 +23922,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                 "record": "end", "job": job_id, "status": status, "message": message, "errors": errors,
                 "files": len(files), "verified": sum(f["verified"] for f in files), "not_exported": len(failed), **short,
                 **({"nothing_from": nothing} if nothing else {}), **({"left_out": left} if left else {}),
+                **{k: v for k, v in bad.items() if not k.endswith("_note")},
                 **({"cut_short": n} if (n := _cut_copies(files).get("cut_short")) else {}),
                 **({"not_whole": n} if (n := _part_copies(files).get("not_whole")) else {}),
                 **({"read_past_damage": n} if (n := _damaged_copies(files).get("read_past_damage")) else {}),
@@ -23900,16 +23933,17 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
 
 def _export_summary(status: str, message: str, errors: list, files: list[dict[str, Any]],
                     logs: list[Path], failed: list[dict[str, Any]] | None = None,
-                    nothing: list[str] | None = None, left: dict[str, int] | None = None) -> dict[str, Any]:
+                    nothing: list[str] | None = None, left: dict[str, int] | None = None,
+                    bad: dict[str, Any] | None = None) -> dict[str, Any]:
     unverified = [f for f in files if not f["verified"]]
     failed = failed or []
     gone = {"not_exported_count": len(failed), "not_exported": _fit(failed[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 4),
             "not_exported_note": NOT_EXPORTED_NOTE} if failed else {}
     if nothing:
-        gone.update(nothing_from_count=len(nothing), nothing_from=_fit(nothing, PAGE_BUDGET // 8), nothing_from_note=NOTHING_FROM_NOTE)
+        gone.update(nothing_from_count=len(nothing), nothing_from=_fit_names(nothing, PAGE_BUDGET // 8), nothing_from_note=NOTHING_FROM_NOTE)
     if left:
         gone.update(left_out=left, left_out_note=LEFT_OUT_NOTE)
-    return {"status": status, "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
+    return {"status": status, **(bad or {}), "message": _visible(message), "errors": [_visible(str(e)) for e in errors],
             **gone, **_part_copies(files), **_damaged_copies(files), **_cut_copies(files), **_reused(files), **_zeros_copies(files), "files": len(files), "verified": len(files) - len(unverified),
             "not_verified": unverified[:EXPORT_SUMMARY_FILES], "provenance_logs": [str(p) for p in logs],
             "exported": _fit(files[:EXPORT_SUMMARY_FILES], PAGE_BUDGET // 2),
