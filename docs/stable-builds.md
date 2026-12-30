@@ -108,6 +108,8 @@ Known in it:
 
 Deployed on this Mac on 2026-12-29, 16:59 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 
+Deployed on Windows 11 x64 on 2026-12-29, 17:00:26 PST (2026-12-30, 01:00:26 UTC), as its session reports: both tags with the objects and commits given here; no lock changes; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing). An export through the new server gave the expected SHA-256, and 16 of 16 NTFS-compressed files their right hashes.
+
 Rollback: 20261229b.
 
 ### mcp-stable-20261229b: d05eafe (named 2026-12-29, tag object 8938c22932a9a7123aea5b374aa773253bb0965b)
