@@ -29,3 +29,10 @@ async def test_hashes_of_zeros_and_of_nothing_are_told(call, cdexp_env, tmp_path
         n: hashlib.sha256(d).hexdigest() for n, d in FILES.items()}
     assert out["data_is_note"] == srv.HASHED_NOTHING_NOTE
     assert "data_is_note" not in await call("cdexp_hash_files", disk="hashzeros", volume=volume, paths=["/text"])
+
+
+def test_every_note_on_zeros_names_a_file_that_only_the_cloud_has():
+    """2026-12-30: cdexp up to 23f72dce reads an APFS file that macOS marks dataless as zeros up to its size."""
+    assert "iCloud" in srv.NOT_ON_DISK_HINT and "APFS" in srv.NOT_ON_DISK_HINT
+    for note in (srv.HASHED_NOTHING_NOTE, srv.SEARCHED_ZEROS_NOTE, srv.SEARCHED_ZEROS_FILES_NOTE, srv.EXPORT_ZEROS_NOTE):
+        assert note.endswith(". " + srv.NOT_ON_DISK_HINT)

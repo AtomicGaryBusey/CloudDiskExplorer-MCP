@@ -10094,13 +10094,17 @@ LOG_TIME_NOTE = ("nothing here matched a time: a text log is often kept in the m
 LOG_TIME_KIND = "; cdexp_run_analysis kind text-logs gives each line's time in UTC, with after and before"
 
 
+# 2026-12-30, cdexp's session: up to 23f72dce an APFS file that macOS marks dataless (no block on the disk) reads as zeros or as nothing;
+# after it, cdexp refuses the read ("its contents are not on this disk"), and the flag alone proves nothing.
+NOT_ON_DISK_HINT = ("On an APFS volume it can also be a file whose contents only a cloud service such as iCloud has: macOS keeps the name "
+                    "and the size on the disk")
 # 2026-12-24: "no match" in a deleted file whose blocks were discarded read as the text not having been there. Seen in the
 # bytes as they are searched, so for a live file and on any cdexp too (its X-Cdexp-Only-Zeros is for deleted ones).
 SEARCHED_ZEROS_NOTE = ("data_is only_zeros: every byte read here (scanned_bytes) is zero, so there is no text to find now. Whether "
-                       "the file ever held any is not known from this")
+                       "the file ever held any is not known from this. " + NOT_ON_DISK_HINT)
 SEARCHED_ZEROS_FILES_NOTE = ("only_zeros_files counts the files without a match whose every byte read is zero: there is no text "
                              "to find in them now, and whether they ever held any is not known from this (cdexp_hash_files "
-                             "says of each file whether it is only zeros)")
+                             "says of each file whether it is only zeros). " + NOT_ON_DISK_HINT)
 
 
 def _searches_time(pattern: str | list[str]) -> bool:
@@ -11598,7 +11602,7 @@ def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int 
 HASHED_NOTHING_NOTE = ("data_is: only_zeros, every byte read of this file is zero; empty, it has no bytes. Its hash is that of every "
                        "file of so many zeros, or of every empty file: a match with another file, or with a list, is no sign that "
                        "the two are the same file. The zeros of a deleted file can be what is left of its clusters, not what "
-                       "it held")
+                       "it held. " + NOT_ON_DISK_HINT)
 # 2026-12-28: a device, a socket or a pipe gave 0 bytes and "empty", as an empty file does; and before cdexp 4209abdd so did an
 # ext file whose inode is lost. Links are told by _link_fields.
 NO_FILE_NOTE = ("kind other: this entry is no regular file (a device, a pipe, a socket), or its record on the disk is damaged, so it "
@@ -23665,7 +23669,7 @@ def _damaged_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
 
 EXPORT_ZEROS_NOTE = ("only_zeros_files: every byte of this many copies is zero, so their hashes identify nothing: any file of so many "
                      "zeros has them. For a deleted file, that can be what is left of its clusters, not what it held. Marked data_is in "
-                     "exported and in the provenance log")
+                     "exported and in the provenance log. " + NOT_ON_DISK_HINT)
 
 
 def _zeros_copies(files: list[dict[str, Any]]) -> dict[str, Any]:
