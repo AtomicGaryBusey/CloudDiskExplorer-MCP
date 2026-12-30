@@ -1479,3 +1479,34 @@ def test_a_dacls_sids_are_read_with_aliases_spelled_out():
         "S-1-5-21-1-2-3-1003"}
     assert harness._dacl_sids("D:P(OA;;FA;guid;;S-1-5-21-1-2-3-1004)(XD;;FA;;;WD;(x))") == {
         "S-1-5-21-1-2-3-1004", "S-1-1-0"}
+
+
+async def test_the_two_pauses_are_still_where_this_servers_export_passes(call, indexed_ntfs, monkeypatch, tmp_path):
+    """The harness pauses a real export at two of the server's own functions, and reads both logs afterwards. No whole
+    suite runs it (it needs a second account), so a change to the export path could leave it pausing nowhere until the
+    owner stands ready. This is that export, with nobody attacking and each pause only noted."""
+    root = tmp_path.resolve() / "root"
+    root.mkdir(mode=0o700)
+    parent = root / "case"
+    parent.mkdir(mode=0o700)
+    monkeypatch.setenv(harness.export.ROOT_ENV, str(root))
+    log = root / harness.export.PRIVATE / harness.export.LOG_NAME
+    await harness._done(call, await call("cdexp_export", disk=indexed_ntfs, volume="0", paths=["/big/renamed-201.txt"],
+                                         purpose="swap test: first", folder="case/first", wait_seconds=60))
+    paused = {}
+
+    def note(n, targets, record):
+        assert n not in paused  # each pause comes once
+        assert all(t.exists() for t in targets)
+        paused[n] = [t.relative_to(root).as_posix() for t in targets], log.read_bytes()
+
+    monkeypatch.setattr(harness, "_pause", note)
+    record: dict = {}
+    await harness._paused_export(call, indexed_ntfs, monkeypatch, root, parent, log, record)
+    private, name = harness.export.PRIVATE, f"{harness.export.PRIVATE}/{harness.export.LOG_NAME}"
+    assert paused[1][0] == [".", "case", "case/paused", private, name]
+    assert paused[2][0] == [".", private, name]
+    before = log.read_bytes()
+    assert before.startswith(paused[2][1]) and len(before) > len(paused[2][1])  # pause 2 is before the log is written
+    assert paused[1][1] == paused[2][1]  # and nothing was written to it between the two
+    assert record["root_log_tail"] == record["folder_log"] and record["sha256"]
