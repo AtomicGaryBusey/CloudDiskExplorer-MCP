@@ -81,6 +81,33 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261230: f851672 (named 2026-12-29, tag object 208595bcd0ec3c503659a91919d970a005156a02)
+
+cdexp: `stable-20261230` (f9bb54f9, tag object 6caf64613e80f6482ee28cf412b40d06e07e2eb6).
+
+New since 20261229c:
+
+- **ext-deleted gives no hash where the blocks are not known to be the deleted file's (cdexp 259a1160, f9bb54f9).** Before, such a row could begin "recoverable" with a sha256 of another file's data: where only the journal's block bitmaps show that the blocks were given to another file since, and where another deleted inode names them too. The job counts the rows (`overwritten_rows`, `blocks_unsure_rows`), a page marks them, and cdexp_match_hashes leaves a match of such a hash out of its count.
+- **Every answer read from a disk says `source_changed` where its source changed while it was examined** (cdexp 245a6e63): listings, searches, reads of files, hashes and exports too, not only jobs.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,573 passed, 0 failed, 88 skipped (exit 0; one process, and the same in 4 parts) | 23:16 |
+| Windows 11 x64 | 1 | 12,536 passed, 0 failed, 125 skipped (exit 0; one process; the same skips as the pair before) | 28:08 |
+| Windows 11 ARM64 (RTX) | 2 | 12,565 passed, 0 failed, 96 skipped (exit 0; one process; the same skips as the pair before) | 30:55 |
+| Linux ARM64 (ZGX) | 2 | (not run: its session is offline) | |
+
+cdexp's own whole runs (tools/ci.py) of f9bb54f9: on this Mac 10,112 passed, 0 failed, with every other part passed, and the RAR files apart, 32 passed (reported by its session). On Windows x64 (Azure VM): 10,148 passed, 0 failed, 149 skipped (reported by that machine's session). Not run on Windows ARM64 when the pair was named.
+
+Known in it:
+
+- **xfs-deleted can give a `blocks_sha256` with "free now" for blocks that another deleted file had later**, as in every pair before: see 20261229c for the measure and how to see such rows. cdexp 72d22a68 and ab899f0 here correct what the volume shows, for the pair after.
+- A file that got blocks and lost them within one journal transaction leaves no trace on an ext volume, so "recoverable" is still no proof.
+
+Deployed on this Mac on 2026-12-29, 21:04 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
+
+Rollback: 20261229c, which has the faults of ext-deleted that this pair corrects.
+
 ### mcp-stable-20261229c: 07539cd (named 2026-12-29, tag object 4057d7f6400c95de586295e16131cd3ad8c2c799)
 
 cdexp: `stable-20261229c` (ea84e00d, tag object 27a6fac021a14da12b042d119b76b90281d63c4d).
