@@ -84,6 +84,44 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261230d: bd0a26c (named 2026-12-30, 09:45 PST, tag object c0c917f0c149c43c6e06be143c8f9009ac3e0cfa)
+
+cdexp: `stable-20261230d` (d245bfc0, tag object c23206277518978522376233e22f0b8580cdd151): the commit for cdexp 0.1.1. Under cdexp/ it is 20261230c's 23f72dce with three wrong answers corrected.
+
+New since 20261230c:
+
+- **A file whose contents are not on the disk is refused, and not read as zeros or as empty (cdexp f63f9ac7):** an APFS file that only a cloud service such as iCloud has, and on ext, XFS, Btrfs and F2FS a file that overlayfs marks as metadata only. On HFS+, a file with a compression header that is not marked compressed now shows its resource fork. The notes of cdexp_hash_files, the two searches and cdexp_export on data of only zeros name both causes.
+- cdexp_find `with_` `metacopy`: the files that overlayfs marks so.
+- Korean, mostly hiragana, and short notes with a byte order mark in UTF-16 are read as text; they came as base64 or as garbage.
+- A name with characters that show as nothing (U+3164 and others) gets its escaped form, `_display`.
+- macOS and Windows do not go to idle sleep while a call works for more than a minute (`CDEXP_ALLOW_SLEEP=1` turns that off). A job that goes on after its call is not covered.
+- A disk's file that macOS's privacy settings refuse is said to be that, with who can allow it.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,782 passed, 0 failed, 90 skipped (exit 0; one process, and the same counts in four parts) | 24:03 |
+| Windows 11 x64 | 1 | 12,744 passed, 0 failed, 128 skipped (exit 0; an Azure VM, Windows 11 Enterprise 25H2, a non-admin account, Python 3.13.14). Not exercised there: 15 cases that make symbolic links, 14 that need sh on PATH | 28:54 |
+| Windows 11 ARM64 (RTX, Python 3.13.18) | 2 | 12,773 passed, 0 failed, 99 skipped (exit 0). Not exercised there: a real cloud disk, the installed package | 31:03 |
+| Linux ARM64 (ZGX) | 2 | 12,772 passed, 0 failed, 100 skipped (exit 0; the 3 skips more than in 20261230c's run are tests of macOS and Windows alone) | 21:32 |
+| Linux x86_64 (an Azure VM, Ubuntu 24.04.5) | 2 | 12,772 passed, 0 failed, 100 skipped (exit 0; Python 3.13.14; the same skips as on Linux ARM64) | 26:29 |
+
+cdexp's own whole runs (tools/ci.py), reported by its sessions (f63f9ac7 differs from d245bfc0 only in its CHANGELOG and one test with its tool): on this Mac (d245bfc0) 10,219 passed, 0 failed, the 32 RAR tests apart. Of f63f9ac7: on Windows 11 x64 10,247 passed, 0 failed, 156 skipped; on Windows 11 ARM64 10,251 passed, 0 failed, 144 skipped; on both Linux machines passed whole.
+
+Known in it:
+
+- An xfs-deleted hash can still be of another file's data where the log no longer holds the file's list of extents; every such row on the volumes made to show it is marked.
+- A file that got blocks and lost them within one journal transaction leaves no trace on an ext volume, so "recoverable" is still no proof.
+- On EROFS, a file that overlayfs marks as metadata only still reads as zeros. cdexp_hash_files says `data_is` only_zeros and names this cause: such a hash is not the file's.
+- A dataless file made by iCloud itself was not at hand: cdexp's test sets the mark on a file with a hole.
+
+Rollback: 20261230c.
+
+Deployed: this Mac, 2026-12-30, 09:47 PST: both tags good against a trusted signers file kept outside the checkouts; the session's own server
+stopped first; neither half's lock changed; mcp `uv sync --frozen`, cdexp `pip install --no-deps -e .` (pip check clean); both trees clean;
+doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info cdexp 0.1.1+gd245bfc0 and mcp_server mcp-stable-20261230d, bd0a26c, not dirty.
+Windows 11 x64, 2026-12-30, 17:48 UTC (reported by its session): both tags good; server_info the same two commits, not dirty; one export with
+the expected SHA-256.
+
 ### mcp-stable-20261230c: 45304d0 (named 2026-12-30, 06:17 PST, tag object 1dfa563d1edca6709e97665b1322c898fd370617)
 
 cdexp: `stable-20261230c` (23f72dce, tag object e1b1ad3453702807d1b079edb7ad6ec1790aa95a). It is the commit made for cdexp 0.1.1: under cdexp/ only the version differs from `stable-20261230b`.
