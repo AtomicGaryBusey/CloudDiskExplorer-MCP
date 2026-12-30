@@ -113,6 +113,8 @@ Rollback: 20261230, which has the xfs-deleted fault that this pair corrects.
 
 Deployed on this Mac on 2026-12-30, 02:51 PST (10:51 UTC): both tags verified, with the objects and commits given here; no lock changes; cdexp doctor exit 0; cdexp_server_info gave the pair with both dirty false, and cdexp_list_disks answered.
 
+Deployed on Windows 11 x64 on 2026-12-30, 02:53:10 PST (10:53:10 UTC), as its session reports: both tags with the objects and commits given here; uv.lock unchanged; server_info gave the pair with both dirty false; doctor exit 0, 23 ok, 2 missing. An export through the server and 16 of 16 files of the compressed NTFS fixture had the right hashes.
+
 Deployed on Linux ARM64 on 2026-12-30, 02:51 PST, in place of 20261230, as its session reports: both tags good, their objects and commits as given here; no lock changes; doctor 25 ok, 0 missing; server_info gave the pair with both clean. An export of two files was verified. The session's own tools went away after that first call (docs/deployment.md, step 5), so the other checks were made with a client of its own.
 
 ### mcp-stable-20261230: f851672 (named 2026-12-29, tag object 208595bcd0ec3c503659a91919d970a005156a02)
