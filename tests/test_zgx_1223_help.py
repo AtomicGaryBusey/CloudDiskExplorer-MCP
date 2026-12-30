@@ -78,6 +78,7 @@ NEWER_FEATURES["persistence", "persistence-capabilities"] = "371367a5"
 NEWER_FEATURES["journal", "journal-overwritten-before-delete"] = "3f0d3183"
 NEWER_FEATURES["fat-orphans", "fat-orphans-volume-geometry"] = "5655b4e0"
 NEWER_NAMES["journal", "overwritten_before_delete"] = "3f0d3183"
+NEWER_NAMES["quarantine", "appledouble"] = "e7405f72"
 NEWER_NAMES["fat-orphans", "volume_geometry"] = "5655b4e0"
 NEWER_FEATURES["browser-history", "browser-searches"] = "322ec93b"
 NEWER_FEATURES["hashset", "floppy-never-read"] = "ba47d8a6"
@@ -117,11 +118,16 @@ def _git(*args: str) -> bool:
     return subprocess.run(["git", "-C", str(CDEXP_SRC), *args], capture_output=True).returncode == 0
 
 
+RELEASE_BRANCH_COMMITS = 60
+
+
 def _newer(commit: str | None) -> bool:
-    """Whether commit is one CDEXP_SRC does not have yet: it descends from its HEAD. False where git cannot say."""
+    """Whether commit is one CDEXP_SRC does not have yet: it descends from its HEAD, or from one a little before it (HEAD is on a release's
+    own branch, 2026-12-30). False where git cannot say."""
     if commit is None or not (CDEXP_SRC / ".git").exists() or _git("merge-base", "--is-ancestor", commit, "HEAD"):
         return False
-    return _git("merge-base", "--is-ancestor", "HEAD", commit)
+    since = subprocess.run(["git", "-C", str(CDEXP_SRC), "rev-list", "--count", f"{commit}..HEAD"], capture_output=True, text=True)
+    return since.returncode == 0 and int(since.stdout) <= RELEASE_BRANCH_COMMITS
 
 
 def _skip_if_newer(commit: str | None) -> None:

@@ -1054,7 +1054,7 @@ def _describe(exc: CdexpApiError) -> str:
     elif exc.code == SOURCE_WAITING:
         text += "; " + _source_waiting_note(exc.extra.get("retry_after"))
     elif _unread_404(exc):  # cdexp 52aa865, unread-flag
-        text += "; " + (NOT_FOUND_DAMAGED_NOTE if _DAMAGED_SAID.search(exc.message) else NOT_FOUND_UNREAD_NOTE)
+        text += "; " + (_ended(NOT_FOUND_DAMAGED_NOTE, exc.message) if _DAMAGED_SAID.search(exc.message) else NOT_FOUND_UNREAD_NOTE)
     elif _slack_404(exc):  # backlog item 87 (cdexp 4c06bef6, slack-name-404)
         text += "; " + _slack_404_note(exc)
     elif exc.code == EXTENTS_NOT_BUILT:  # cdexp 50f94aa, find-shared
@@ -1504,6 +1504,14 @@ INDEX_PART_WARNING = ("this volume's index, as this server last saw it built (in
                       "Building the index again changes nothing: report that they were read in part")
 PARTIAL_DIRS_NOTE = ("partial_dirs: how many of unreadable_dirs were read in part. What could be read of those is in the index, and some of "
                      "their entries can be missing or wrong; only of the others is everything missing")
+INDEX_AWAY_NOTE = ("not_here_dirs: unreadable_dirs directories (unreadable_paths names some, as read from the evidence) have files that are not on this disk: "
+                   "macOS keeps such a folder for iCloud or another cloud service, and has not fetched it, or not whole. ls lists it as empty or in "
+                   "part, and find misses the rest. It is no damage, and building the index again changes nothing. Report that those files are not on this disk")
+INDEX_AWAY_WARNING = ("this volume's index, as this server last saw it built (index_job), has unreadable_dirs directories whose files are not all on this "
+                      "disk (not_here_dirs): macOS keeps them for iCloud or another cloud service. An empty folder or a missing file may be one of "
+                      "them. It is no damage, and building the index again changes nothing: report that those files are not on this disk")
+NOT_HERE_DIRS_NOTE = ("not_here_dirs: how many of unreadable_dirs are not damaged and did not fail: their files are not on this disk, or not all, as macOS keeps "
+                      "them for iCloud or another cloud service. No rebuild brings them back")
 INDEX_SEEN_NOTE = ("cdexp's build log named directories it could not read, and this server saw them in the job's "
                    "messages while it followed the job: they are missing from the index. A message shown between two "
                    "of this server's reads of the job is not seen, so there can be more")
@@ -1533,8 +1541,16 @@ UNREAD_TAIL = ("): what it holds is missing from the index, not absent from the 
                "it again")
 # 2026-12-29: cdexp's words end so where the folders not read are damaged on the disk (index.try_again), its 404s' in a bracket, and the
 # notes here then said to build the index again, against it. Taken at the end alone: folders' names, from the evidence, stand before it.
-_DAMAGED_SAID = re.compile(r"; indexing again would not bring (?:it|them) back: (?:it is|they are) damaged or overwritten on the disk\)?\Z")
+_DAMAGED_SAID = re.compile(r"; indexing again would not bring (?:it|them) back: (?:it is|they are) "
+                           r"(damaged or overwritten on the disk(?:, or not on it)?|not on this disk)\)?\Z")
 _DAMAGED_END = " Building the index again changes nothing: the damage is on the volume. Report that it could not be read"
+# cdexp a6e7adb2 (apfs-cloud-folders): an APFS folder whose files are in a cloud service, or in part, is one of the folders not wholly
+# read, and is not damaged. Its words end "they are not on this disk", or "..., or not on it" where there are damaged ones too.
+_AWAY_END = (" Building the index again changes nothing: the files are not on this disk (macOS keeps such a folder for iCloud or another cloud "
+             "service, and has not fetched it, or not whole). It is no damage. Report that they are not on this disk")
+_EITHER_END = (" Building the index again changes nothing: some folders are damaged on the volume, and the files of others are not on this disk (macOS "
+               "keeps them for iCloud or another cloud service). Report both")
+CLOUD_FOLDERS_FEATURE = "apfs-cloud-folders"
 
 
 def _all_damaged(note: Any) -> bool:
@@ -1542,9 +1558,17 @@ def _all_damaged(note: Any) -> bool:
     return bool(_DAMAGED_SAID.search(unquote(str(note or ""))))
 
 
-def _no_rebuild(note: str) -> str:
-    """One of the notes here that end by sending to a rebuild, for folders that a rebuild reads no more of."""
-    return note.partition(" Rebuild ")[0] + _DAMAGED_END
+def _no_rebuild(note: str, said: str = "") -> str:
+    """One of the notes here that end by sending to a rebuild, for folders that a rebuild reads no more of. said: cdexp's words, whose end
+    tells whether they are damaged, not on this disk, or some of each."""
+    return _ended(note.partition(" Rebuild ")[0] + _DAMAGED_END, said)
+
+
+def _ended(note: str, said: Any) -> str:
+    """A note that ends in _DAMAGED_END, with the end that cdexp's words (as sent, or read) call for."""
+    found = _DAMAGED_SAID.search(unquote(str(said or "")))
+    end = {"not on this disk": _AWAY_END, "damaged or overwritten on the disk, or not on it": _EITHER_END}.get(found[1] if found else "", _DAMAGED_END)
+    return note.removesuffix(_DAMAGED_END) + end
 
 
 NOT_FOUND_UNREAD_NOTE = ("cdexp says this path lies, or may lie, in a folder its index build could not read (unread): "
@@ -2013,7 +2037,7 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     seen = _index_jobs.setdefault(str(job.get("id")), {"paths": [], "count": 0})
     while len(_index_jobs) > INDEX_JOBS_KEPT:
         _index_jobs.pop(next(iter(_index_jobs)))
-    reported, damaged, partial = job.get("incomplete") is True, False, 0
+    reported, damaged, partial, away = job.get("incomplete") is True, False, 0, 0
     if reported:
         count = _number(job.get("unreadable_dirs"))
         paths = [_visible(_scrub(p))[:UNREADABLE_PATH_CHARS] for p in job.get("unreadable_paths") or []
@@ -2024,6 +2048,7 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
         damaged = (job.get("status") == "done" and _count_of(job, "unanswered_dirs") == 0
                    and job.get("source_failures") is None)
         partial = min(_count_of(job, "partial_dirs") or 0, problems)
+        away = min(_count_of(job, "not_here_dirs") or 0, problems)
     else:
         message = job.get("message")
         if isinstance(message, str):
@@ -2057,7 +2082,7 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
             if problems:
                 _incomplete[key] = {"index_job": job["id"], "unreadable_dirs": problems, "paths": paths,
                                     **({"damaged": True} if damaged else {}),
-                                    **({"partial_dirs": partial} if partial else {})}
+                                    **({"partial_dirs": partial} if partial else {}), **({"not_here_dirs": away} if away else {})}
             else:
                 _incomplete.pop(key, None)  # built again since, cleanly
             _prefetch_cleared.discard(key)
@@ -2071,9 +2096,10 @@ def _index_seen(job: dict[str, Any]) -> dict[str, Any]:
     if not problems:
         return stopped
     return {"incomplete": True, "unreadable_dirs": problems, "unreadable_paths": paths,
-            "incomplete_note": (INDEX_PART_NOTE if damaged and partial == problems else INDEX_DAMAGED_NOTE if damaged
+            "incomplete_note": (INDEX_AWAY_NOTE if away == problems else INDEX_PART_NOTE if damaged and partial == problems else INDEX_DAMAGED_NOTE if damaged
                                 else INDEX_INCOMPLETE_NOTE),
-            **({"partial_dirs_note": PARTIAL_DIRS_NOTE} if partial else {}), **({} if reported else {"seen_note": INDEX_SEEN_NOTE}),
+            **({"partial_dirs_note": PARTIAL_DIRS_NOTE} if partial > away else {}),
+            **({"not_here_dirs_note": NOT_HERE_DIRS_NOTE} if 0 < away < problems else {}), **({} if reported else {"seen_note": INDEX_SEEN_NOTE}),
             **stopped}
 
 
@@ -2195,7 +2221,7 @@ async def _empty_under(disk: str, volume: str, under: str) -> dict[str, Any]:
         return _link_of(await entry(under), under) or {"under_note": "the folder exists; nothing in it matches"}
     except CdexpApiError as exc:
         if _unread_404(exc):  # backlog item 39: missing from the index, not known to be absent
-            return {"under_note": UNDER_DAMAGED_NOTE if _DAMAGED_SAID.search(exc.message) else UNDER_UNREAD_NOTE}
+            return {"under_note": _ended(UNDER_DAMAGED_NOTE, exc.message) if _DAMAGED_SAID.search(exc.message) else UNDER_UNREAD_NOTE}
         if _slack_404(exc):  # backlog item 87: a deleted folder's name its parent's blocks hold, not "no such"
             return {"under_note": UNDER_SLACK_NOTE}
         if exc.code != "not_found":
@@ -2378,7 +2404,7 @@ async def _unread_doubt(disk: str, volume: str, route: str, found: list[Any]) ->
                         pass  # the count is not known: the rest is
                 count = _unread_count(disk, volume, headers)
                 return {"not_read": True, **({"unread_folders": count} if count else {}),
-                        "not_read_note": (_no_rebuild(SYSTEM_UNREAD_NOTE) if _DAMAGED_SAID.search(exc.message) else SYSTEM_UNREAD_NOTE).format(
+                        "not_read_note": (_no_rebuild(SYSTEM_UNREAD_NOTE, exc.message) if _DAMAGED_SAID.search(exc.message) else SYSTEM_UNREAD_NOTE).format(
                             what=UNREAD_WHAT[family], count=" (unread_folders in all)" if count else ""), **out}
     except Exception:  # noqa: BLE001 - never the reason a call fails
         pass
@@ -2408,11 +2434,14 @@ def _index_gaps_warning(disk: str, volume: str, path: str | None = None) -> dict
         return {"index_warning": PREFETCH_STOPPED_CLEARED if (disk, volume) in _prefetch_cleared
                 else PREFETCH_STOPPED_WARNING, "index_job": stopped}
     partial = known.get("partial_dirs")
+    away = known.get("not_here_dirs", 0)
     whole = partial == known["unreadable_dirs"]  # none of them was left out whole
-    out: dict[str, Any] = {"index_warning": (INDEX_PART_WARNING if known.get("damaged") and whole else INDEX_DAMAGED_WARNING if known.get("damaged")
+    out: dict[str, Any] = {"index_warning": (INDEX_AWAY_WARNING if away == known["unreadable_dirs"] else INDEX_PART_WARNING if known.get("damaged") and whole else INDEX_DAMAGED_WARNING if known.get("damaged")
                                              else INDEX_WARNING_CLEARED if known.get("index_job_cleared") else INDEX_WARNING),
                            "index_job": known["index_job"], "unreadable_dirs": known["unreadable_dirs"],
-                           **({"partial_dirs": partial, "partial_dirs_note": PARTIAL_DIRS_NOTE} if partial else {})}
+                           **({"partial_dirs": partial} if partial else {}), **({"partial_dirs_note": PARTIAL_DIRS_NOTE} if (partial or 0) > away else {}),
+                           **({"not_here_dirs": away} if away else {}),
+                           **({"not_here_dirs_note": NOT_HERE_DIRS_NOTE} if 0 < away < known["unreadable_dirs"] else {})}
     if path is not None and any(_same_path(path, p) for p in known["paths"]):
         out["not_read"], out["not_read_note"] = True, NOT_READ_NOTE
     return out
@@ -4633,7 +4662,11 @@ async def cdexp_ls(
     elif unread is None and not out.get("not_read"):  # backlog item 49: a cut note, no flag
         out["not_read"], out["not_read_note"] = None, NOTE_CUT_UNREAD
     if out.get("not_read") and note and any(words in f"; {unquote(note)}" for words in UNREAD_IN_PART):
-        out["not_read_note"] = NOT_READ_PART_NOTE
+        if (found := _DAMAGED_SAID.search(unquote(note))) and found[1] == "not on this disk":  # no part of it is damaged
+            out.pop("not_read_note", None)
+            out.update(dataless=True, dataless_note=DATALESS_FOLDER_NOTE)
+        else:
+            out["not_read_note"] = NOT_READ_PART_NOTE
     # Review of the 2026-11-12 backlog work: deleted "only" counts the deleted rows it found, which are short of all of
     # them where cdexp capped the slack names or could not read them; and a folder the index build could not read
     # lists neither its live entries nor them, so a total there is never exact.
@@ -4641,7 +4674,7 @@ async def cdexp_ls(
             deleted == "only" and counted.get("slack_state") in ("capped", "not-read"))):
         out["total_at_least"] = True
     # A list with entries can be short too. cdexp's rows have mac_flags on APFS and HFS+ alone: elsewhere nothing more is asked.
-    if not offset and path.strip("/") and (not rows or "mac_flags" in rows[0]):
+    if not offset and path.strip("/") and "dataless" not in out and (not rows or "mac_flags" in rows[0]):
         out.update(await _dataless_folder(disk, volume, path))
     if not page and not offset and deleted == "include" and not path.strip("/"):
         fs_type = await _fs_type(disk, volume)
@@ -9529,7 +9562,7 @@ async def _find(*,
     elif result.get("not_read"):
         # "nothing in it matches" would be wrong: the folder, one above it, or (backlog item 40, cdexp 4fbf780,
         # find-unread-anywhere) one below it or anywhere on the volume, was not read
-        result["not_read_note"] = ((FIND_DAMAGED_NOTE if rows else FIND_DAMAGED_NONE) if _all_damaged(cdexp_notes.get("note")) else
+        result["not_read_note"] = (_ended(FIND_DAMAGED_NOTE if rows else FIND_DAMAGED_NONE, cdexp_notes["note"]) if _all_damaged(cdexp_notes.get("note")) else
                                    FIND_NOT_READ_NOTE if rows else FIND_NOT_READ_NONE)
     elif not rows and not _same_path(under, "/") and noise_excluded:
         result["under_note"] = NOISE_UNDER_NOTE
@@ -13966,7 +13999,7 @@ async def cdexp_search_files(
     # Backlog item 37: the selection's own find says when under lies in a folder the index build could not read
     # (X-Cdexp-Unread, else cdexp's note): files there are missing from the selection, not absent from the volume.
     said = await _not_read(cdexp_notes.get("unread"), cdexp_notes.get("note"))
-    unread = ({"not_read": True, "not_read_note": _no_rebuild(SEARCH_FILES_NOT_READ) if _all_damaged(cdexp_notes.get("note"))
+    unread = ({"not_read": True, "not_read_note": _no_rebuild(SEARCH_FILES_NOT_READ, cdexp_notes["note"]) if _all_damaged(cdexp_notes.get("note"))
                else SEARCH_FILES_NOT_READ} if said else
               {"not_read": None, "not_read_note": NOTE_CUT_UNREAD} if said is None else {})  # backlog item 49
     await _journal_look(disk, volume)
@@ -18213,7 +18246,7 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
                 counted[key] = f"at least {counted[key]}" if counted[key] else None
         result = {"_untrusted": UNTRUSTED, "not_read": True,
                   **({"unread_folders": unread_folders} if unread_folders else {}),
-                  "not_read_note": _no_rebuild(TRIAGE_UNREAD_NOTE) if unread_damaged else TRIAGE_UNREAD_NOTE, **result}
+                  "not_read_note": _no_rebuild(TRIAGE_UNREAD_NOTE, headers.get("X-Cdexp-Note")) if unread_damaged else TRIAGE_UNREAD_NOTE, **result}
     result = {"_untrusted": UNTRUSTED, **_index_warning(disk, volume), **_problems_of(info, volume), **result}
     if metadata and metadata.get("notes"):
         result["volume_notes"] = metadata["notes"]  # cdexp's own: hidden sectors, dirty flags, a fresh format
@@ -33500,8 +33533,8 @@ def _diff_unread(analysis: Any, summary: Any) -> dict[str, str]:
     if analysis == "diff" and isinstance(summary, dict) and (
             (_number(summary.get("not_compared")) or 0) > 0 or summary.get("unread_directories")):
         notes = summary.get("notes")  # cdexp's own on those folders says at its end whether another index would read them
-        damaged = isinstance(notes, list) and any(isinstance(n, str) and _DIFF_UNREAD_SAID.match(n) and _DAMAGED_SAID.search(n) for n in notes)
-        return {"not_compared_note": _no_rebuild(DIFF_UNREAD_NOTE) if damaged else DIFF_UNREAD_NOTE}
+        said = [n for n in notes if isinstance(n, str) and _DIFF_UNREAD_SAID.match(n) and _DAMAGED_SAID.search(n)] if isinstance(notes, list) else []
+        return {"not_compared_note": _no_rebuild(DIFF_UNREAD_NOTE, said[0]) if said else DIFF_UNREAD_NOTE}
     return {}
 
 
