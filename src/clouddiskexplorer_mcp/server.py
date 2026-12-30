@@ -1387,8 +1387,14 @@ KNOWN_BAD_LISTED = 100
 KNOWN_BAD_COPIES_ROOM = 2000
 KNOWN_BAD_COPIES_NOTE = ("known_bad_copies: files of this export with the contents of a file that a finished hashset job matched to a known-bad "
                          "hash set, the first ones with the sets. The copies are in the export folder now: say so to the person first, and that they "
-                         "must not open or run them. notes in cdexp-manifest.csv and in the provenance logs says it at each such copy. An export "
-                         "with no such field is not checked by that: it knows only the matches of hashset jobs that ended before it")
+                         "must not open or run them. notes in cdexp-manifest.csv and in the provenance logs says it at each such copy")
+# cdexp 86b03c72 (export-known-bad-compared, asked for here): how much of the volume was looked up, so that no match is not read as "good".
+_NO_MATCH = "; an export with no known_bad_copies is then no sign that the copies are harmless"
+KNOWN_BAD_COMPARED = {
+    "no": "no file of this volume was looked up in a known-bad hash set since cdexp started" + _NO_MATCH,
+    "part": "only a part of this volume's files was looked up in a known-bad hash set (a path or a size limit, or files not read)" + _NO_MATCH,
+    "live": "every live file of this volume was looked up in a known-bad hash set, but no deleted file and no alternate data stream",
+    "all": "every file of this volume was looked up in a known-bad hash set, the deleted ones too, but no alternate data stream"}
 
 
 def _fit_names(names: list[str], budget: int) -> list[str]:
@@ -1423,6 +1429,8 @@ def _job_out(job: Any, generation: int) -> Any:
             job.update(message=message, **_evtx_counts(dirty, uncounted))
         if "known_bad" in job:
             job = {**_known_bad_copies(job.pop("known_bad")), **job}
+        if (compared := job.get("known_bad_compared")) is not None:
+            job["known_bad_compared_note"] = KNOWN_BAD_COMPARED.get(str(compared), f"not known to this server{_NO_MATCH}")
         if job.get("source_failures") is not None:
             job["source_failures"] = _source_failures(job["source_failures"])
         if isinstance(job.get("source_reads"), dict):  # cdexp 4ba7956a: on each job that has ended and used a disk
@@ -23896,7 +23904,7 @@ async def _follow_export(job_id: str, disk: str, volume: str, target: Path, logs
                     status = "done_with_gaps"
                     message += f" (but {len(files)} file(s) are in the provenance log)"
                 left = _left_out(job)
-                bad = {k: v for k, v in job.items() if k.startswith("known_bad_copies")}
+                bad = {k: v for k, v in job.items() if k.startswith("known_bad_co")}
                 if status == "done":
                     nothing = _nothing_from(header.get("requested", {}).get("paths", []), seen)
                 return _export_summary(status, message, errors, files, logs, failed, nothing, left, bad)

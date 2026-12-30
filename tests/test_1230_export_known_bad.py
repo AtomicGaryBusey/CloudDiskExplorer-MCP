@@ -36,6 +36,16 @@ def test_one_name_longer_than_the_room_is_cut_and_never_fails():
     assert said["nothing_from_count"] == 1 and said["nothing_from"][0].endswith(srv.CELL_CUT_MARK)
 
 
+@pytest.mark.parametrize("value, warned", [("no", True), ("part", True), ("live", False), ("all", False), ("new", True), (5, True)])
+def test_what_was_compared_is_said_in_words(value, warned):
+    job = srv._job_out({"id": "1", "status": "done", "known_bad_compared": value}, 1)
+    assert ("no sign that the copies are harmless" in job["known_bad_compared_note"]) is warned and job["known_bad_compared"] == value
+
+
+def test_an_older_cdexp_is_not_spoken_for():
+    assert not any(k.startswith("known_bad") for k in srv._job_out({"id": "1", "status": "done"}, 1))
+
+
 @pytest.fixture
 def badones(cdexp_env, tmp_path):
     """A known-bad hash set, forgotten afterwards: the tests share cdexp's settings, and a registered set makes triage offer hashset."""
@@ -55,15 +65,22 @@ async def test_a_real_export_says_it_first(call, cdexp_env, tmp_path, export_roo
     await call("cdexp_index_volume", **on, wait_seconds=60)
     paths = ["/masked", "/name-000.txt"]
     before = await call("cdexp_export", **on, paths=paths, folder="before", purpose="a test", wait_seconds=30)
-    assert "known_bad" not in json.dumps(before)
+    assert "known_bad_copies_count" not in json.dumps(before)
+    said = "export-known-bad-compared" in await srv._features()
+    assert before["export"].get("known_bad_compared") == ("no" if said else None)
+    if said:
+        assert before["job"]["known_bad_compared_note"] == srv.KNOWN_BAD_COMPARED["no"]
     await call("cdexp_run_analysis", **on, kind="hashset", options={"sets": [badones]}, wait_seconds=60)
     after = await call("cdexp_export", **on, paths=paths, folder="after", purpose="a test", wait_seconds=30)
     done = after["export"]
     assert done["files"] >= 2 and done["known_bad_copies_count"] == 1 and done["known_bad_copies"][0].startswith("/masked: badones")
     assert after["job"]["known_bad_copies_note"] == srv.KNOWN_BAD_COPIES_NOTE and list(after["job"])[0] == "known_bad_copies_count"
     assert "job.known_bad_copies_note" in done["known_bad_copies_note"] and list(done)[1].startswith("known_bad_copies")  # after its status
+    if said:
+        assert done["known_bad_compared"] in ("part", "live") and "known_bad_compared_note" in done
     lines = [json.loads(line) for line in (export_root / "after" / "cdexp-mcp-provenance.jsonl").read_text(encoding="utf-8").splitlines()]
     assert lines[-1]["record"] == "end" and lines[-1]["known_bad_copies_count"] == 1 and "known_bad_copies_note" not in lines[-1]
+    assert lines[-1].get("known_bad_compared") == done.get("known_bad_compared") and "known_bad_compared_note" not in lines[-1]
     noted = {r["source"]["path"]: "known-bad" in (r["notes"] or "") for r in lines if r["record"] == "file"}
     assert [p for p, bad in noted.items() if bad] == ["/masked"] and "/name-000.txt" in noted
     status = await call("cdexp_job_status", job_id=after["job"]["id"])

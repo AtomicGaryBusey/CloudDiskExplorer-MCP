@@ -588,6 +588,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `cdexp_find` `with_` `user-ea` and `acl`, and `ea` on ext and XFS | `bde8fb83` (feature `find-xattrs`; refused without it) |
 | `cdexp_find` `with_` `metacopy` | `f63f9ac7` (feature `overlay-metacopy`; refused without it) |
 | `known_bad_copies` of `cdexp_export`: copies that match a known-bad hash set | `32b1b0c5` (feature `export-known-bad`) |
+| `known_bad_compared` of `cdexp_export`: how much of the volume was looked up in a known-bad hash set | `86b03c72` (feature `export-known-bad-compared`) |
 | `unix_owner` of a file on APFS and HFS+ | `8a802180` (feature `mac-owner`) |
 | What macOS keeps in `._NAME` files: `xattrs` in `cdexp_stat`, rows of the analysis `quarantine`, and the offer of it | `e7405f72` (feature `appledouble`; not offered without it) |
 | `mac_flags` of a file on APFS and HFS+; `cdexp_find` `with_` `mac-hidden`, `mac-dataless`; `dataless` of an empty folder in `cdexp_ls` | `fcd706b8` (feature `mac-flags`; the filters are refused without it) |
