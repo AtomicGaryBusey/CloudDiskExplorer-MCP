@@ -99,7 +99,7 @@ New since 20261230b:
 | --- | --- | --- | --- |
 | macOS | 1 | 12,677 passed, 0 failed, 89 skipped (exit 0; one process, and the same counts in four parts) | 23:43 |
 | Windows 11 x64 | 1 | 12,640 passed, 0 failed, 126 skipped (exit 0; an Azure VM, Windows 11 Enterprise 25H2, a non-admin account, Python 3.13.14; one process). Not exercised there: 15 cases that make symbolic links, 14 that need sh | 28:15 |
-| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Windows 11 ARM64 (RTX, Python 3.13.18) | 2 | 12,669 passed, 0 failed, 97 skipped (exit 0) | 30:50 |
 | Linux ARM64 (ZGX) | 2 | 12,669 passed, 0 failed, 97 skipped (exit 0; the kernel's AppArmor limit skips the user-namespace test) | 21:32 |
 | Linux x86_64 (an Azure VM, Ubuntu 24.04.5; new) | 2 | 12,669 passed, 0 failed, 97 skipped (exit 0; Python 3.13.14; the same 97 as on Linux ARM64). The same counts on Python 3.14.6, 23:53 | 24:01 |
 
@@ -116,6 +116,14 @@ Known in it:
 The last three are in cdexp's own record too. In them cdexp_hash_files, the two searches and cdexp_export say `data_is` only_zeros or empty, but not this cause: treat such a hash as no hash of the file.
 
 Rollback: 20261230b.
+
+Deployed: this Mac, 2026-12-30: both tags good against a trusted signers file kept outside the checkouts; the session's own server
+stopped first; no package version changed in either lock; mcp `uv sync --frozen`, cdexp `pip install --no-deps -e .` (pip check clean); both
+trees clean; doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info cdexp 0.1.1+g23f72dce and mcp_server mcp-stable-20261230c, 45304d0, not dirty.
+Windows 11 x64, 2026-12-30, 14:19 UTC (reported by its session): both tags good; doctor exit 0 (23 ok, 2 missing); server_info the same two
+commits, not dirty; one export with the expected SHA-256; an NTFS fixture copied the same as with 20261230b (16 of 16 files).
+Windows 11 ARM64, 2026-12-30, 06:25 PST (reported by its session, which had 20261230 before and keeps it for a rollback): both tags good;
+server_info the same two commits, not dirty; an index of 1,443 names; one export with the known SHA-256.
 
 ### mcp-stable-20261230b: 16c1b39 (named 2026-12-30, 02:50 PST, tag object d96a8a7aaee4fe21641b929974cc45e066f81881)
 

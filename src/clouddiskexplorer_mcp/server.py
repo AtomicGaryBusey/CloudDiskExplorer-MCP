@@ -10118,9 +10118,11 @@ LOG_TIME_KIND = "; cdexp_run_analysis kind text-logs gives each line's time in U
 
 
 # 2026-12-30, cdexp's session: up to 23f72dce an APFS file that macOS marks dataless (no block on the disk) reads as zeros or as nothing;
-# after it, cdexp refuses the read ("its contents are not on this disk"), and the flag alone proves nothing.
+# after it, cdexp refuses the read ("its contents are not on this disk"), and the flag alone proves nothing. The same for a file that
+# overlayfs marks as metadata only (ZGX; ext, XFS, Btrfs, F2FS, EROFS): refused after 23f72dce (feature overlay-metacopy).
 NOT_ON_DISK_HINT = ("On an APFS volume it can also be a file whose contents only a cloud service such as iCloud has: macOS keeps the name "
-                    "and the size on the disk")
+                    "and the size on the disk; and in the upper folder of a Linux overlay (containers use them), one whose contents are in a "
+                    "lower folder")
 # 2026-12-24: "no match" in a deleted file whose blocks were discarded read as the text not having been there. Seen in the
 # bytes as they are searched, so for a live file and on any cdexp too (its X-Cdexp-Only-Zeros is for deleted ones).
 SEARCHED_ZEROS_NOTE = ("data_is only_zeros: every byte read here (scanned_bytes) is zero, so there is no text to find now. Whether "
