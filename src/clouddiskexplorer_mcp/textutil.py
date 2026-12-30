@@ -126,7 +126,23 @@ def _one_script(body: bytes, codec: str) -> bool:
     return any(highs[i + need - 1] - highs[i] < 128 for i in range(len(highs) - need + 1))
 
 
-def _utf16(data: bytes, codec: str, strict_shape: bool, inside: bool = False) -> dict | None:
+_EAST_ASIAN = re.compile("[\u3000-\u30ff\u4e00-\u9fff\uac00-\ud7a3\uff01-\uff5e]")
+
+
+def _east_asian(text: str) -> bool:
+    """Korean, Chinese or Japanese with ASCII between: a space after each Korean word, names and numbers, whose zero byte is far from
+    the others' high bytes."""
+    other = [c for c in text if c > "\x7f"]
+    return len(_EAST_ASIAN.findall(text)) >= 0.9 * len(other)
+
+
+def _short_script(text: str) -> bool:
+    """A few characters after a byte order mark: their high bytes lie so near together that random ones would seldom (1 in 1,000)."""
+    highs = [ord(c) >> 8 for c in text if c > "\x7f"]
+    return bool(highs) and min(1.0, (max(highs) - min(highs) + 1) / 128) ** (len(highs) - 1) < 0.001
+
+
+def _utf16(data: bytes, codec: str, strict_shape: bool, inside: bool = False, marked: bool = False) -> dict | None:
     """UTF-16 text as {"encoding", "data"} and the parts of characters left out at its ends, if the bytes decode cleanly and read as text. Without the Latin zero-byte shape
     (Cyrillic, CJK) the bar is higher: no NUL characters and 95% readable, since binary seldom decodes
     without a lone surrogate and seldom reads as text."""
@@ -139,11 +155,14 @@ def _utf16(data: bytes, codec: str, strict_shape: bool, inside: bool = False) ->
     out = _utf16_parts({"encoding": codec.replace("-16-", "-16"), "data": text}, data, start, end)
     if strict_shape:
         return out if _readable(text) else None
-    if len(body) < UTF16_MIN_BYTES or "\x00" in text or not _one_script(body, codec):
+    if "\x00" in text or not (_one_script(body, codec) or _east_asian(text)):
+        return None
+    if len(body) < UTF16_MIN_BYTES and not (marked and _short_script(text)):
         return None
     # Single-byte text (ASCII, cp1252) decodes as printable CJK too; real UTF-16 outside Latin script
-    # has few bytes in the printable ASCII range, single-byte text mostly such bytes.
-    if sum(1 for b in body if 0x20 <= b < 0x7F or b in (9, 10, 13)) >= 0.8 * len(body):
+    # has few bytes in the printable ASCII range, single-byte text mostly such bytes. Hiragana (U+3040-309F) has them too: its high
+    # byte is "0", and no single-byte text has a "0" after so many of its letters.
+    if sum("\u3040" <= c <= "\u309f" for c in text) < 0.3 * len(text) and sum(1 for b in body if 0x20 <= b < 0x7F or b in (9, 10, 13)) >= 0.8 * len(body):
         return None
     return out if sum(1 for c in text if c.isprintable() or c.isspace()) >= 0.95 * len(text) else None
 
@@ -204,7 +223,7 @@ def _auto(data: bytes, inside: bool) -> dict:
         le = data[:2] == b"\xff\xfe"
         codec = "utf-16-le" if le else "utf-16-be"
         # A BOM followed by binary is not text: outside the Latin shape, the bar of the shapeless path.
-        out = _utf16(data[2:], codec, strict_shape=_latin_shape(data[2:], 1 if le else 0))
+        out = _utf16(data[2:], codec, strict_shape=_latin_shape(data[2:], 1 if le else 0), marked=True)
         if out is not None:
             return {**out, "bom": True}
     # Before UTF-8: ASCII text in UTF-16 is valid UTF-8 too (a NUL beside every character), while real
