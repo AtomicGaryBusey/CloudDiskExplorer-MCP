@@ -49,13 +49,17 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
 
 ## Setup
 
-**A machine that runs this server for its agents** installs a named stable build, verified, as
+**To use the server, follow [the user guide](docs/guide/README.md)**: what an agent can and cannot do, set-up of a named
+build, settings, tools and export.
+
+**A machine of this project that runs this server for its agents** installs a named stable build, verified, as
 [docs/deployment.md](docs/deployment.md) says: two stable checkouts (cdexp and this server, at signed tags), the
 server started by its venv's entry point, and the checks after each install or update. What follows is the
 development setup, from a checkout of main.
 
 ```sh
-cd ~/CloudDiskExplorer-MCP
+git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP.git
+cd CloudDiskExplorer-MCP
 uv sync
 ```
 
@@ -132,6 +136,8 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 | `cdexp_hash_ranges` | `cdexp_hash_range` for 1 to 100 ranges in one call (the files `fat-orphans` or `udf-history` recover): each item `{offset, length}` or `{runs}`, with an optional `label` given back. Each item has its hashes or its own error, never a partial hash; at most 64 GiB in all. When `max_seconds` (for the whole call) or the page budget stops it, the items not hashed are listed from `next_index` |
 | `cdexp_open_inner`, `cdexp_close_inner` | Browse a disk image stored as a file on a saved disk (a VM's VMDK, VHD or VHDX, an E01 in a case folder) as a temporary disk, never saved. VMDK means monolithicSparse or streamOptimized; split or flat VMDKs, VMDK snapshots, QCOW, VDI and AFF are refused by name (cdexp 2ecf682+, VMDK 5eb7a61+) |
 | `cdexp_timezone` | The time zone the system was set to, with UTC offsets: Windows registry, Unix zoneinfo, iOS and Android settings, exFAT timestamp offsets (cdexp ff8be84+) |
+| `cdexp_system` | Each Windows installation on a volume: version, install date, last shutdown and logon, profiles, installed programs; a macOS or Linux system's identity where cdexp reads it |
+| `cdexp_usb` | The USB storage devices that each Windows installation recorded: serials, first and last use, drive letters, volume names, and which user's Explorer mounted them |
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
 | `cdexp_accounts` | Windows local accounts and groups from each SAM hive: SIDs, last logon, logon counts, flags, groups, password hint. Password hashes are never read (cdexp 2f45384+). A list cut to fit a page is read on with `section` and `offset` (`rest_calls`) |
 | `cdexp_network` | Windows computer name, domain, adapters (addresses, DHCP leases, DNS), remembered networks with gateway MACs (cdexp 2f45384+); a Linux root's host name, interfaces, DHCP leases, resolvers and hosts (cdexp 4256777+) |
@@ -670,6 +676,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report a vulnerability privately, as [SE
 
 The project's records:
 
+- [docs/guide](docs/guide/README.md): the user guide, one file for each page of the documentation site.
 - [docs/stable-builds.md](docs/stable-builds.md): the named builds, what each was tested on, and its known faults.
 - [docs/history.md](docs/history.md): every change, with its reasons, its tests and what was not done. It is long: search it.
 - [docs/swap-test.md](docs/swap-test.md): the test of the export folder against a second account on the same machine.
