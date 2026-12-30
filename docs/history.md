@@ -7523,3 +7523,4 @@ export roots) brought up to date.
   Tests: tests/test_1230_awake.py (mutation-checked), one asks macOS's own list of holds. Not done: Windows and Linux (cdexp's own way is looked at when it lands); a job of cdexp's that no call waits for is cdexp's to hold.
 - **The hold on idle sleep: Windows too, and one setting to turn it off (2026-12-30).** As cdexp's own (awake.py, after 0.1.1): on Windows SetThreadExecutionState, asked from the event loop's thread, since Windows ties the request to the thread; Linux is left alone; `CDEXP_ALLOW_SLEEP=1`, and no other value, turns off both programs' holds.
   Tests: tests/test_1230_awake.py (mutation-checked). Its test with Windows itself has not run yet.
+- **The hold on idle sleep seen in a call of 75 seconds (2026-12-30).** The server from its entry point on this Mac, hashing a 60 GiB sparse image with max_seconds 75: macOS listed no hold of it at 40 and 57 seconds, one at 64 and 72, and none after the call.
