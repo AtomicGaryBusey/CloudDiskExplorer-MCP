@@ -100,7 +100,7 @@ Only when a new `mcp-stable-*` is named. Never `git pull` main into a stable che
    other sessions' servers from it too, each started again at its own next call. A connector the app shows as failed
    is reconnected with the app's reconnect-connector tool. The server's command line can name the venv's `python` or
    `python3`, and a sync can change which (Linux ARM64, 2026-12-22): match both (`python[0-9.]*`), or the entry point's
-   path, so no old server is missed. Not yet tried: the CLI alone and Remote Control. `/mcp` is
+   path, so no old server is missed. With the CLI alone, in a terminal, it did not (Claude Code 2.1.358, Linux ARM64, 2026-12-29): the session reported the server as disconnected and had no tools of it, before any call. There, a person reconnects it with `/mcp`. Not yet tried: Remote Control. `/mcp` is
    the owner's fallback only.
 6. **Check**, every time:
    - `cdexp doctor`, run as the server runs it (cdexp-stable's own cdexp, by full path), exits 0;
