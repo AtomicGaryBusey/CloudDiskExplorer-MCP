@@ -51,7 +51,7 @@ def begin() -> None:
     """A call begins. The first of those under way starts the minute; pair each begin with one end."""
     global _calls, _timer
     _calls += 1
-    if _calls == 1 and PLATFORM in ("darwin", "win32") and not os.environ.get(ALLOW_SLEEP_ENV):
+    if _calls == 1 and PLATFORM in ("darwin", "win32") and os.environ.get(ALLOW_SLEEP_ENV) != "1":
         _timer = asyncio.get_running_loop().call_later(AFTER, _hold)
 
 

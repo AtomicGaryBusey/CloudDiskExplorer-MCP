@@ -117,6 +117,13 @@ async def test_nothing_is_asked_for_on_linux_or_where_a_person_allows_sleep(hold
     assert holders == [] and asked == []
 
 
+@pytest.mark.parametrize("value", ["0", "", "no"])
+async def test_only_1_allows_sleep(holders, monkeypatch, value):
+    monkeypatch.setenv("CDEXP_ALLOW_SLEEP", value)
+    await _tool(0.15)()
+    assert len(holders) == 1
+
+
 async def test_windows_is_asked_and_told_when_it_is_over(holders, monkeypatch):
     asked = []
     monkeypatch.setattr(awake, "PLATFORM", "win32")
