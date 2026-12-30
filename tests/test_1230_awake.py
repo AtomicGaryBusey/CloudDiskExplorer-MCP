@@ -6,6 +6,7 @@ import asyncio
 import os
 import subprocess
 import sys
+import threading
 
 import pytest
 
@@ -32,7 +33,8 @@ class _Holder:
 def holders(monkeypatch):
     _Holder.made = []
     monkeypatch.setattr(awake.subprocess, "Popen", _Holder)
-    monkeypatch.setattr(awake, "HERE", True)
+    monkeypatch.setattr(awake, "PLATFORM", "darwin")
+    monkeypatch.delenv("CDEXP_ALLOW_SLEEP", raising=False)
     monkeypatch.setattr(awake, "AFTER", 0.05)
     assert (awake._calls, awake._timer, awake._holder) == (0, None, None)
     yield _Holder.made
@@ -104,18 +106,50 @@ async def test_a_hold_that_cannot_start_costs_nothing(holders, monkeypatch):
     assert await _tool(0.15)() == {"held": []} and said == []
 
 
-async def test_elsewhere_nothing_is_started(holders, monkeypatch):
-    monkeypatch.setattr(awake, "HERE", False)
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+async def test_nothing_is_asked_for_on_linux_or_where_a_person_allows_sleep(holders, monkeypatch, platform):
+    asked = []
+    monkeypatch.setattr(awake, "PLATFORM", platform)
+    monkeypatch.setattr(awake, "_ask_windows", asked.append)
+    if platform != "linux":
+        monkeypatch.setenv("CDEXP_ALLOW_SLEEP", "1")
     await _tool(0.15)()
-    assert holders == []
+    assert holders == [] and asked == []
+
+
+async def test_windows_is_asked_and_told_when_it_is_over(holders, monkeypatch):
+    asked = []
+    monkeypatch.setattr(awake, "PLATFORM", "win32")
+    monkeypatch.setattr(awake, "_ask_windows", lambda state: asked.append((state, threading.get_ident())))
+    me = threading.get_ident()
+    await _tool(0)()
+    await _tool(0.2)()
+    await _tool(0)()
+    assert asked == [(0x80000001, me), (0x80000000, me)] and holders == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="SetThreadExecutionState is Windows'")
+async def test_windows_itself_keeps_the_state_while_the_call_works(monkeypatch):
+    monkeypatch.setattr(awake, "AFTER", 0.05)
+    monkeypatch.delenv("CDEXP_ALLOW_SLEEP", raising=False)
+    held = awake.ES_CONTINUOUS | awake.ES_SYSTEM_REQUIRED
+
+    @srv.cdexp_errors
+    async def cdexp_any(disk="any"):
+        await asyncio.sleep(0.3)
+        return {"was": awake._ask_windows(held)}  # Windows answers with the state asked for before
+
+    assert (await cdexp_any())["was"] == held
+    assert awake._ask_windows(awake.ES_CONTINUOUS) == awake.ES_CONTINUOUS
 
 
 def test_a_minute_is_a_minute():
-    assert awake.AFTER == 60.0 and awake.HERE == (sys.platform == "darwin")
+    assert awake.AFTER == 60.0 and awake.PLATFORM == sys.platform
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="caffeinate is macOS's")
 async def test_macos_itself_lists_the_hold_while_the_call_works(monkeypatch):
+    monkeypatch.delenv("CDEXP_ALLOW_SLEEP", raising=False)
     monkeypatch.setattr(awake, "AFTER", 0.05)
 
     def held(pid):
