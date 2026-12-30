@@ -56,6 +56,15 @@ async def test_hidden_files_are_found_and_their_flags_shown(call, mac):
     assert {e["path"]: e["mac_flags"] for e in only["entries"]}["/masked"] == []
 
 
+async def test_the_owner_of_a_file_on_a_macs_disk(call, mac):
+    """cdexp 8a802180, mac-owner."""
+    if "mac-owner" not in await srv._features():
+        pytest.skip("this cdexp does not read them")
+    entry = (await call("cdexp_stat", path="/masked", **mac))["entry"]
+    row = {e["path"]: e for e in (await call("cdexp_ls", path="/", **mac))["entries"]}["/masked"]
+    assert set(entry["unix_owner"]) == {"uid", "gid"} and row["unix_owner"] == entry["unix_owner"]
+
+
 async def test_an_empty_list_of_a_folder_whose_contents_are_in_the_cloud(call, mac, monkeypatch):
     empty = await call("cdexp_ls", path="/hidden", **mac)
     assert empty["entries"] == [] and "dataless" not in empty and "dataless_note" not in empty

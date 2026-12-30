@@ -34,6 +34,17 @@ def test_printable_is_cdexps_own():
     assert json.loads(done.stdout) == [srv._printable(n) for n in NAMES]
 
 
+def test_blank_characters_are_escaped_as_cdexp_does():
+    """cdexp 572e0f58 escapes them too; an older cdexp shows them as they are."""
+    names = ["a\u3164b", "\u115f", "x\u2800", "v\ufe0fw", "\u2764\ufe0f", "1\ufe0f\u20e3", "\uffa0", "g\u034fh", "t\U000e0100"]
+    code = "import json, sys; from cdexp import cli; print(json.dumps([cli._printable(n) for n in json.loads(sys.stdin.read())]))"
+    done = subprocess.run([str(conftest.CDEXP_PYTHON), "-c", code], input=json.dumps(names), text=True, capture_output=True, timeout=60)
+    theirs = json.loads(done.stdout)
+    if theirs[0] == names[0]:
+        pytest.skip("this cdexp does not escape them")
+    assert theirs == [srv._printable(n) for n in names]
+
+
 def test_a_spoofing_name_gets_display_and_keeps_its_path():
     out = srv._with_display({"_untrusted": srv.UNTRUSTED, "entries": [
         {"path": RLO, "name": "invoice\u202etxt.exe", "kind": "file"},

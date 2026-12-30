@@ -1236,7 +1236,7 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
                 "xfs_recovery",  # backlog item 87 (cdexp 4c06bef6, xfs-slack-recovery): an XFS slack name's inode
                 "known_bad",  # overnight item b (known-bad-confirm): the sets a hashset job matched it to
                 "recovery_note",  # overnight item c4 (jffs2-deleted, qnx-deleted): what a deleted entry was read from
-                # cdexp 0161e57b and its exFAT work (unix-owner, writer-utc-offsets): an ext or XFS entry's uid and gid;
+                # cdexp 0161e57b (unix-owner; mac-owner, 8a802180) and its exFAT work (writer-utc-offsets): an ext, XFS, APFS or HFS+ entry's uid and gid;
                 # an exFAT entry macOS wrote, the writer's real offset beside utc_offsets' recorded one
                 "unix_owner", "writer_utc_offsets",
                 "writer_offsets",  # cdexp eed38995 (round r1218's 4b): every exFAT time's offset, normalised
@@ -8446,7 +8446,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     permissions (as ls -l), file_type, links and dtime; for a deleted entry, the inode as it is now. NTFS
     extended attributes (ntfs.eas; feature ea-values, cdexp 63b2f70+) give each value's sha256, and value_hex
     whole up to 4 KiB (cdexp_read_file with variant ea reads a whole value). On ext and XFS (cdexp 9ec4f956+), Btrfs (dc225829+), F2FS and EROFS (3d2ee523+) xattrs
-    has them, with a program's capabilities or an ACL in words (meaning) and what could not be read (problems); on any volume (e7405f72+) also what macOS kept in ._NAME (where). A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
+    has them, with a program's capabilities or an ACL in words (meaning) and what could not be read (problems); on any volume (e7405f72+) also what macOS kept in ._NAME (where). On APFS and HFS+ unix_owner has the uid and gid (8a802180+); 99 is macOS's "unknown" user. A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
     0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC.
     archive has a tar, RAR or (cdexp 7920964d+) Windows image member's owner; for the last its access list too."""
     if deleted:
