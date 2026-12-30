@@ -6092,6 +6092,23 @@ def _hashset_not_hashed(summary: Any) -> dict[str, int]:
     return {key: int(m[1]) for key, said in _HASHSET_NOT_HASHED.items() for n in notes if (m := said.match(n)) and int(m[1])}
 
 
+# 2026-12-30: a grep or yara job with matches said only in its summary that it had not searched other files.
+SEARCH_LEFT_OUT = ("unreadable", "timed_out", "too_big", "over_max_bytes")
+SEARCH_LEFT_OUT_NOTE = ("files_left_out: files that this search did not search, or not to their end, so no match in one of them is not known to be "
+                        "none. unreadable: the read failed or cdexp refused it (their contents may not be on this disk). timed_out: the rules took "
+                        "too long on them. too_big: larger than max_size. over_max_bytes: past max_bytes. The summary's notes name "
+                        "unreadable and timed_out files, up to 50; a run with a larger max_size or max_bytes searches the others. Say so in a report "
+                        "that rests on this")
+SEARCH_LEFT_OUT_TOP = ("files_left_out", "files_left_out_note")
+
+
+def _search_left_out(analysis: Any, summary: Any) -> dict[str, int]:
+    """SEARCH_LEFT_OUT's counts above 0 of a finished grep's or yara's summary; {} for none."""
+    if analysis not in ("grep", "yara") or not isinstance(summary, dict):
+        return {}
+    return {key: count for key in SEARCH_LEFT_OUT if (count := _count(summary.get(key)))}
+
+
 # Backlog item 65 (cdexp f84b8b8, feature udf-history-unread-bytes): a udf-history row's unread_bytes counts the bytes of
 # its runs in sectors the disk image says its acquisition could not read (EWF's error2, AFF, AFF4). The image holds
 # zeros there, so such a row's contents and sha256 are of those zeros, whatever runs_complete says: never the file's.
@@ -6321,6 +6338,8 @@ def _unread_other(analysis: Any, summary: Any, job: Any = None, forte_read: bool
         return {"disk_not_read": unread, "disk_not_read_note": DISK_NOT_READ_NOTE}
     if analysis == "hashset" and (missed := _hashset_not_hashed(summary)):
         return {"not_hashed": missed, "not_hashed_note": HASHSET_NOT_HASHED_NOTE}
+    if left := _search_left_out(analysis, summary):
+        return {"files_left_out": left, "files_left_out_note": SEARCH_LEFT_OUT_NOTE}
     if _count(_summary_unread(analysis, summary)):
         return {"unread_bytes_rows": summary["rows_with_unread_bytes"], "unread_bytes_note": UNREAD_BYTES_NOTE}
     return {}
@@ -23534,7 +23553,7 @@ async def cdexp_run_analysis(
         job = _shown(await _finished(job))
         top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + SOURCE_CHANGED_TOP + READ_FAILURES_TOP + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP
                + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP + STORES_TOP
-               + CLIENTS_TOP + VIDEOS_TOP + DISK_NOT_READ_TOP + HASHSET_NOT_HASHED_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
+               + CLIENTS_TOP + VIDEOS_TOP + DISK_NOT_READ_TOP + HASHSET_NOT_HASHED_TOP + SEARCH_LEFT_OUT_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if top and isinstance(job, dict):  # round r1217, item 1: once, at the top, never again inside the job
             job = {k: v for k, v in job.items() if k not in top}
@@ -23645,7 +23664,7 @@ async def cdexp_run_analysis(
         # had come after options_read_as).
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *SOURCE_CHANGED_TOP, *READ_FAILURES_TOP,
                                         *PATHS_MISSING_TOP, *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *MAIL_KINDS_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
-                                        *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *DISK_NOT_READ_TOP, *HASHSET_NOT_HASHED_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
+                                        *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *DISK_NOT_READ_TOP, *HASHSET_NOT_HASHED_TOP, *SEARCH_LEFT_OUT_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
                                         *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
@@ -29071,6 +29090,7 @@ FLAG_NOTES = {
     "videos_not_read": VIDEOS_NOT_READ_NOTE,
     "disk_not_read": DISK_NOT_READ_NOTE,
     "files_not_hashed": HASHSET_NOT_HASHED_NOTE,
+    "files_not_searched": SEARCH_LEFT_OUT_NOTE,
     "unread_bytes_rows": UNREAD_BYTES_NOTE,  # backlog item 65
     "chunks_not_decoded": DECODE_NOTE,  # round r1112, item 6
     "event_records_lost": EVTX_LOST_NOTE,
@@ -29168,6 +29188,9 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
         flags.append({"flag": "disk_not_read", **out["disk_not_read"]})
     if isinstance(out.get("not_hashed"), dict):
         flags.append({"flag": "files_not_hashed", **out["not_hashed"]})
+    # max_size leaves big files out of nearly every such job: the job says so, and only what could not be searched is a flag
+    if isinstance(out.get("files_left_out"), dict) and (failed := {k: v for k, v in out["files_left_out"].items() if k in ("unreadable", "timed_out")}):
+        flags.append({"flag": "files_not_searched", **failed})
     if _count(out.get("unread_bytes_rows")):  # backlog item 65 (cdexp f84b8b8)
         flags.append({"flag": "unread_bytes_rows", "count": out["unread_bytes_rows"]})
     elif _count(out.get("unread_bytes_rows_at_least")):  # backlog item 73: counted over the rows read
