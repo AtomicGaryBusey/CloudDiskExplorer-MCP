@@ -10992,6 +10992,16 @@ def _merged_spans(pieces: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return out
 
 
+RECOVERED_REUSED_NOTE = ("live_overlap: a live file holds some of that row's blocks now. reused: the job's row names in reused_by what had "
+                         "some of them later (or says that this is not known). The match is in what is there now, which can be the "
+                         "other's: do not report it as that deleted file's content without other evidence")
+
+
+def _reused_marks(row: dict[str, Any]) -> dict[str, bool]:
+    """Whether a placed row (f2fs-deleted, reiserfs-deleted) says that its blocks are another's since; the name is left to the job."""
+    return {**({"live_overlap": True} if row.get("live_overlap") is True else {}), **({"reused": True} if row.get("reused_by") else {})}
+
+
 def _recovered_path(row: dict[str, Any]) -> str:
     """A recovered row's path, or its directory and name joined."""
     return row.get("path") or "/" + "/".join(str(p).strip("/") for p in (row.get("directory"), row.get("name")) if p)
@@ -11095,6 +11105,7 @@ def _place_recovered(place: dict[str, Any], rows: list[dict[str, Any]], matches:
             unread = _unread_bytes(row.get("unread_bytes"))  # backlog item 65: the image's zeros among its runs
             if unread:
                 item["unread_bytes"] = unread
+            item.update(_reused_marks(row))
             found.append({k: v for k, v in item.items() if v is not None or k == "offset_in_file"})
             counts["unknown_offset"] += not known
             counts["partial"] += index in partial
@@ -11461,8 +11472,10 @@ async def _recovered_in(place: dict[str, Any], matches: list[dict[str, Any]], ro
         top = sorted(place["by_row"].items(), key=lambda kv: (-kv[1], kv[0]))[:RECOVERED_FILES_SHOWN]
         out["files_with_matches"] = len(place["by_row"])
         out["matches_by_file"] = [{"row": index, "path": _recovered_path(rows[index])[:RECOVERED_FILE_PATH],
-                                   "matches": n} for index, n in top]
+                                   "matches": n, **_reused_marks(rows[index])} for index, n in top]
         out["matches_by_file_note"] = RECOVERED_FILES_NOTE
+        if any(_reused_marks(rows[index]) for index in place["by_row"]):
+            out["reused_note"] = RECOVERED_REUSED_NOTE
     left = placed["left"]
     if capped:
         out["rows_capped"] = f"only the first {RECOVERED_ROWS_MAX} rows were read"
