@@ -519,6 +519,9 @@ def cdexp_errors(fn):
                 # What is read, hashed or copied from a view, and jobs on one; a listing's own longer note stays.
                 result = {**({"_untrusted": result["_untrusted"]} if "_untrusted" in result else {}),
                           "replayed_note": said, **result}
+            if outer and named is not None and fn.__name__ not in CHANGED_SAID_ELSEWHERE and isinstance(result, dict):
+                if changed := await _disk_changed(named):
+                    result = {**({"_untrusted": result["_untrusted"]} if "_untrusted" in result else {}), **changed, **result}
             if fn.__name__ == "cdexp_job_results" and outer:
                 result = _job_notes_once(kwargs.get("job_id"), kwargs.get("offset"), result, kwargs)
             if outer and fn.__name__ in ("cdexp_job_results", "cdexp_job_status"):  # round r1215, item 1
@@ -26391,12 +26394,23 @@ DISK_CHANGED_NOTE = ("source_changed: the disk's source changed after cdexp open
                      "examine a copy that nothing writes to")
 
 
+# The tools given a disk that cdexp_errors does not ask it for: a job says it itself, these ask in their own time (for a log or a page's
+# budget), and the rest read nothing of the disk.
+CHANGED_SAID_ELSEWHERE = frozenset({
+    "cdexp_index_volume", "cdexp_run_analysis", "cdexp_export", "cdexp_carve",
+    "cdexp_disk_info", "cdexp_hash_files", "cdexp_hash_range", "cdexp_hash_ranges", "cdexp_export_range", "cdexp_export_find",
+    "cdexp_zone", "cdexp_bookmark", "cdexp_close_inner", "cdexp_open_secret_disk", "cdexp_unlock"})
+
+
 async def _disk_changed(disk: str) -> dict[str, Any]:
-    """source_changed and its note for a call that has read `disk` without a job: asked after the read, so that it covers it."""
+    """source_changed and its note for a call that has read `disk` without a job: asked after the read, so that it covers it. It never
+    fails, and holds an answer that is ready at most STALL_POLL_TIMEOUT."""
     try:
-        if not await _declared(DISK_CHANGED_FEATURE):
-            return {}
-        answer, _ = await client.get("disks", disk, "source")
+        async with asyncio.timeout(STALL_POLL_TIMEOUT):
+            # What cdexp declared before is enough: this comes with every call, and an older cdexp's 404 says nothing either.
+            if DISK_CHANGED_FEATURE not in ((_features_seen if _features_seen is not None else await _features()) or ()):
+                return {}
+            answer, _ = await client.get("disks", disk, "source")
         return _disk_changed_said(answer)
     except Exception:  # noqa: BLE001 - a note is never the reason a call fails
         return {}

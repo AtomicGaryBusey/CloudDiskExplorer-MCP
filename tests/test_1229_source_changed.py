@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
 import os
@@ -173,14 +174,24 @@ async def test_only_a_change_that_was_seen_is_said_of_a_disk(monkeypatch, answer
             raise answer
         return answer, {}
 
-    async def declared(feature):
-        return feature == srv.DISK_CHANGED_FEATURE and has
-    monkeypatch.setattr(srv, "_declared", declared)
     monkeypatch.setattr(srv.client, "get", get)
-    has = False
+    monkeypatch.setattr(srv, "_features_seen", [])
     assert await srv._disk_changed("d") == {} and not asked  # an older cdexp is not asked
-    has = True
+    monkeypatch.setattr(srv, "_features_seen", [srv.DISK_CHANGED_FEATURE])
     assert await srv._disk_changed("d") == (DISK_LEAD if said else {}) and asked == [("disks", "d", "source")]
+
+
+@pytest.mark.parametrize("features, said", [([srv.DISK_CHANGED_FEATURE], True), ([], False), (None, False)])
+async def test_cdexp_is_asked_what_it_declares_only_where_that_is_not_known(monkeypatch, features, said):
+    asked = []
+
+    async def get(*segments, params=None):
+        asked.append(segments[-1])
+        return {"features": features, "source_changed": True}, {}
+    monkeypatch.setattr(srv.client, "get", get)
+    for _ in range(2):
+        assert await srv._disk_changed("d") == (DISK_LEAD if said else {})
+    assert asked == (["info", "source", "source"] if said else ["info"] if features == [] else ["info", "info"])
 
 
 @pytest.mark.parametrize("moved, fits", [(False, 100), (True, 99)])
@@ -238,6 +249,9 @@ async def test_every_call_that_reads_without_a_job_says_it(call, cdexp_env, tmp_
             "range": await call("cdexp_hash_range", **on, offset=0, length=512),
             "ranges": await call("cdexp_hash_ranges", **on, items=[{"offset": 0, "length": 512}]),
             "export": await call("cdexp_export_range", **on, offset=0, length=512, purpose="a test", folder=f"range-{moved}"),
+            "ls": await call("cdexp_ls", **on, path="/"), "stat": await call("cdexp_stat", **on, path=name),
+            "read": await call("cdexp_read_file", **on, path=name), "bytes": await call("cdexp_read_bytes", **on, offset=0, length=16),
+            "search": await call("cdexp_find", **on, pattern="*"),
             "find": await call("cdexp_export_find", **on, search={"pattern": "*.*"}, purpose="a test", folder=f"find-{moved}")}
         for which, out in outs.items():
             assert ({k: v for k, v in out.items() if k in LEAD} == DISK_LEAD) is moved, (which, out)
@@ -262,3 +276,51 @@ async def test_a_range_export_that_failed_says_it_in_its_end_record(call, monkey
         await call("cdexp_export_range", disk="floppy", offset=0, length=512, purpose="a test", folder="failed")
     end = _end(export_root / "failed")
     assert end["status"] == "failed" and end["source_changed"] is True
+
+
+async def test_every_tool_given_a_disk_says_it_or_is_named_as_one_that_does_not():
+    given = {t.name for t in await srv.mcp.list_tools() if "disk" in t.input_schema["properties"]}
+    assert srv.CHANGED_SAID_ELSEWHERE < given
+    assert given - srv.CHANGED_SAID_ELSEWHERE == {
+        "cdexp_ls", "cdexp_stat", "cdexp_find", "cdexp_read_file", "cdexp_read_bytes", "cdexp_read_files", "cdexp_file_types",
+        "cdexp_search_file", "cdexp_search_bytes", "cdexp_search_files", "cdexp_timezone", "cdexp_volume_info", "cdexp_accounts",
+        "cdexp_system", "cdexp_usb", "cdexp_network", "cdexp_registry", "cdexp_open_inner", "cdexp_triage", "cdexp_owner"}
+
+
+async def test_the_disk_is_asked_once_by_the_outermost_call_and_never_twice(monkeypatch):
+    asked = []
+
+    async def changed(disk):
+        asked.append(disk)
+        return DISK_LEAD
+
+    @srv.cdexp_errors
+    async def cdexp_inner(disk):
+        return {"_untrusted": srv.UNTRUSTED, "inner": disk}
+
+    @srv.cdexp_errors
+    async def cdexp_outer(disk=None, job_id=None):
+        return await cdexp_inner(disk=disk or "x")
+
+    @srv.cdexp_errors
+    async def cdexp_zone(disk):
+        return {"zone": None}
+
+    @srv.cdexp_errors
+    async def cdexp_text(disk):
+        return "text"
+    monkeypatch.setattr(srv, "_disk_changed", changed)
+    assert list(await cdexp_outer(disk="d")) == ["_untrusted", *LEAD, "inner"] and asked == ["d"]
+    assert "source_changed" not in await cdexp_outer(job_id="1-1") and "source_changed" not in await cdexp_zone(disk="d")
+    assert await cdexp_text(disk="d") == "text" and asked == ["d"]
+
+
+@pytest.mark.parametrize("known", [True, False])  # what cdexp declares: known, or asked for by this
+async def test_a_cdexp_that_does_not_answer_holds_no_answer_back(monkeypatch, known):
+    async def get(*_segments, params=None):
+        await asyncio.Event().wait()
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_features_seen", [srv.DISK_CHANGED_FEATURE] if known else None)
+    monkeypatch.setattr(srv, "STALL_POLL_TIMEOUT", 0.05)
+    async with asyncio.timeout(5):
+        assert await srv._disk_changed("d") == {}
