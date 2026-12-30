@@ -154,7 +154,8 @@ Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "Firefox's caches, never their history, nor Office's and Outlook's copies, nor Windows Defender's scan store, "
     "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
-                     "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl", "compressed-end", "metacopy"]
+                     "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl", "compressed-end", "metacopy",
+                     "mac-hidden", "mac-dataless"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
 # Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
 # named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400). On ext and XFS
@@ -175,7 +176,7 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "parent_path", "local_times", "times", "zone", "utc_offsets", "fat_recovery", "exfat_recovery", "file_type", "type_mismatch",
                      "owner", "carved", "ext_recovery", "xfs_recovery", "allocated", "shared", "recovery_note",
                      "attribute_history", "unix_owner", "writer_utc_offsets", "writer_offsets", "ntfs_recovery",
-                     "writers", "entry_note", "cut_short", "xattr_names", "xattr_count",
+                     "writers", "entry_note", "cut_short", "xattr_names", "xattr_count", "mac_flags",
                      "path"]  # round r1221, item 9 (HC r1 #31: fields ["path"] refused): taken, path is always given
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
@@ -1198,6 +1199,34 @@ def _ref(ref: int | str | None) -> int | str | None:
     return ref
 
 
+# cdexp fcd706b8: mac_flags, words of cdexp's own. "dataless (...)": macOS kept the name and gave the contents to iCloud or another cloud
+# service. cdexp 3d9854d1 refuses to read a file so marked that has no block; a folder is listed as empty, or in part, and only the
+# flag tells (its session, 2026-12-30). The flag alone proves nothing: a program that can write to the disk can set it.
+MAC_FLAGS_FEATURE = "mac-flags"
+DATALESS_FOLDER_NOTE = ("macOS marks this folder dataless: a cloud service such as iCloud has what it holds, and the disk only what macOS has "
+                        "fetched. An empty or short list here is no sign that the folder is empty: say that its contents are not on this disk")
+DATALESS_FILE_NOTE = ("macOS marks this file dataless: a cloud service such as iCloud has its contents. Where the disk holds no block of it, a read is "
+                      "refused. Its name, size and times are on this disk")
+DATALESS_SECONDS = 3.0
+
+
+def _dataless(entry: Any) -> bool:
+    flags = entry.get("mac_flags") if isinstance(entry, dict) else None
+    return isinstance(flags, list) and any(isinstance(f, str) and f.startswith("dataless") for f in flags)
+
+
+async def _dataless_folder(disk: str, volume: str, path: str) -> dict[str, Any]:
+    """For an empty listing: whether macOS marks the folder dataless. One read of its entry, and never a reason to fail."""
+    try:
+        if not await _declared(MAC_FLAGS_FEATURE):
+            return {}
+        async with asyncio.timeout(DATALESS_SECONDS):
+            entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": path})
+    except (CdexpApiError, CdexpStartError, TimeoutError):
+        return {}
+    return {"dataless": True, "dataless_note": DATALESS_FOLDER_NOTE} if _dataless(entry) else {}
+
+
 def _brief(entry: dict[str, Any]) -> dict[str, Any]:
     out = {k: entry.get(k) for k in BRIEF_FIELDS}
     # local_times: a FAT entry's times are its writer's wall clock, not UTC, despite the Z (cdexp 2257396+).
@@ -1212,6 +1241,7 @@ def _brief(entry: dict[str, Any]) -> dict[str, Any]:
                 "writer_offsets",  # cdexp eed38995 (round r1218's 4b): every exFAT time's offset, normalised
                 "entry_note",  # cdexp ab01012d: a live entry's damage, such as a link's target that could not be read
                 "cut_short",  # archive-cut-short: size can be the whole file's, which is not there
+                "mac_flags",  # cdexp fcd706b8 (mac-flags): an APFS or HFS+ file's flags in words: hidden, locked, dataless and others
                 "xattr_names", "xattr_count",  # find-xattrs: what with_ ea, user-ea or acl found on ext and XFS (the first 32 names)
                 "writers",  # cdexp 9b873697 (r1219 item 9): which times' offsets are as recorded, macOS's or none
                 "ntfs_recovery"):  # cdexp e32ef9ad (r1218 W10 r1 item 5): a deleted NTFS file's clusters in use again or not
@@ -4571,6 +4601,8 @@ async def cdexp_ls(
     if out.get("total") is not None and (out.get("not_read") or (
             deleted == "only" and counted.get("slack_state") in ("capped", "not-read"))):
         out["total_at_least"] = True
+    if not rows and not offset and path.strip("/"):
+        out.update(await _dataless_folder(disk, volume, path))
     if not page and not offset and deleted == "include" and not path.strip("/"):
         fs_type = await _fs_type(disk, volume)
         if fs_type in ("fat", "exfat"):  # an empty root is where a reformat shows: say what reads the free space
@@ -8425,7 +8457,8 @@ async def cdexp_stat(disk: Disk, volume: Volume,
         if await _stat_gaps(disk, began) else {}  # backlog item 50
     exfat = await _exfat_unchecked([entry], disk, volume)  # backlog item 88
     udf = await _udf_folder_pointer(disk, volume, [entry])  # round r1204, item 7
-    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **exfat, **_deleted_types([entry]), **await _lost_folders([entry], disk, volume),
+    dataless = {"dataless_note": DATALESS_FOLDER_NOTE if entry.get("kind") == "dir" else DATALESS_FILE_NOTE} if _dataless(entry) else {}
+    return _fit_stat({"_untrusted": UNTRUSTED, **gaps, **dataless, **exfat, **_deleted_types([entry]), **await _lost_folders([entry], disk, volume),
                       "entry": _writer_first(entry), **udf})
 
 
@@ -8577,6 +8610,7 @@ async def _find_filters_server_side(disk: str, volume: str) -> bool:
 
 FIND_XATTRS_FEATURE = "find-xattrs"  # cdexp bde8fb83: with ea on ext and XFS too, and user-ea and acl there; Btrfs, F2FS and EROFS since 437ec63b
 FIND_WITH_LINUX = ("user-ea", "acl", "metacopy")
+FIND_WITH_MAC = ("mac-hidden", "mac-dataless")
 FIND_METACOPY_FEATURE = "overlay-metacopy"  # cdexp f63f9ac7: files that overlayfs marks as metadata only, and their refusal
 # cdexp ec4fbf1e: the NTFS-compressed files whose contents every cdexp before 9f449d0f gave wrong, with no warning (their last 64 KiB part
 # still compressed): what an examiner needs to know which earlier hashes to make again.
@@ -8591,6 +8625,8 @@ async def _find_with(disk: str, volume: str, with_: list[str]) -> str | None:
     44ddcc35 on refuses it itself. One before gave an empty list, which reads as "no file here has one"."""
     if any(name in FIND_WITH_LINUX for name in with_):
         await _require(FIND_XATTRS_FEATURE, "bde8fb83")
+    if any(name in FIND_WITH_MAC for name in with_):
+        await _require(MAC_FLAGS_FEATURE, "fcd706b8")
     if "metacopy" in with_:
         await _require(FIND_METACOPY_FEATURE, "f63f9ac7")
     if "compressed-end" in with_:
@@ -9325,7 +9361,7 @@ async def cdexp_find(
         "ea (extended attributes; also ext and XFS, cdexp bde8fb83+, and Btrfs, F2FS and EROFS, 437ec63b+, where SELinux gives nearly every file one), user-ea (not NTFS: one "
         "named user.*, which programs and people add), acl (not NTFS: an ACL, rights the mode does not show), metacopy (cdexp f63f9ac7+, not NTFS: a file of a container's upper layer that overlayfs marks as metadata only: its contents are in a lower layer, and one with no block here is refused when read); those four give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
         "NTFS marker), object-id, dir-data (a directory with a $DATA stream), recalled (deduplicated, "
-        "written since), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
+        "written since), mac-hidden and mac-dataless (APFS and HFS+, cdexp fcd706b8+: files that macOS's Finder does not show; and files and folders whose contents only a cloud service has), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
         "name), truncated-times (any file system: created, modified and accessed at whole seconds or milliseconds but "
         "changed not: what SetFileTime-based timestomping leaves), mixed-utc-offsets (exFAT: times recorded with "
         "different UTC offsets, cdexp d9a71cf+), compressed-end (cdexp ec4fbf1e+: files compressed by NTFS whose contents, and so hashes, cdexp gave "
