@@ -3,6 +3,8 @@ as zeros. cdexp refuses it (feature overlay-metacopy-erofs), and no tool here ma
 
 from __future__ import annotations
 
+import csv
+import json
 import lzma
 import subprocess
 
@@ -52,3 +54,29 @@ async def test_an_export_leaves_them_out_and_says_so(call, damaged, export_root)
     where, paths = damaged
     out = await call("cdexp_export", paths=paths, folder="unsure", purpose="a test", wait_seconds=60, **where)
     assert not out["export"].get("exported") and SAID in str(out)
+
+
+async def test_the_other_tools_that_read_contents_refuse_them_too(call, damaged):
+    where, paths = damaged
+    for tool, more in (("cdexp_read_files", {"paths": paths}), ("cdexp_file_types", {"items": [{"path": p} for p in paths]})):
+        items = (await call(tool, **more, **where))["items"]
+        assert [i["path"] for i in items] == paths and all(SAID in i["error"] and set(i) == {"path", "error"} for i in items)
+    with pytest.raises(ToolFailed, match=SAID):
+        await call("cdexp_read_file", path="/upper/mode.txt", variant="raw", **where)
+    searched = await call("cdexp_search_files", pattern="zzz", under="/upper", **where)
+    skipped = {f["path"]: f["error"] for f in searched["files_skipped"]}
+    assert set(paths) <= set(skipped) and all(SAID in skipped[p] for p in paths) and not searched.get("only_zeros_files")
+
+
+async def test_an_export_of_their_folder_copies_the_others_alone(call, damaged, export_root):  # noqa: F811
+    where, paths = damaged
+    await call("cdexp_export", paths=["/upper"], folder="whole", purpose="a test of a folder", wait_seconds=60, **where)
+    folder = export_root / "whole"
+    copied = {"/" + str(f.relative_to(folder)) for f in (folder / "upper").rglob("*") if f.is_file()}
+    assert copied == {"/upper/added.txt", "/upper/written.txt", "/upper/replaced/new.txt"}
+    with (folder / "cdexp-manifest.csv").open(newline="", encoding="utf-8") as file:
+        rows = {r["path"]: r for r in csv.DictReader(file)}
+    assert set(paths) <= set(rows) and {p for p, r in rows.items() if r["sha256"]} == copied
+    assert all(SAID in rows[p]["notes"] and "NOT EXPORTED" in rows[p]["notes"] and not (rows[p]["output"] or rows[p]["size"]) for p in paths)
+    logged = [json.loads(line) for line in (folder / "cdexp-mcp-provenance.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [r["record"] for r in logged].count("not_exported") == len(rows) - len(copied) and logged[-1]["verified"] == len(copied)
