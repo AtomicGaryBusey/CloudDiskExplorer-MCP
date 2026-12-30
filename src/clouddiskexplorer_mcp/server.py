@@ -16271,6 +16271,19 @@ def _edge_boots(data: dict[str, Any]) -> None:
             finding["boots_note"] = BOOTS_NOTE.format(first=BOOTS_EDGE, last=BOOTS_SHOWN - BOOTS_EDGE, total=len(boots))
 
 
+# ASUS's comparison with Windows' own answers (2026-12-30): Windows 11 keeps "Windows 10" in the registry's ProductName, and a report copies it.
+WINDOWS_11_BUILD = 22000  # the first of Windows 11; a Windows Server of a later build has its own name
+WINDOWS_11_NOTE = ("product_name is the registry's own text, and Windows 11 keeps \"Windows 10\" there: build 22000 or later with that name is "
+                   "Windows 11. Report it as Windows 11, with the build")
+
+
+def _windows_11(data: dict[str, Any]) -> None:
+    for finding in data.get("found") or []:
+        name, build = (finding.get("product_name"), finding.get("build")) if isinstance(finding, dict) else (None, None)
+        if isinstance(name, str) and "windows 10" in name.casefold() and re.fullmatch(r"[0-9]{5,6}", str(build)) and int(build) >= WINDOWS_11_BUILD:
+            finding["product_name_note"] = WINDOWS_11_NOTE
+
+
 SYSTEM_TRIMMED = tuple(k for k in SYSTEM_LISTS if k != "boots")
 
 
@@ -16317,6 +16330,7 @@ async def cdexp_system(
 
     def before_trim(whole: dict[str, Any]) -> None:
         _edge_boots(whole)
+        _windows_11(whole)
         _lighter_programs(whole, PAGE_BUDGET - 2000)
 
     data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_TRIMMED, since="e1d0b27",
