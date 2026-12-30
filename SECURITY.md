@@ -74,7 +74,11 @@ export path, such as the logging of refused exports, needs its own focused check
 | Windows 11 x64 | de69c63 | 70 of 70 |
 | Windows 11 ARM64 | 39d1b6c | 70 of 70 |
 
-Each host's private record and run folder are kept for release review. The scrubbed matrices are in the review
+**The export code has changed since those runs** (the checks of each folder below the root, the right to write attributes on Windows, the log's own
+access lists, and how `cdexp` holds the output folder), each change with its own tests. These runs have not been repeated on a later version, so
+they are the evidence for the revisions above, not a fresh validation of this one.
+
+Each host's private record is kept for release review, in its run folder or in a verified archive on the same host. The scrubbed matrices are in the review
 repository.
 
 **What this does not cover.** The examiner's own account and processes running as it; administrators or root; shared or
