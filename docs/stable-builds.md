@@ -13,7 +13,7 @@ The same as cdexp's:
 | Tier | Platforms | What it does |
 |---|---|---|
 | 1 | macOS (this session's Mac), Windows 11 x64 | Both must pass before a build is named |
-| 2 | Windows 11 ARM64, Linux ARM64, Linux x86_64 (from 2026-12-30) | Run each named build and report; a failure there blocks the next name, not this one |
+| 2 | Windows 11 ARM64, Linux ARM64, Linux x64 (from 2026-12-30) | Run each named build and report; a failure there blocks the next name, not this one |
 
 **Pairs that must not be made (2026-12-23):** a server without commit "Damaged and incomplete images are told as such" with a cdexp
 that has 54913c5c, in blind examinations (`CDEXP_MCP_HIDE_SOURCES`): that cdexp names an incomplete split set's part files in the image
@@ -57,7 +57,7 @@ line, and only that commit hides them.
    `release/release-key.pub` names; `git -c gpg.format=ssh -c user.signingkey=release/release-key.pub tag -s TAG
    COMMIT -m MESSAGE`; kill the agent. Then check it: `git -c gpg.format=ssh -c
    gpg.ssh.allowedSignersFile=release/allowed_signers tag -v TAG` prints `Good "git" signature for cdexp-release`.
-5. **Tier 2.** RTX (Windows 11 ARM64) and the ZGX session (Linux ARM64, and Linux x86_64 on an Azure VM) run the named build and report; their results are
+5. **Tier 2.** RTX (Windows 11 ARM64) and the ZGX session (Linux ARM64, and Linux x64 on an Azure VM) run the named build and report; their results are
    added to its record.
 6. **Using it.** A platform session deploys the newest `mcp-stable-*` tag, with the cdexp build its record names (a
    cdexp `stable-*` tag where there is one), as [deployment.md](deployment.md) says; an evaluation round pins both.
@@ -79,7 +79,7 @@ cdexp: the commit or stable tag it was tested against.
 | Windows 11 x64 | 1 | | |
 | Windows 11 ARM64 | 2 | (pending) | |
 | Linux ARM64 | 2 | (pending) | |
-| Linux x86_64 | 2 | (pending) | |
+| Linux x64 | 2 | (pending) | |
 
 Not verified: what no run covered.
 -->
