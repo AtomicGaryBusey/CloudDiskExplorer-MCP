@@ -110,7 +110,7 @@ Deployed on Windows 11 x64 on 2026-12-29, 21:05:47 PST (2026-12-30, 05:05:47 UTC
 
 Deployed on Windows 11 ARM64 on 2026-12-29, 21:51:51 PST, as its session reports, after cdexp's run above passed there: both tags good, their objects and commits as given here; server_info gave the pair with both dirty false; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform. An index was rebuilt (1,443 names) and an export verified. ext-deleted was not tried on a real volume through the live server.
 
-Deployed on Linux ARM64 on 2026-12-29, 22:15 PST, in place of 20261228b, as its session reports: both tags good, their objects and commits as given here; no lock changes; server_info gave the pair with both dirty false; doctor 25 ok, 0 missing, 0 warnings. An export of two files was verified. One test more is skipped there than with 20261228b: the session now runs in a terminal, where the system refuses user namespaces. The server did not start again by itself after its process was stopped (docs/deployment.md, step 5), so these checks were made with a client of its own.
+Deployed on Linux ARM64 on 2026-12-29, 22:15 PST, in place of 20261228b, as its session reports: both tags good, their objects and commits as given here; no lock changes; server_info gave the pair with both dirty false; doctor 25 ok, 0 missing, 0 warnings. An export of two files was verified. One test more is skipped there than with 20261228b: the session now runs in a terminal, where the system refuses user namespaces. The server did not start again after its process was stopped, with no call made right after (docs/deployment.md, step 5), so these checks were made with a client of its own.
 
 Rollback: 20261229c, which has the faults of ext-deleted that this pair corrects.
 
