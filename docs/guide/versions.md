@@ -1,9 +1,9 @@
-# Which cdexp it needs
+# Applicable versions of cdexp
 
-Use each named build of this server with the `cdexp` build that its entry in [stable-builds.md](../stable-builds.md) names. The two were tested together.
+Use each version of this server with the version of `cdexp` that passed our tests with it. The [record of named pairs](../stable-builds.md) shows them.
 
-`cdexp` 0.1.0 is too old for this server.
+Do not use version 0.1.0 of `cdexp`. This server cannot operate with it.
 
-With another `cdexp`, the server asks it which features it has. A tool or an option that needs a newer `cdexp` is refused, and the message says which one it needs. The server does not leave the option out and answer as if you had not given it.
+If you use a different version, the server reads from `cdexp` which functions it has. If a tool or an option is not available, the server gives an error message. The message tells you which version is necessary.
 
-To see what is running, ask the agent for `cdexp_server_info`. It gives the version and commit of `cdexp`, and the commit and tag of this server.
+To see which versions you use, tell the agent to use `cdexp_server_info`. It shows the version and the commit of `cdexp`, and the commit and the tag of the server.

@@ -1,88 +1,94 @@
 # Tools
 
-You talk to the agent in your own words. It chooses the tools. This page shows what is there, so that you know what you can ask for.
+Write your task for the agent in your own words. The agent selects the tools. This page shows which tools there are.
 
-A usual order is: list the disks, look at the volumes, build a volume's index, take a first look at it, read the system's time zone, and then follow what was found.
+Usually, an agent uses the tools in this sequence:
+
+1. It shows the saved disks and their volumes.
+2. It makes the index of a volume.
+3. It does an initial examination of the volume.
+4. It reads the time zone of the system.
+5. It examines the important results fully.
 
 ## Disks and volumes
 
-| Tool | What it does |
+| Tool | Function |
 |---|---|
-| `cdexp_list_disks` | Lists your saved disks |
-| `cdexp_disk_info` | Shows a disk's image type and its volumes, and warns where a volume was not closed cleanly |
-| `cdexp_volume_info` | Shows what a volume records about itself: serial numbers, labels, and when and by what it was formatted |
-| `cdexp_index_volume` | Builds the index of a volume's files. Most other tools need it |
-| `cdexp_open_inner`, `cdexp_close_inner` | Opens, and closes, a disk image that is stored as a file on a saved disk |
-| `cdexp_open_secret_disk`, `cdexp_unlock` | Opens a disk, or unlocks a volume, with a secret that you approve. See [Secrets](secrets.md) |
+| `cdexp_list_disks` | Shows your saved disks |
+| `cdexp_disk_info` | Shows the type of a disk image and its volumes. It tells you if the system did not close a volume correctly |
+| `cdexp_volume_info` | Shows the serial numbers and labels of a volume, and the time when a system formatted it |
+| `cdexp_index_volume` | Makes the index of a volume. The index is necessary for most of the other tools |
+| `cdexp_open_inner`, `cdexp_close_inner` | Opens or closes a disk image that is a file on a saved disk |
+| `cdexp_open_secret_disk`, `cdexp_unlock` | Opens a disk or unlocks a volume with a secret, if you approve it. Refer to [Secrets](secrets.md) |
 
 ## Files
 
-| Tool | What it does |
+| Tool | Function |
 |---|---|
-| `cdexp_ls` | Lists a folder, with deleted entries if asked |
-| `cdexp_find` | Finds files by name, folder, size, time, kind or unusual properties |
-| `cdexp_stat` | Shows everything the file system records about one file |
-| `cdexp_read_file`, `cdexp_read_files` | Reads a part of one file, or the start of many |
-| `cdexp_search_file`, `cdexp_search_files` | Searches for text in one file, or in many |
-| `cdexp_file_types` | Tells what files really are, and whether the name's extension agrees |
-| `cdexp_hash_files` | Gives the MD5, SHA-1 and SHA-256 of whole files |
+| `cdexp_ls` | Shows the files in a folder. It can include deleted files |
+| `cdexp_find` | Finds files by their name, folder, type or unusual properties |
+| `cdexp_stat` | Shows all metadata of one file |
+| `cdexp_read_file`, `cdexp_read_files` | Reads a part of one file, or the start of many files |
+| `cdexp_search_file`, `cdexp_search_files` | Searches for text in one file, or in many files |
+| `cdexp_file_types` | Finds the type of a file from its contents. It shows if the extension of the name does not agree |
+| `cdexp_hash_files` | Calculates the MD5, SHA-1 and SHA-256 hashes of full files |
 
-## Raw bytes
+## Bytes
 
-| Tool | What it does |
+| Tool | Function |
 |---|---|
-| `cdexp_read_bytes` | Reads bytes at any place of a disk or a volume |
-| `cdexp_search_bytes` | Searches the raw bytes for text, also outside files |
-| `cdexp_owner` | Tells which file holds the bytes at a place |
-| `cdexp_hash_range`, `cdexp_hash_ranges` | Hashes one range of bytes, or many |
+| `cdexp_read_bytes` | Reads bytes from a position on a disk or a volume |
+| `cdexp_search_bytes` | Searches all the bytes for text, which includes the bytes that are not in a file |
+| `cdexp_owner` | Shows which file contains the byte at a position |
+| `cdexp_hash_range`, `cdexp_hash_ranges` | Calculates the hashes of one or more groups of bytes |
 
 ## The system on the disk
 
-| Tool | What it does |
+| Tool | Function |
 |---|---|
-| `cdexp_system` | Shows the installed system: its version, install date, last logon and programs |
-| `cdexp_accounts` | Shows the accounts and groups. It never reads the password hashes of Windows accounts |
-| `cdexp_network` | Shows the computer's name, network adapters and remembered networks |
+| `cdexp_system` | Shows the version of the system, the installation date, the last person who used it, and its programs |
+| `cdexp_accounts` | Shows the accounts and groups. It does not read the password hashes of Windows accounts |
+| `cdexp_network` | Shows the name of the computer, its network adapters and the networks that it used |
 | `cdexp_usb` | Shows the USB storage devices that Windows recorded |
-| `cdexp_registry` | Reads a key of a Windows registry file |
-| `cdexp_timezone` | Finds the time zone that the system was set to |
-| `cdexp_zone` | Shows the time zone that you set in `cdexp` for the disk. Agents cannot set it |
+| `cdexp_registry` | Reads a key of the Windows registry |
+| `cdexp_timezone` | Finds the time zone of the system |
+| `cdexp_zone` | Shows the time zone that you set in `cdexp` for the disk. An agent cannot set it |
 
 ## Analyses
 
-| Tool | What it does |
+| Tool | Function |
 |---|---|
-| `cdexp_triage` | Takes a first look at a volume, and says which analyses to run next |
-| `cdexp_run_analysis` | Starts an analysis: event logs, browser history, mail, journals, deleted files, a comparison of two disks, and many more |
-| `cdexp_analysis_help` | Describes one analysis and its options |
-| `cdexp_job_status`, `cdexp_list_jobs` | Follows the work that runs in the background |
-| `cdexp_job_results`, `cdexp_job_result_text` | Reads an analysis's results |
-| `cdexp_match_hashes` | Finds the same file in the results of several analyses |
-| `cdexp_flagged` | Lists what the analyses flagged, and the results that nobody has read yet. Ask for it before a report is written |
-| `cdexp_cancel_job`, `cdexp_clear_jobs` | Stops an analysis, or forgets finished ones |
+| `cdexp_triage` | Does an initial examination of a volume, and shows which analyses are applicable |
+| `cdexp_run_analysis` | Starts an analysis. There are analyses for event logs, web browsers, e-mail, deleted files and many other types of data. One analysis compares two disks |
+| `cdexp_analysis_help` | Tells the agent how to use an analysis and its options |
+| `cdexp_job_status`, `cdexp_list_jobs` | Shows the analyses that are in progress, and those that are completed |
+| `cdexp_job_results`, `cdexp_job_result_text` | Reads the results of an analysis |
+| `cdexp_match_hashes` | Finds the same file in the results of different analyses |
+| `cdexp_flagged` | Shows the important results, and the results that the agent did not read. Tell the agent to use it before it writes a report |
+| `cdexp_cancel_job`, `cdexp_clear_jobs` | Stops an analysis, or removes the completed analyses from the list |
 
-An analysis can take minutes or hours. A very large one is refused at first with an estimate of its time, and the agent must confirm it.
+An analysis can continue for some minutes or for many hours. If an analysis is very large, the server first gives the agent an estimate of the time. The analysis starts only if the agent accepts the estimate.
 
-## Decoding
+## Encoded data
 
-| Tool | What it does |
+| Tool | Function |
 |---|---|
-| `cdexp_decode_text` | Decodes text such as Base64 or URL encoding |
-| `cdexp_decode_time` | Turns a raw time value into a date and time |
+| `cdexp_decode_text` | Decodes text, for example text in the Base64 encoding |
+| `cdexp_decode_time` | Changes a recorded time value into a date and a time |
 
-## Writing
+## Export and cases
 
-These are off until you turn them on in [Settings](settings.md), except `cdexp_case_notes`.
+An agent can always use `cdexp_case_notes`. To let it use the other tools of this table, change the applicable [settings](settings.md).
 
-| Tool | What it does |
+| Tool | Function |
 |---|---|
-| `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_export_find` | Copies files, bytes, results or a list of files into your export folder. See [Export and provenance](export.md) |
-| `cdexp_carve` | Recovers files by their content with PhotoRec, into your export folder |
+| `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_export_find` | Exports files, bytes, results or a list of files. Refer to [Export and provenance](export.md) |
+| `cdexp_carve` | Recovers files from their contents with the program PhotoRec, and writes them in the export folder |
 | `cdexp_case_notes` | Reads the notes and bookmarks of the open case |
-| `cdexp_case_note`, `cdexp_bookmark` | Adds a note or a bookmark to the open case, marked as an agent's |
+| `cdexp_case_note`, `cdexp_bookmark` | Adds a note or a bookmark to the open case. The case shows that an agent wrote it |
 
-## About the server
+## The server
 
-| Tool | What it does |
+| Tool | Function |
 |---|---|
-| `cdexp_server_info` | Shows the versions of `cdexp` and of this server |
+| `cdexp_server_info` | Shows the versions of `cdexp` and the server |

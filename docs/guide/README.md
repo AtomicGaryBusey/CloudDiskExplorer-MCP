@@ -1,38 +1,48 @@
 # Cloud Disk Explorer for AI agents
 
-The MCP server lets an AI agent examine disks with [Cloud Disk Explorer](https://github.com/AtomicGaryBusey/CloudDiskExplorer) (`cdexp`). It is a separate program that runs on your own computer, beside `cdexp`. The agent asks the server; the server asks `cdexp`; `cdexp` reads the disk.
+With this server, an artificial intelligence (AI) agent can examine disks with [Cloud Disk Explorer](https://github.com/AtomicGaryBusey/CloudDiskExplorer) (`cdexp`). The server uses the Model Context Protocol (MCP). It is a program on your computer, and it operates together with `cdexp`:
 
-The agent works on disks that you added to `cdexp` first. It uses their saved names, and never sees the address or the key of a cloud snapshot.
+1. The agent sends a request to the server.
+2. The server sends the request to `cdexp`.
+3. `cdexp` reads the disk.
+
+Before an agent can use a disk, you must add the disk to `cdexp`. The agent uses the name that you gave to the disk. The server does not show the agent the key or the access token of a cloud snapshot.
 
 ## What an agent can do
 
-- List your saved disks and their volumes, and build a volume's index of files.
-- List, search, read and hash files: deleted ones, and the unused space behind a file's end, too.
-- Read the Windows registry, accounts, network settings and connected USB devices, and the system's time zone.
-- Run `cdexp`'s analyses, for example event logs, browser history, a file system's journal, or recovery of deleted files.
-- Search the raw bytes of a disk or a volume, also outside its files.
-- Open a disk image that is stored as a file on one of your disks.
-- Copy files out, with a log of where each came from, if you give it a folder for that. See [Export and provenance](export.md).
+An agent can do these tasks:
+
+- Show your saved disks and their volumes, and make the index of a volume.
+- Find, read, search and hash files. This includes deleted files and the unused space after the end of a file.
+- Read the Windows registry, the accounts, the network settings and the time zone.
+- Find which USB storage devices Windows recorded.
+- Run the analyses of `cdexp`. For example, an analysis can read event logs or the history of a web browser, or recover deleted files.
+- Search all the bytes of a disk or a volume, which includes the bytes that are not in a file.
+- Open a disk image that is a file on one of your disks.
+- Export files, if you set an export folder. Refer to [Export and provenance](export.md).
 
 ## What an agent cannot do
 
-- Change the evidence. The server and `cdexp` only read it.
-- Add or remove your saved disks, or call Azure, AWS or Google Cloud to list, create or delete anything. (`cdexp` does read a disk that you saved from there.)
-- Write files outside the export folder. With no export folder, it cannot export at all.
-- Write in an open case's examination record, unless you allow it.
+- An agent cannot change the evidence. The server and `cdexp` only read it.
+- An agent cannot add or remove your saved disks.
+- An agent cannot make or delete data in your cloud accounts. But `cdexp` reads the disks that you saved from there.
+- An agent can write files only in the export folder. If you do not set an export folder, the agent cannot export.
+- An agent cannot write in the record of a case. If you change a setting, it can add notes and bookmarks.
 
-`cdexp` keeps files of its own while an agent works: indexes and copies of what it read, in its cache folder, and the results of analyses, which it removes when it ends normally.
+`cdexp` writes its own files while an agent works. It keeps indexes and copies of the data that it read in its cache. It also keeps the results of the analyses. When `cdexp` stops correctly, it deletes these results.
 
-## Before you rely on an answer
+## Before you use a result
 
-An agent can read a result wrongly, or miss one. Treat its report as a colleague's draft: check each finding that matters in `cdexp` itself. File names and contents come from the disk under examination, and can be written to mislead a reader, human or not.
+An agent can make an error, or not find an important fact. Examine each important result again in `cdexp`.
+
+File names and file contents come from the disk that you examine. A person can write them to give you, or the agent, incorrect information.
 
 ## Pages
 
-- [Set up](setup.md)
+- [Set-up](setup.md)
 - [Settings](settings.md)
 - [Tools](tools.md)
 - [Export and provenance](export.md)
 - [Secrets](secrets.md)
 - [Security model](security.md)
-- [Which cdexp it needs](versions.md)
+- [Applicable versions of cdexp](versions.md)

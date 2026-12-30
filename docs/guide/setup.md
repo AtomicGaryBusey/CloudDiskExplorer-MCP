@@ -1,47 +1,60 @@
-# Set up
+# Set-up
 
-You need two programs, each in its own folder: `cdexp`, and this server.
+You install two programs, each in its own folder: `cdexp` and the server.
 
-## What you need
+## Before you start
 
-- macOS, Linux or Windows 11 (x64 or ARM64). Linux was tested on ARM64.
-- Python 3.13, [uv](https://docs.astral.sh/uv/) and Git 2.34 or later.
-- An MCP client. Claude Code is the only one this server was tested with. The server speaks MCP over stdio, so other clients should work, but none was tested.
+Make sure that you have these items:
 
-## 1. Choose a named pair
+- A computer with macOS, Linux or Windows 11 (x64 or ARM64). We did the Linux tests on ARM64 only.
+- Python 3.13, [uv](https://docs.astral.sh/uv/), and Git 2.34 or newer.
+- A client for the Model Context Protocol (MCP). We did tests with Claude Code only. The server uses MCP through standard input and output, thus other clients can possibly operate with it.
 
-Install a named build of the server with the `cdexp` build that it was tested with. [stable-builds.md](../stable-builds.md) lists the named builds, newest first. Each entry gives the server's tag (`mcp-stable-` and a date) and the `cdexp` tag (`stable-` and a date).
+## 1. Select a named pair
 
-The commands below use `mcp-stable-YYYYMMDD` and `stable-YYYYMMDD`. Put the two tags of one entry in their place.
+A named pair is one version of the server and one version of `cdexp` that passed our tests together. The [record of named pairs](../stable-builds.md) shows them all. The newest pair is at the top.
 
-## 2. Get both programs
+Each pair has two tags. The tag of the server starts with `mcp-stable-`. The tag of `cdexp` starts with `stable-`. Each tag ends with a date.
+
+In the commands on this page, replace `mcp-stable-YYYYMMDD` and `stable-YYYYMMDD` with the two tags of one pair.
+
+## 2. Download the two programs
 
 ```sh
 git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git cdexp-stable
 git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP.git mcp-stable
 ```
 
-## 3. Check the signatures
+## 3. Examine the signatures
 
-Both tags are signed with one key. Check the key's fingerprint first:
+One key signs the two tags.
 
-```sh
-ssh-keygen -lf mcp-stable/release/release-key.pub
-```
+1. Show the fingerprint of the key:
 
-It must show `SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU`. Then copy the list of signers out of the checkout, so that a later update cannot replace it, and check both tags with the copy:
+   ```sh
+   ssh-keygen -lf mcp-stable/release/release-key.pub
+   ```
 
-```sh
-cp mcp-stable/release/allowed_signers cdexp-allowed-signers
-git -C mcp-stable -c gpg.ssh.allowedSignersFile="$PWD/cdexp-allowed-signers" tag -v mcp-stable-YYYYMMDD
-git -C cdexp-stable -c gpg.ssh.allowedSignersFile="$PWD/cdexp-allowed-signers" tag -v stable-YYYYMMDD
-```
+2. Make sure that the fingerprint is `SHA256:Wdw9PQcnFniw/nfIN73US0pE2BzCv8lWhr6ef0jxqtU`.
+3. Make a copy of the list of signers. A subsequent update cannot change this copy.
 
-Each must say `Good "git" signature for cdexp-release`. If one does not, stop: do not install it.
+   ```sh
+   cp mcp-stable/release/allowed_signers cdexp-allowed-signers
+   ```
 
-## 4. Install
+4. Examine the two tags with the copy:
 
-macOS and Linux:
+   ```sh
+   git -C mcp-stable -c gpg.ssh.allowedSignersFile="$PWD/cdexp-allowed-signers" tag -v mcp-stable-YYYYMMDD
+   git -C cdexp-stable -c gpg.ssh.allowedSignersFile="$PWD/cdexp-allowed-signers" tag -v stable-YYYYMMDD
+   ```
+
+5. Make sure that each command shows `Good "git" signature for cdexp-release`.
+6. If a command does not show this text, stop. Do not install that version.
+
+## 4. Install the two programs
+
+On macOS and Linux, use these commands:
 
 ```sh
 git -C cdexp-stable checkout stable-YYYYMMDD
@@ -58,13 +71,18 @@ uv sync --frozen
 cd ..
 ```
 
-On Windows, use `py -3.13 -m venv .venv`, and `.venv\Scripts\` in place of `.venv/bin/`.
+On Windows, make these two changes:
 
-`cdexp doctor` lists what `cdexp` found. A program that it calls missing is needed only for the kind of disk or file it names.
+- Replace `python3.13 -m venv .venv` with `py -3.13 -m venv .venv`.
+- Replace `.venv/bin/` with `.venv\Scripts\`.
 
-## 5. Add it to Claude Code
+The command `cdexp doctor` shows which other programs `cdexp` found. Some of them can be missing. Each one is necessary only for the disks or files that the command shows with it.
 
-Use full paths. On macOS and Linux:
+## 5. Add the server to Claude Code
+
+Use full paths in these commands.
+
+On macOS and Linux:
 
 ```sh
 claude mcp add --scope user clouddiskexplorer \
@@ -78,26 +96,32 @@ On Windows, on one line:
 claude mcp add --scope user clouddiskexplorer -e CDEXP_MCP_CDEXP=C:\full\path\cdexp-stable\.venv\Scripts\cdexp.exe -- C:\full\path\mcp-stable\.venv\Scripts\clouddiskexplorer-mcp.exe
 ```
 
-`claude mcp get clouddiskexplorer` must then say that it is connected. A Claude Code session that was open before does not have the server: start a new one.
+To change a setting, add one more `-e` to the command. For example, a setting lets agents export files. Refer to [Settings](settings.md).
 
-To let agents export files, or to change another setting, add it here with one more `-e`. See [Settings](settings.md).
+1. Run `claude mcp get clouddiskexplorer`.
+2. Make sure that it shows that the server is connected.
+3. Start a new session of Claude Code. A session that was open before does not have the server.
 
-## 6. Add a disk, and ask
+## 6. Add a disk
 
-You add disks, not the agent:
+1. Add the disk to `cdexp`. An agent cannot do this step.
 
-```sh
-/full/path/cdexp-stable/.venv/bin/cdexp add web01 /cases/web01.vhd
-```
+   ```sh
+   /full/path/cdexp-stable/.venv/bin/cdexp add web01 /cases/web01.vhd
+   ```
 
-Then ask, for example: "Use Cloud Disk Explorer to look at the disk web01. What is on it?" The first index of a large volume can take a long time.
+2. Give the agent a task. For example: "Use Cloud Disk Explorer to examine the disk web01. Tell me what is on it."
 
-## Update
+For a large volume, the first index can be a long task.
 
-1. Choose the new pair, and run `git fetch --tags origin` in both folders.
-2. Check both signatures with the copy of the signers that you made in step 3.
-3. Close the sessions that use the server. On Windows this is required: a program that is running cannot be replaced.
-4. Do step 4 again with the new tags. The `venv` command is not needed again.
-5. Start a new session, and ask the agent for `cdexp_server_info`. It shows the tag of the server and the commit of `cdexp`.
+## Install a new version
 
-To go back, do the same with the two tags of the earlier pair.
+1. Select the new named pair.
+2. In the two folders, run `git fetch --tags origin`.
+3. Examine the two signatures with the copy of the list of signers. Refer to step 3 of this page.
+4. Close all sessions that use the server. Windows cannot replace a program that is in operation.
+5. Do step 4 of this page again with the new tags. Do not make the `.venv` folder again.
+6. Start a new session.
+7. Tell the agent to use `cdexp_server_info`. Make sure that it shows the new tag of the server.
+
+To install the version before it again, use the same procedure with the two tags of that pair.

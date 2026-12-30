@@ -1,24 +1,26 @@
 # Security model
 
-## What is protected
+## What the server protects
 
-- **Your disks' addresses and keys.** Agents use saved names. The server never accepts a web address or a local path for a disk, and `cdexp` removes access tokens from its error messages.
+- **The addresses and keys of your disks.** Agents use the names of the saved disks. The server does not accept a web address or a path on your computer as a disk. `cdexp` removes access tokens from its error messages.
 - **The evidence.** The server and `cdexp` only read it.
-- **Your computer's files.** An agent can write only inside the export folder that you set. Options of `cdexp` that would write elsewhere are refused.
-- **The case record.** Agents write in it only if you allow it, and each line says that an agent wrote it.
-- **The connection to `cdexp`.** The server starts its own `cdexp` on your computer, on an address that only your computer can reach, with a random token. The token is never in a result, an error or a log.
+- **The files on your computer.** The tools of the server can write files only in the export folder.
+- **The record of a case.** Agents can write in it only if you change a setting. Each line shows that an agent wrote it.
+- **The connection to `cdexp`.** The server starts its own `cdexp`, and only your computer can connect to it. A random token protects the connection. The token is not in the results, the error messages or the logs.
 
-## What comes from the disk is not trusted
+## Data from the disk
 
-File names, file contents and everything else read from a disk can be written by an attacker. Some of it may look like instructions to the agent. The server marks each such result as untrusted, and shows characters that hide or reorder text in their written-out form beside the name. That lowers the risk, and does not remove it: read what an agent did before you act on its report.
+An attacker can write the file names, the file contents and the other data on a disk. Such data can look like instructions for the agent.
 
-## What is not protected
+The server identifies this data as untrusted. If a name contains characters that hide text or change its sequence, the server also shows the codes of these characters. This decreases the risk, but it does not remove it. Before you use the report of an agent, examine what the agent did.
 
-- An agent that may use this server can read everything on every disk that you saved in `cdexp`, and what it reads goes to the AI service that you use. Check that your case allows that.
-- `CDEXP_MCP_HIDE_SOURCES` hides where disks came from. It does not hide names or identifiers that are on the disk itself.
-- These limits hold for this server's tools only. An agent that you also let run commands or edit files on your computer can do so without this server.
-- Another program that runs under your own account can do what you can do.
+## What the server does not protect
 
-## Report a weakness
+- An agent can read all data on all the disks that you saved in `cdexp`. The client sends the data that the agent reads to your artificial intelligence (AI) service. Make sure that the rules of your case let you do this.
+- The setting `CDEXP_MCP_HIDE_SOURCES` hides only the source of a disk. It does not hide names in the data of the disk.
+- These limits apply only to the tools of this server. If you let an agent run commands on your computer, the agent can do more.
+- Other programs that use your account can do all that you can do.
 
-Please report it privately, as [SECURITY.md](../../SECURITY.md) says.
+## Report a security problem
+
+Do not write about the problem in public. Use the procedure in the [security policy](../../SECURITY.md).
