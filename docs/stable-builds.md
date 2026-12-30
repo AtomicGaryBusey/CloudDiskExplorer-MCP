@@ -97,7 +97,7 @@ New since 20261229c:
 | Windows 11 ARM64 (RTX) | 2 | 12,565 passed, 0 failed, 96 skipped (exit 0; one process; the same skips as the pair before) | 30:55 |
 | Linux ARM64 (ZGX) | 2 | (not run: its session is offline) | |
 
-cdexp's own whole runs (tools/ci.py) of f9bb54f9: on this Mac 10,112 passed, 0 failed, with every other part passed, and the RAR files apart, 32 passed (reported by its session). On Windows x64 (Azure VM): 10,148 passed, 0 failed, 149 skipped (reported by that machine's session). Not run on Windows ARM64 when the pair was named.
+cdexp's own whole runs (tools/ci.py) of f9bb54f9: on this Mac 10,112 passed, 0 failed, with every other part passed, and the RAR files apart, 32 passed (reported by its session). On Windows x64 (Azure VM): 10,148 passed, 0 failed, 149 skipped (reported by that machine's session). On Windows ARM64: 10,152 passed, 0 failed, 137 skipped, sweep 968 of 968, after the pair was named (reported by that machine's session).
 
 Known in it:
 
@@ -107,6 +107,8 @@ Known in it:
 Deployed on this Mac on 2026-12-29, 21:04 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 
 Deployed on Windows 11 x64 on 2026-12-29, 21:05:47 PST (2026-12-30, 05:05:47 UTC), as its session reports: both tags with the objects and commits given here; no lock changes; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing). An export through the new server gave the expected SHA-256, and 16 of 16 NTFS-compressed files their right hashes.
+
+Deployed on Windows 11 ARM64 on 2026-12-29, 21:51:51 PST, as its session reports, after cdexp's run above passed there: both tags good, their objects and commits as given here; server_info gave the pair with both dirty false; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform. An index was rebuilt (1,443 names) and an export verified. ext-deleted was not tried on a real volume through the live server.
 
 Rollback: 20261229c, which has the faults of ext-deleted that this pair corrects.
 
