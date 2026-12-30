@@ -84,6 +84,39 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261230c: 45304d0 (named 2026-12-30, 06:17 PST, tag object 1dfa563d1edca6709e97665b1322c898fd370617)
+
+cdexp: `stable-20261230c` (23f72dce, tag object e1b1ad3453702807d1b079edb7ad6ec1790aa95a). It is the commit made for cdexp 0.1.1: under cdexp/ only the version differs from `stable-20261230b`.
+
+New since 20261230b:
+
+- **A started recovery job, and a finished search or read, are given though the disk stops answering just then.** The answer then says that where the volume starts is not known (`volume_disk_offset_unknown`). This ends the two faults listed in 20261230b's record; tests/test_1230_start_lost_real.py shows them with cdexp's own work, and fails on 16c1b39.
+- What a damaged event log lost comes first in the evtx job's answer, and is flagged (`event_records_lost`): chunks with no whole record, records that the chunk's own header counts and that were not read, and log files that are cut short.
+- `recovered` in cdexp_search_bytes and cdexp_owner takes a finished ext-deleted job.
+- A user guide in docs/guide. (Newer texts of it are on main.)
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,677 passed, 0 failed, 89 skipped (exit 0; one process, and the same counts in four parts) | 23:43 |
+| Windows 11 x64 | 1 | 12,640 passed, 0 failed, 126 skipped (exit 0; an Azure VM, Windows 11 Enterprise 25H2, a non-admin account, Python 3.13.14; one process). Not exercised there: 15 cases that make symbolic links, 14 that need sh | 28:15 |
+| Windows 11 ARM64 (RTX) | 2 | (pending) | |
+| Linux ARM64 (ZGX) | 2 | 12,669 passed, 0 failed, 97 skipped (exit 0; the kernel's AppArmor limit skips the user-namespace test) | 21:32 |
+| Linux x86_64 (an Azure VM, Ubuntu 24.04.5; new) | 2 | 12,669 passed, 0 failed, 97 skipped (exit 0; Python 3.13.14; the same 97 as on Linux ARM64). The same counts on Python 3.14.6, 23:53 | 24:01 |
+
+cdexp's own whole runs (tools/ci.py) of 23f72dce, reported by its sessions: on this Mac 10,154 passed, 0 failed, the 32 RAR tests apart; on Linux ARM64 10,204 passed, 0 failed. On Linux x86_64 10,202 passed, 0 failed. On Windows 11 ARM64 10,193 passed, 0 failed. On Windows 11 x64 10,189 passed, 0 failed, 150 skipped.
+
+Known in it:
+
+- An xfs-deleted hash can still be of another file's data where the log no longer holds the file's list of extents; every such row on the volumes made to show it is marked.
+- A file that got blocks and lost them within one journal transaction leaves no trace on an ext volume, so "recoverable" is still no proof.
+- An APFS file whose contents are not on the disk (macOS marks it "dataless": iCloud or another cloud service has them) reads as zeros up to its size, or as no bytes, and is exported and hashed as that, with no word from cdexp. Found by its session on 2026-12-30 and corrected after this pair; by its code, every pair before it has it (old builds were not run for this). Such a hash is not the file's.
+- On HFS+, a file that has a compression header but is not marked compressed is shown as empty, with no word of its resource fork. Corrected in cdexp after this pair.
+- A file that overlayfs marks as metadata only (its contents are in another layer), on ext, XFS, Btrfs, F2FS or EROFS, reads as zeros or as empty, with no word of it. Found by the ZGX session, named by cdexp's; corrected in cdexp after this pair.
+
+The last three are in cdexp's own record too. In them cdexp_hash_files, the two searches and cdexp_export say `data_is` only_zeros or empty, but not this cause: treat such a hash as no hash of the file.
+
+Rollback: 20261230b.
+
 ### mcp-stable-20261230b: 16c1b39 (named 2026-12-30, 02:50 PST, tag object d96a8a7aaee4fe21641b929974cc45e066f81881)
 
 cdexp: `stable-20261230b` (efc75048, tag object 643780eef9758532b4e7595d07ba4093d16ea2ef).
