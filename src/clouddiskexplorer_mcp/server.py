@@ -846,7 +846,8 @@ def _flagged_jumps_once(result: Any) -> Any:
 NAME_KEYS = frozenset({"path", "name", "target", "link", "file", "lnk", "program", "short_name", "long_name",
                        "renamed_from", "file_now", "parent_dir", "names", "paths", "files", "folder", "folders",
                        "filename", "stream", "earlier_names", "under", "link_target", "held_now_by",
-                       "path_before_delete", "path_now"})  # the last two: cdexp 33f115b2, journal
+                       "path_before_delete", "path_now",  # cdexp 33f115b2, journal
+                       "mac_link"})  # cdexp e7405f72: where a link kept as a file leads
 NAME_ENDS = ("_path", "_name", "_paths", "_names", "_files", "_folder")
 # Security review of e27cace: the server's own key, which no field cdexp gives or evidence sets is named (cdexp's keys
 # never start with "_"); it is always the server's, written over whatever was there, never skipped.

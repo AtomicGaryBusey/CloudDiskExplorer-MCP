@@ -3,6 +3,7 @@ tells where its files were downloaded from. The bytes are laid out as cdexp's ow
 
 from __future__ import annotations
 
+import hashlib
 import plistlib
 import struct
 import subprocess
@@ -74,3 +75,21 @@ def test_the_names_that_call_for_it():
     assert wanted("/a/._b.pdf") and not wanted("/a/.b") and not wanted("/._a/b") and not wanted("/a/b._c")
     assert not wanted("/a/._b.pdf", "exif")  # an analysis's paths are its own subject
     assert not srv._why_declared("appledouble", ["quarantine"]) and srv._why_declared("appledouble", ["quarantine", "appledouble"])
+
+
+async def test_a_macs_name_and_a_link_kept_as_a_file(call, cdexp_env, tmp_path):
+    """macOS writes U+F022 for a colon, and a small XSym file for a symbolic link. Where a name would mislead, its escaped form comes too."""
+    if "appledouble" not in (await srv._features() or []):
+        pytest.skip("this cdexp does not read them")
+    link = "gpj.\u202eb".encode()
+    with zipfile.ZipFile(tmp_path / "names.zip", "w") as z:
+        z.writestr("a\uf022b", (b"XSym\n%04d\n" % len(link) + hashlib.md5(link).hexdigest().encode() + b"\n" + link + b"\n").ljust(1067))
+        z.writestr("c\uf022\u202ed", b"1")
+    subprocess.run([str(CDEXP), "add", "macnames", str(tmp_path / "names.zip")], env=cdexp_env, check=True, capture_output=True)
+    volume = (await call("cdexp_disk_info", disk="macnames"))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk="macnames", volume=volume, wait_seconds=60)
+    entry = (await call("cdexp_stat", disk="macnames", volume=volume, path="/a\uf022b"))["entry"]
+    assert (entry["mac_name"], entry["mac_link"]) == ("a:b", link.decode())
+    assert "\\u202e" in entry["_display"]["mac_link"] and "mac_name" not in entry["_display"]
+    entry = (await call("cdexp_stat", disk="macnames", volume=volume, path="/c\uf022\u202ed"))["entry"]
+    assert "\\u202e" in entry["_display"]["mac_name"] and "mac_link" not in entry
