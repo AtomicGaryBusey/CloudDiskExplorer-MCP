@@ -105,6 +105,7 @@ Known in it:
 
 - cdexp_export_range, the hash tools, cdexp_export_find, a listing, a search and a read of a file say nothing of a source that changed: only jobs know (each says it in the pair after, with cdexp 245a6e63).
 - On cdexp's side, not corrected: the contents that ext-deleted recovers can be another file's, with only the standing words that free blocks may have been overwritten.
+- **Found after it was named (2026-12-29), and in every pair before it too: ext-deleted can give a sha256 with "recoverable" for blocks that another deleted inode names as well, where nothing tells which file had them last.** Until a later pair is installed, read each row's `recovery` to its end: where it says "of its blocks are named by another deleted inode too", report neither the content nor the hash as that file's, and look at earlier reports for such rows. Corrected in cdexp f9bb54f9 and here in f851672, both after this pair.
 
 Deployed on this Mac on 2026-12-29, 16:59 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 
