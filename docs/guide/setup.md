@@ -8,6 +8,7 @@ Make sure that you have these items:
 
 - A computer with macOS, Linux or Windows 11 (x64 or ARM64). We did the Linux tests on ARM64 only.
 - Python 3.13, [uv](https://docs.astral.sh/uv/), and Git 2.34 or newer.
+- On Windows 11 ARM64: the ARM64 version of Python 3.13 from [the Python downloads for Windows](https://www.python.org/downloads/windows/). The commands on this page can use an x64 version of Python if it is the only one on the computer.
 - A client for the Model Context Protocol (MCP). We did tests with Claude Code only. The server uses MCP through standard input and output, thus other clients can possibly operate with it.
 
 ## 1. Select a named pair
