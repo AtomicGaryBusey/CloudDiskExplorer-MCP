@@ -23391,7 +23391,12 @@ async def cdexp_run_analysis(
                 and await _raw_container_or_none(disk) == "e01"):
             started = {**started, "container_note": CONTAINER_NOTE}
     if kind in RECOVERED_ASSUMPTIONS and isinstance(started, dict) and volume:
-        base = await _volume_start(disk, volume)
+        # The job is started: a disk that cannot be read now, or not in time, loses this pointer and never the job's ID (2026-12-30).
+        try:
+            async with asyncio.timeout(STALL_POLL_TIMEOUT):
+                base = await _volume_start(disk, volume)
+        except (CdexpApiError, CdexpStartError, TimeoutError):
+            base = None
         if base is not None:  # data_offset and data_runs are volume offsets: pass the volume to the range tools
             started = {**started, "volume_disk_offset": base}
     formats = await _formats(kind)

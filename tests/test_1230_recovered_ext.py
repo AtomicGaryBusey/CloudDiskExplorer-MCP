@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import lzma
 import subprocess
 
@@ -113,3 +114,31 @@ async def test_real_text_of_another_file_in_a_deleted_ones_blocks_is_called_over
     owner = await call("cdexp_owner", disk="extreused", volume="0", offsets=[start + 7], recovered=job)
     assert any(r["path"] == "/kept/lost.bin" and r["offset_in_file"] == 7 and r["recovery"] == "overwritten"
                for r in owner["rows"][0]["recovered"])
+
+
+@pytest.mark.parametrize("fails", ["refused", "cannot start", "silent", "answers"])
+@pytest.mark.parametrize("kind", ["ext-deleted", "fat-orphans"])
+async def test_a_started_job_is_given_where_its_volumes_start_cannot_be_read(call, monkeypatch, kind, fails):
+    """The start is a pointer, asked for after the job began: its failure had failed the call, and the job's ID was lost."""
+    async def post(*_segments, body=None):
+        return {"job": {"id": 1, "status": "running", "kind": "analysis"}}
+
+    async def start(_disk, _volume):
+        if fails == "refused":
+            raise srv.CdexpApiError(502, "source", "no answer")
+        if fails == "cannot start":
+            raise srv.CdexpStartError("gone")
+        if fails == "silent":
+            await asyncio.sleep(60)
+        return 65536
+
+    monkeypatch.setattr(srv.client, "post", post)
+    monkeypatch.setattr(srv, "_volume_start", start)
+    monkeypatch.setattr(srv, "STALL_POLL_TIMEOUT", 0.2)
+
+    async def features():
+        return ["ext-deleted", "fat-orphans"]
+
+    monkeypatch.setattr(srv, "_features", features)
+    out = await call("cdexp_run_analysis", disk="nowhere", volume="0", kind=kind)
+    assert out["job"]["id"].endswith("-1") and out.get("volume_disk_offset") == (65536 if fails == "answers" else None)
