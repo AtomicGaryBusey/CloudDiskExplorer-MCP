@@ -68,7 +68,7 @@ cd ..
 
 git -C mcp-stable checkout mcp-stable-YYYYMMDD
 cd mcp-stable
-uv sync --frozen
+uv sync --frozen --no-dev
 cd ..
 ```
 
