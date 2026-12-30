@@ -18,11 +18,16 @@ ZEROS = ("only zeros: its blocks were discarded (TRIM) or never written, or the 
          "journal gives its blocks and none is in use now (they may still have been overwritten while free)")
 OLDER = "an older state of the file: a later copy of its inode (sequence 9) gives 10 bytes and its data is lost; " \
         "the older one is "
+GIVEN = ("overwritten: 150 of 150 blocks held other data since, though none is in use now (another file's, as the journal's block "
+         "bitmaps show, by sequence 9, committed 2026-12-29T00:00:00Z)")  # cdexp 259a1160
+UNSURE = ("not known to be the file's blocks: its list of blocks can be another file's by now (block 9 of it was given to another file "
+          "since, as the journal's block bitmaps show); ")
 FINE = "recoverable: the journal gives its blocks and none is in use now"
 
 
 @pytest.mark.parametrize("text, what", [
-    (OVER, "overwritten"), (ZEROS, "only_zeros"), (OLDER + OVER, "overwritten"), (OLDER + FINE, None), (FINE, None),
+    (OVER, "overwritten"), (GIVEN, "overwritten"), (OLDER + GIVEN, "overwritten"), (UNSURE + OVER, "blocks_unsure"),
+    (UNSURE + FINE, "blocks_unsure"), (OLDER + UNSURE + FINE, "blocks_unsure"), (ZEROS, "only_zeros"), (OLDER + OVER, "overwritten"), (OLDER + FINE, None), (FINE, None),
     ("partly reallocated: 1 of 3 blocks are in use now", None), (None, None)])
 def test_a_rows_data_is_read_from_recoverys_first_words(text, what):
     assert srv._other_data({"recovery": text}) == what
@@ -36,6 +41,13 @@ async def test_the_rows_are_counted_and_the_pages_places_given():
     assert "not recovered" in counts["only_zeros_rows_note"]
     shown = srv._ext_data_shown("ext-deleted", rows)
     assert shown["overwritten_shown"] == [1, 3] and shown["only_zeros_shown"] == [2]
+    unsure = [*rows, {"recovery": UNSURE + OVER}]
+    counts = await srv._row_counts("adopt3-2", "ext-deleted", unsure, len(unsure))
+    assert counts["blocks_unsure_rows"] == 1 and counts["overwritten_rows"] == 2
+    assert counts["blocks_unsure_rows_note"] == srv.EXT_UNSURE_NOTE and "blocks_unsure_shown" not in shown
+    more = srv._ext_data_shown("ext-deleted", unsure)
+    assert more["blocks_unsure_shown"] == [4] and more["overwritten_shown"] == [1, 3]
+    assert more["blocks_unsure_shown_note"] == srv.EXT_UNSURE_SHOWN_NOTE
     assert srv._ext_data_shown("mail", rows) == {} and srv._ext_data_shown("ext-deleted", rows[:1]) == {}
 
 
@@ -65,7 +77,7 @@ async def test_the_help_says_what_each_recovery_begins_with(call):
     out = await call("cdexp_analysis_help", kind="ext-deleted")
     text = out["help"] + out.get("more", "")
     for words in ('"overwritten:"', '"an older state of the file:"', '"only zeros"', "ext-deleted-overwritten",
-                  '"overwritten" or "only zeros"'):
+                  '"overwritten" or "only zeros"', '"not known to be the file\'s blocks:"'):
         assert words in text, words
 
 
@@ -109,3 +121,23 @@ async def test_a_match_on_other_data_or_zeros_is_not_the_same_file(call, monkeyp
     results["1"] = results["1"][:1]
     out = await call("cdexp_match_hashes", job_ids=["1", "2"])
     assert "groups_with_other_data" not in out and "other_data_note" not in out
+
+
+async def test_blocks_that_were_given_to_another_file_since_are_told_on_a_real_volume(call, cdexp_env, tmp_path):
+    """cdexp 259a1160: f60's blocks are free now, and only the journal's copies of the block bitmap show the file between."""
+    source = FIXTURES / "ext4-given-again.img.xz"
+    if not source.is_file():
+        pytest.skip("this cdexp has no ext4-given-again fixture")
+    image = tmp_path / "given.img"
+    image.write_bytes(lzma.decompress(source.read_bytes()))
+    subprocess.run([str(CDEXP), "add", "given", str(image)], env=cdexp_env, check=True, capture_output=True)
+    disk = await call("cdexp_disk_info", disk="given")
+    label = disk["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk="given", volume=label, wait_seconds=60)
+    out = await call("cdexp_run_analysis", disk="given", volume=label, kind="ext-deleted", wait_seconds=60)
+    page = await call("cdexp_job_results", job_id=out["job"]["id"], limit=200)
+    f60 = next(i for i, r in enumerate(page["rows"]) if r["likely_name"] == "f60")
+    assert f60 in page["overwritten_shown"] and not page["rows"][f60].get("sha256"), page["rows"][f60]
+    fine = [i for i, r in enumerate(page["rows"]) if str(r["recovery"]).startswith("recoverable")]
+    assert fine and not set(fine) & {*page["overwritten_shown"], *page.get("blocks_unsure_shown", [])}
+    assert {**out, **out["job"]}["overwritten_rows"] == len(page["overwritten_shown"])

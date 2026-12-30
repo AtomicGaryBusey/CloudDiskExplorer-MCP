@@ -5956,6 +5956,10 @@ EXT_OTHER_DATA_NOTE = ("overwritten_rows counts this job's rows whose recovery s
                        "in use now, but some held other data since the file was deleted. Their data_runs, sha256 and "
                        "file_type are of what is there now, in whole or in part another file's: never report that "
                        "content, hash or type as the deleted file's, and an export or a hash of those runs is not of it")
+# cdexp 5b47778a (2026-12-25; the journal's bitmaps with 259a1160): the block that lists an ext2/3 file's blocks can be another's by now.
+EXT_UNSURE_NOTE = ("blocks_unsure_rows counts this job's rows whose recovery says not known to be the file's blocks: the block that lists "
+                   "the file's blocks can be another file's by now, so what it lists can be anything. They have no sha256. Never report "
+                   "the content at their data_runs as the deleted file's; an export or a hash of those runs is not known to be of it")
 EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows that cdexp says are only zeros (in recovery, contents, data, "
                   "blocks_state or note, by the kind): all of the data reads as "
                   "zeros (discarded by TRIM, never written, filled with zeros when used again, or the file held zeros). "
@@ -5963,12 +5967,14 @@ EXT_ZEROS_NOTE = ("only_zeros_rows counts this job's rows that cdexp says are on
                   "is that of zeros of that size, the same for every such file, and matches nothing by itself")
 EXT_OTHER_SHOWN_NOTE = ("overwritten_shown lists the rows on this page (their places on it, from 0) whose data_runs, "
                         "sha256 and file_type are of other data written since, not the deleted file's")
+EXT_UNSURE_SHOWN_NOTE = ("blocks_unsure_shown lists the rows on this page (their places on it, from 0) whose data_runs are not known to be "
+                         "the deleted file's: the block that lists them can be another file's by now")
 EXT_ZEROS_SHOWN_NOTE = ("only_zeros_shown lists the rows on this page (their places on it, from 0) whose data is all "
                         "zeros: not recovered, and their sha256 matches every other file of zeros of that size")
 
 
 def _other_data(row: Any) -> str | None:
-    """"overwritten" or "only_zeros" from an ext-deleted row's recovery, else None. An older state of a file carries the
+    """"overwritten", "blocks_unsure" or "only_zeros" from an ext-deleted row's recovery, else None. An older state of a file carries the
     older data's own words after "the older one is", so those are read too."""
     text = row.get("recovery") if isinstance(row, dict) else None
     if not isinstance(text, str):
@@ -5976,6 +5982,7 @@ def _other_data(row: Any) -> str | None:
     if text.startswith("an older state of the file:"):
         text = text.partition("the older one is ")[2]
     return "overwritten" if text.startswith("overwritten:") else \
+        "blocks_unsure" if text.startswith("not known to be the file's blocks") else \
         "only_zeros" if text.startswith("only zeros") else None
 
 
@@ -5996,7 +6003,7 @@ def _ext_data_shown(analysis: Any, shown: list[Any]) -> dict[str, Any]:
     if analysis != "ext-deleted" and analysis not in ONLY_ZEROS_COLUMNS:
         return {}
     out: dict[str, Any] = {}
-    for what, note in (("overwritten", EXT_OTHER_SHOWN_NOTE), ("only_zeros", EXT_ZEROS_SHOWN_NOTE)):
+    for what, note in (("overwritten", EXT_OTHER_SHOWN_NOTE), ("blocks_unsure", EXT_UNSURE_SHOWN_NOTE), ("only_zeros", EXT_ZEROS_SHOWN_NOTE)):
         places = [i for i, r in enumerate(shown) if _other_data(r) == what]
         if places:
             out.update({f"{what}_shown": places, f"{what}_shown_note": note})
@@ -29596,6 +29603,7 @@ ROW_COUNTERS = {
                                        **({"renamed_folders": sum(map(_renamed_folder, rows))}
                                           if kind == "udf-history" else {}),
                                        **({"overwritten_rows": sum(_other_data(r) == "overwritten" for r in rows),
+                                           "blocks_unsure_rows": sum(_other_data(r) == "blocks_unsure" for r in rows),
                                            **_ext_shares(rows)} if kind == "ext-deleted" else {}),
                                        "only_zeros_rows": sum(_other_data(r) == "only_zeros" for r in rows)})
        for kind in TYPE_MISMATCH_KINDS},
@@ -30055,7 +30063,7 @@ ROW_COUNT_NOTES = {"renamed_type_changed": RENAMED_TYPE_NOTE, "typed_installs": 
                    "ntfs_deleted_only": NTFS_DELETED_NOTE, "renamed_folders": RENAMED_FOLDERS_NOTE, "address_rows": ADDRESS_ROWS_NOTE, "index_files_gone": INDEX_GONE_NOTE, "index_items": INDEX_ITEMS_NOTE, "rows_by_kind": ROWS_BY_KIND_NOTE, "login_names": LOGIN_NAMES_NOTE, "form_posts": FORM_POSTS_NOTE, "type_mismatches": TYPE_MISMATCHES_NOTE,
                    "mail_attachments": MAIL_ATTACHMENTS_NOTE, "explorer_searches": EXPLORER_SEARCHES_NOTE,
                    "unread_bytes_rows": UNREAD_BYTES_NOTE,
-                   "overwritten_rows": EXT_OTHER_DATA_NOTE, "only_zeros_rows": EXT_ZEROS_NOTE}
+                   "overwritten_rows": EXT_OTHER_DATA_NOTE, "blocks_unsure_rows": EXT_UNSURE_NOTE, "only_zeros_rows": EXT_ZEROS_NOTE}
 ROW_COUNT_NOTE_KEYS = {"unread_bytes_rows": "unread_bytes_note"}  # udf-history's own key for it (backlog item 65)
 FLAG_NOTES["explorer_searches"] = EXPLORER_SEARCHES_NOTE
 FLAG_NOTES["mail_attachments"] = MAIL_ATTACHMENTS_NOTE
@@ -35483,7 +35491,8 @@ _help_more("ext-deleted", (  # cdexp c95c9273, 17070b73
     "but some held other data since, so data_runs, sha256 and file_type are of that data, never report them as this "
     "file's; \"an older state of the file:\" the last list of blocks is lost and an earlier version is given (the words "
     "after \"the older one is\" say what became of its blocks); \"only zeros\": discarded (TRIM), never written, zero-filled when used again, or the file held zeros, "
-    "so nothing was recovered (not said with hash: false); \"partly reallocated\" may add that more blocks held other "
+    "so nothing was recovered (not said with hash: false); \"not known to be the file's blocks:\" (cdexp 5b47778a+) the block that "
+    "lists them can be another file's by now, so they can be anything (no sha256); \"partly reallocated\" may add that more blocks held other "
     "data since. \"recoverable\" is still not proof: a file made and deleted between two journal commits leaves no "
     "trace of having used a block. Without the feature none of the first three is said, and a \"recoverable\" row's "
     "content and hash can be another file's."))
