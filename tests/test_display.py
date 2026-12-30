@@ -191,3 +191,30 @@ def test_a_dicts_keys_that_are_names_are_escaped_by_place(key):
     assert srv.DISPLAY_KEY not in srv._with_display({key: {"/ok": 1}})
     assert srv._with_display(out) == out  # a second pass changes nothing
     assert srv.DISPLAY_KEY not in srv._with_display({"other": value})  # only the dicts known to be keyed by names
+
+
+@pytest.mark.parametrize("blank", ["\u034f", "\u115f", "\u1160", "\u17b4", "\u17b5", "\u180b", "\u180d", "\u180f", "\u2800", "\u3164",
+                                   "\ufe00", "\ufe0e", "\ufe0f", "\uffa0", "\U00016fe4", "\U0001d159", "\U000e0100", "\U000e01ef"])
+def test_a_character_that_shows_as_nothing_is_escaped(blank):
+    """D-1003: it counts as printable, and "report<blank>.doc" looks like "report.doc" beside it."""
+    assert blank.isprintable()
+    escaped = f"\\u{ord(blank):04x}" if ord(blank) <= 0xFFFF else f"\\U{ord(blank):08x}"
+    out = srv._with_display({"path": f"/report{blank}.doc", "name": blank})
+    assert (out["path"], out["name"]) == (f"/report{blank}.doc", blank)  # exact, so they round-trip
+    assert out[srv.DISPLAY_KEY] == {"path": f"/report{escaped}.doc", "name": escaped}
+
+
+@pytest.mark.parametrize("name", ["\u2764\ufe0f.png", "\u2600\ufe0e", "\u00a9\ufe0f", "\u2122\ufe0f 2026", "1\ufe0f\u20e3.txt", "#\ufe0f\u20e3",
+                                  "\U0001F3F3\ufe0f\u200d\U0001F308.jpg", "\u2934\ufe0f", "\u3297\ufe0f", "\ud55c\uae00", "\u2801\u2803"])
+def test_an_emojis_own_selector_and_plain_text_need_no_display(name):
+    assert srv.DISPLAY_KEY not in srv._with_display({"name": name})
+
+
+@pytest.mark.parametrize("name, shown", [
+    ("1\ufe0f.txt", "1\\ufe0f.txt"),                       # a digit and no keycap: it looks like 1.txt
+    ("\u2764\ufe0f\ufe0f", "\u2764\ufe0f\\ufe0f"),           # a second selector
+    ("\u2764\ufe00", "\u2764\\ufe00"),                    # no emoji selector
+    ("\u845b\U000e0100", "\u845b\\U000e0100"),
+])
+def test_a_selector_that_is_no_emojis_is_escaped(name, shown):
+    assert srv._printable(name) == shown
