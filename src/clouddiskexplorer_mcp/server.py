@@ -6108,11 +6108,37 @@ def _decode_failures(summary: Any) -> int | None:
     return _count(sum(1 for n in notes if isinstance(n, str) and DECODE_MARK in n) if isinstance(notes, list) else 0)
 
 
+# cdexp de0861cd: evtx's notes on what a 64 KiB chunk of a log lost: records its own header counts, places in it with no whole record,
+# and whole chunks. Matched whole, in cdexp's words from the chunk's name on, so that a path that quotes them is not one.
+# A chunk carved from free space ("the chunk carved at volume byte N") is left out: that one is no longer whole is what free space does.
+_EVTX_LOST = re.compile(
+    r"(?P<chunk>(?:.*: )?chunk [0-9]+ \(offset [0-9]+\)): (?:"
+    r"its header counts records [0-9]+ to [0-9]+, and (?P<records>[0-9]+) of them are not read: [0-9]+(?:, [0-9]+)*(?: and [0-9]+ more)?"
+    r"|no whole record in bytes [0-9]+ to [0-9]+(?:, bytes [0-9]+ to [0-9]+)*(?: and [0-9]+ more)? of it, inside its records: what was there is lost"
+    r"|(?P<whole>all zeros, though the file header counts it; its records are lost|no chunk header \(ElfChnk\) and no whole record; not read))", re.S)
+EVTX_LOST_NOTE = ("event_records_lost: event logs here have places whose records are gone. chunks counts the 64 KiB chunks that lost some, "
+                  "whole_chunks those of them that hold no record at all, and records the ones that the chunks' own headers count and that "
+                  "were not read (those that could not be decoded included; how many a whole chunk held is not known). So 0 rows, or no row "
+                  "for an event, is no sign that it was not logged. The summary's notes name each log and place, and the record numbers. A bad "
+                  "sector, a write that was cut off and a change made by hand can all look like this: it shows no tampering by itself. "
+                  "Say in the report that the log was not whole")
+
+
+def _events_lost(summary: Any) -> dict[str, int]:
+    """What a finished job's notes say event logs lost, as counts; {} for none."""
+    notes = summary.get("notes") if isinstance(summary, dict) else None
+    found = [m for n in (notes if isinstance(notes, list) else ()) if isinstance(n, str) and (m := _EVTX_LOST.fullmatch(n))]
+    whole, records = len({m["chunk"] for m in found if m["whole"]}), sum(int(m["records"] or 0) for m in found)
+    return {"chunks": len({m["chunk"] for m in found}), **({"whole_chunks": whole} if whole else {}),
+            **({"records": records} if records else {})} if found else {}
+
+
 def _unread_note(analysis: Any, summary: Any, job: Any = None, forte_read: bool = False) -> dict[str, Any]:
     """What a finished job says it left unread, first on it: mail stores (_stores_note), other mail programs'
-    files, videos exif does not read, chunks of event logs not decoded; {} for none."""
-    undecoded = _decode_failures(summary)
-    return {**({"chunks_not_decoded": undecoded, "chunks_not_decoded_note": DECODE_NOTE} if undecoded else {}),
+    files, videos exif does not read, event log records lost or not decoded; {} for none."""
+    undecoded, lost = _decode_failures(summary), _events_lost(summary)
+    return {**({"event_records_lost": lost, "event_records_lost_note": EVTX_LOST_NOTE} if lost else {}),
+            **({"chunks_not_decoded": undecoded, "chunks_not_decoded_note": DECODE_NOTE} if undecoded else {}),
             **_unread_other(analysis, summary, job, forte_read)}
 
 
@@ -28837,6 +28863,7 @@ FLAG_NOTES = {
     "disk_not_read": DISK_NOT_READ_NOTE,
     "unread_bytes_rows": UNREAD_BYTES_NOTE,  # backlog item 65
     "chunks_not_decoded": DECODE_NOTE,  # round r1112, item 6
+    "event_records_lost": EVTX_LOST_NOTE,
     "concurrent_jobs": CONCURRENT_NOTE,  # backlog item 52
     "concurrent_reads": CONCURRENT_READS_NOTE,  # backlog item 56
     "parsed_beside_jobs": PARSED_BESIDE_FLAG_NOTE,
@@ -28950,12 +28977,13 @@ def _count(value: Any) -> int | None:
 
 
 def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
-    """log_damaged, journal_lost, _kind_flags, then chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
-    undecoded = _decode_failures(summary)
+    """log_damaged, journal_lost, _kind_flags, then event_records_lost and chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
+    undecoded, events = _decode_failures(summary), _events_lost(summary)
     damage = _log_damage(analysis, summary)
     lost = _journal_lost(analysis, summary).get("journal_lost")
     return ([{"flag": "log_damaged", **damage["log_damage"]}] if damage else []) + (
-        [{"flag": "journal_lost", "lost": lost}] if lost else []) + _kind_flags(analysis, summary) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
+        [{"flag": "journal_lost", "lost": lost}] if lost else []) + _kind_flags(analysis, summary) + (
+        [{"flag": "event_records_lost", **events}] if events else []) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
 
 
 def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
