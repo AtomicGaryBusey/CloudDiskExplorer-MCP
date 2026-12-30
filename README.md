@@ -592,7 +592,10 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `unix_owner` of a file on APFS and HFS+ | `8a802180` (feature `mac-owner`) |
 | What macOS keeps in `._NAME` files: `xattrs` in `cdexp_stat`, rows of the analysis `quarantine`, and the offer of it | `e7405f72` (feature `appledouble`; not offered without it) |
 | `mac_flags` of a file on APFS and HFS+; `cdexp_find` `with_` `mac-hidden`, `mac-dataless`; `dataless` of an empty folder in `cdexp_ls` | `fcd706b8` (feature `mac-flags`; the filters are refused without it) |
-| The same on Btrfs, F2FS and EROFS | `437ec63b` (feature `find-xattrs-btrfs-f2fs-erofs`; older builds refuse it there) |
+| `cdexp_find` `with_` `ea`, `user-ea` and `acl` on Btrfs, F2FS and EROFS | `437ec63b` (feature `find-xattrs-btrfs-f2fs-erofs`; older builds refuse it there) |
+| An APFS folder that macOS keeps for iCloud or another cloud service and has not fetched: `not_here_dirs` of an index job, `dataless` in `cdexp_ls`, and notes that say its files are not on this disk | `a6e7adb2` (feature `apfs-cloud-folders`; an older one lists it as empty or in part, with no word) |
+| A file of an overlay whose contents are in a lower layer is refused on EROFS too, and one with no block whose attributes are damaged is refused | `a6e7adb2` (feature `overlay-metacopy-erofs`; an older one reads zeros) |
+| `event_records_lost` leaves out event logs that were only cleared once | `d8639b4f` (no feature; from `de0861cd` to it, the flag's counts are wrong for such a log, as Windows installed from a prepared (sysprep) image can have) |
 | `cdexp_find` `with_` `compressed-end`: the NTFS-compressed files whose contents and hashes older builds gave wrong | `ec4fbf1e` (feature `find-compressed-end`; refused without it). The contents are right from `9f449d0f` on |
 | `log_damage`: a `$LogFile` not read whole, first on the job and in `cdexp_flagged` | feature `logfile-damage-fields` (older builds say it in a note, `check-times` in its coverage only) |
 | `cdexp_accounts`: the sudo rules that match no account (`sudo_unmatched`) | `fef7609d` (feature `linux-sudo-unmatched`; older builds: how many there are) |
