@@ -81,6 +81,35 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261229c: 07539cd (named 2026-12-29, tag object 4057d7f6400c95de586295e16131cd3ad8c2c799)
+
+cdexp: `stable-20261229c` (ea84e00d, tag object 27a6fac021a14da12b042d119b76b90281d63c4d).
+
+New since 20261229b:
+
+- **A job on a local image that changed after it was opened reads the volume's index again (cdexp b9562348).** Before, it read an empty one and ended as done with 0 rows: the fault to act on of 20261229b, and by cdexp's session of every pair since 2026-10-12.
+- **`source_changed` says that the disk's source changed while it was examined** (cdexp 4ba7956a). It leads the job, every page of its results, and the answer of an export or a carve; cdexp_flagged lists it, and the end record in the case's logs has it.
+- On ext, an entry is what its inode says it is, where the folder that names it says another kind (cdexp 0b4e55c7).
+- The replayed views take in ext4's fast commits (cdexp 9256c676) and XFS version 4, and none is made of an XFS volume that Linux refuses (cdexp e1ed4d18).
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,537 passed, 0 failed, 88 skipped (exit 0; one process, and the same in 3 parts) | 23:08 |
+| Windows 11 x64 | 1 | 12,500 passed, 0 failed, 125 skipped (exit 0; one process; the same skips as the pair before) | 27:36 |
+| Windows 11 ARM64 (RTX) | 2 | 12,529 passed, 0 failed, 96 skipped (exit 0; one process; the same skips as the pair before) | 30:13 |
+| Linux ARM64 (ZGX) | 2 | (not run: its session is offline) | |
+
+cdexp's own whole runs (tools/ci.py) of ea84e00d: on this Mac 10,101 passed, 0 failed, with validation, sweep, docs, Pythons and installs passed (reported by its session). On Windows x64 (Azure VM): 10,137 passed, 0 failed, 149 skipped (reported by that machine's session). On Windows ARM64 it was still running when the pair was named.
+
+Known in it:
+
+- cdexp_export_range, the hash tools, cdexp_export_find, a listing, a search and a read of a file say nothing of a source that changed: only jobs know (each says it in the pair after, with cdexp 245a6e63).
+- On cdexp's side, not corrected: the contents that ext-deleted recovers can be another file's, with only the standing words that free blocks may have been overwritten.
+
+Deployed on this Mac on 2026-12-29, 16:59 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
+
+Rollback: 20261229b.
+
 ### mcp-stable-20261229b: d05eafe (named 2026-12-29, tag object 8938c22932a9a7123aea5b374aa773253bb0965b)
 
 cdexp: `stable-20261229b` (a4fe3732, tag object bdf448d40be704964be6426fad94b73c34e4706c).
@@ -106,7 +135,7 @@ cdexp's own whole runs (tools/ci.py): on this Mac 9,953 passed, 0 failed, and th
 
 **Known in it, and the one to act on (cdexp's; found by its session on 2026-12-29 after the naming, and reproduced here): a job can say that nothing was found where there is something.** Where a local image file's size or time changes after its volume was indexed and opened, a job on that volume reads an empty index and ends as done with 0 rows.
 On a test image a grep went from 161 rows to 0 and a timeline from 637 to 0, while cdexp_find still found all 322 entries. Nothing in the answer says why. The same was seen with 20261229 (900dd255); by its session, the code is from 2026-10-12, so every named build is expected to have it. Remote disks are not expected to, and were not tried.
-**Until it is corrected:** do not trust 0 rows from a job on a local image that can have been written to since it was opened. cdexp_index_volume with rebuild: true makes the jobs right again (tried here); without rebuild it answers that the index is reused, and they stay empty. Better, examine a copy that nothing writes to.
+**Corrected in 20261229c.** Until that is installed: do not trust 0 rows from a job on a local image that can have been written to since it was opened. cdexp_index_volume with rebuild: true makes the jobs right again (tried here); without rebuild it answers that the index is reused, and they stay empty. Better, examine a copy that nothing writes to.
 
 Known in it, cdexp's (reported by its session, whose own record lists more). The first four are corrected after it:
 
