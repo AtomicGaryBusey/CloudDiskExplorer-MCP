@@ -154,7 +154,7 @@ Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "Firefox's caches, never their history, nor Office's and Outlook's copies, nor Windows Defender's scan store, "
     "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
-                     "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl", "compressed-end"]
+                     "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl", "compressed-end", "metacopy"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
 # Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
 # named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400). On ext and XFS
@@ -8576,7 +8576,8 @@ async def _find_filters_server_side(disk: str, volume: str) -> bool:
 
 
 FIND_XATTRS_FEATURE = "find-xattrs"  # cdexp bde8fb83: with ea on ext and XFS too, and user-ea and acl there; Btrfs, F2FS and EROFS since 437ec63b
-FIND_WITH_LINUX = ("user-ea", "acl")
+FIND_WITH_LINUX = ("user-ea", "acl", "metacopy")
+FIND_METACOPY_FEATURE = "overlay-metacopy"  # cdexp f63f9ac7: files that overlayfs marks as metadata only, and their refusal
 # cdexp ec4fbf1e: the NTFS-compressed files whose contents every cdexp before 9f449d0f gave wrong, with no warning (their last 64 KiB part
 # still compressed): what an examiner needs to know which earlier hashes to make again.
 FIND_COMPRESSED_FEATURE = "find-compressed-end"
@@ -8590,6 +8591,8 @@ async def _find_with(disk: str, volume: str, with_: list[str]) -> str | None:
     44ddcc35 on refuses it itself. One before gave an empty list, which reads as "no file here has one"."""
     if any(name in FIND_WITH_LINUX for name in with_):
         await _require(FIND_XATTRS_FEATURE, "bde8fb83")
+    if "metacopy" in with_:
+        await _require(FIND_METACOPY_FEATURE, "f63f9ac7")
     if "compressed-end" in with_:
         await _require(FIND_COMPRESSED_FEATURE, "ec4fbf1e")
     if "mixed-utc-offsets" in with_:
@@ -9320,7 +9323,7 @@ async def cdexp_find(
     with_: Annotated[list[FindFilter] | None, Field(description=(
         "Only entries that have all of these (on NTFS where not said; refused where cdexp does not look for one; as `cdexp find --with`): "
         "ea (extended attributes; also ext and XFS, cdexp bde8fb83+, and Btrfs, F2FS and EROFS, 437ec63b+, where SELinux gives nearly every file one), user-ea (not NTFS: one "
-        "named user.*, which programs and people add), acl (not NTFS: an ACL, rights the mode does not show); those three give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
+        "named user.*, which programs and people add), acl (not NTFS: an ACL, rights the mode does not show), metacopy (cdexp f63f9ac7+, not NTFS: a file of a container's upper layer that overlayfs marks as metadata only: its contents are in a lower layer, and one with no block here is refused when read); those four give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
         "NTFS marker), object-id, dir-data (a directory with a $DATA stream), recalled (deduplicated, "
         "written since), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
         "name), truncated-times (any file system: created, modified and accessed at whole seconds or milliseconds but "

@@ -113,9 +113,9 @@ async def test_a_file_system_not_known_is_searched_and_an_empty_list_said(call, 
 
 async def test_a_search_that_stopped_reading_is_not_said_to_match_5000(call, monkeypatch):
     cut = {"X-Cdexp-Truncated": "1", "X-Cdexp-Note": "by extended attribute: 9 entries looked at, 0 with what was asked for; 4 more NOT looked at"}
-    for words, features, said in ((["ea"], True, True), (["user-ea"], True, True), (["acl", "truncated-times"], True, True),
+    for words, features, said in ((["ea"], True, True), (["user-ea"], True, True), (["acl", "truncated-times"], True, True), (["metacopy"], True, True),
                                   (["truncated-times"], True, False), (["ea"], False, False)):
-        _answers(monkeypatch, [srv.FIND_XATTRS_FEATURE] if features else [], [], "ntfs", cut)
+        _answers(monkeypatch, [srv.FIND_XATTRS_FEATURE, srv.FIND_METACOPY_FEATURE] if features else [], [], "ntfs", cut)
         out = await call("cdexp_find", disk="d", volume="1", with_=words)
         assert out["incomplete"] is True and (out["warning"] == srv.FIND_WITH_CUT) is said, words
         assert "4 more NOT looked at" in out["note"]

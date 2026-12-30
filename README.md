@@ -586,6 +586,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `cdexp_read_file` with variant `ea` on ext and XFS | `1433f7ab` (feature `linux-xattr-download`) |
 | Both of these on Btrfs; on F2FS and EROFS | `dc225829` (feature `btrfs-xattrs`); `3d2ee523` (feature `f2fs-erofs-xattrs`) |
 | `cdexp_find` `with_` `user-ea` and `acl`, and `ea` on ext and XFS | `bde8fb83` (feature `find-xattrs`; refused without it) |
+| `cdexp_find` `with_` `metacopy` | `f63f9ac7` (feature `overlay-metacopy`; refused without it) |
 | The same on Btrfs, F2FS and EROFS | `437ec63b` (feature `find-xattrs-btrfs-f2fs-erofs`; older builds refuse it there) |
 | `cdexp_find` `with_` `compressed-end`: the NTFS-compressed files whose contents and hashes older builds gave wrong | `ec4fbf1e` (feature `find-compressed-end`; refused without it). The contents are right from `9f449d0f` on |
 | `log_damage`: a `$LogFile` not read whole, first on the job and in `cdexp_flagged` | feature `logfile-damage-fields` (older builds say it in a note, `check-times` in its coverage only) |
