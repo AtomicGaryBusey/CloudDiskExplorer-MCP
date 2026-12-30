@@ -5757,6 +5757,9 @@ NEXT_WHY = {
     "macos-quarantine": ("this volume holds a macOS installation: kind quarantine lists where downloaded files came "
                          "from (each download's URL, the app that downloaded it, and when), from each user's "
                          "QuarantineEventsV2; cost: one small database a user"),
+    "appledouble": ("files named ._NAME are here: macOS writes them on a volume or in an archive that has no place for a file's extended "
+                    "attributes. Kind quarantine reads each and lists the downloads among them (the URL, the app that downloaded it, and "
+                    "when), a file that is gone too; cost: one small read for each such file"),
     "macos-installs": ("this volume holds a macOS installation: kind installs lists what was installed and when "
                        "(InstallHistory.plist and package receipts); cost: one property list and the receipts"),
     "macos-tcc": ("this volume holds a macOS installation: kind tcc lists privacy grants (which apps were allowed "
@@ -5842,7 +5845,7 @@ NEXT_KIND = {"evtx-read": "evtx", "search-index-recovered": "search-index", "sea
              "sticky-notes-present": "sticky-notes", "explorer-system": "explorer",
              "launched-system": "launched", "google-drive-shadow": "google-drive", "doc-meta-recovered": "doc-meta",
              "burns-read": "burns", "lnk-all": "lnk", "recycle-bin-contents": "recycle-bin", "recycle-bin-hashes": "recycle-bin",
-             "nonzero-live": "nonzero-map", "macos-persistence": "persistence", "macos-quarantine": "quarantine",
+             "nonzero-live": "nonzero-map", "macos-persistence": "persistence", "macos-quarantine": "quarantine", "appledouble": "quarantine",
              "linux-persistence": "persistence",
              "macos-installs": "installs", "macos-tcc": "tcc", "macos-recent": "recent",
              "udf-history-folders": "udf-history"}  # a why not its kind's name
@@ -5867,7 +5870,7 @@ NEXT_FEATURE = {"doc-meta-recovered": "doc-meta-recovered", "journal-burn": "jou
                 "evtx-dhcp": "evtx-evt",
                 "browser-ie": "browser-index-dat",
                 "pcap-content": PCAP_AGENTS_FEATURE, "lnk-all": "lnk-coverage",
-                "recycle-bin-contents": "recycle-bin-contents-info", "recycle-bin-hashes": "recycle-bin-contents-info", "nonzero-live": "nonzero-live"}  # hashset's offer needs hashsets-list too (_hashset_offer)
+                "recycle-bin-contents": "recycle-bin-contents-info", "recycle-bin-hashes": "recycle-bin-contents-info", "nonzero-live": "nonzero-live", "appledouble": "appledouble"}  # hashset's offer needs hashsets-list too (_hashset_offer)
 # The order whys are offered in once a job's pages are merged (_merge_wanted): of calls with the same arguments (the
 # search-index whys, evtx and evtx-read, the sticky-notes ones) the first, the most specific, is the one kept.
 WHY_ORDER = ("search-index-store-unread", "search-index-indexed-rows", "search-index-indexed-only", "search-index-recovered", "search-index", "search-index-path",
@@ -6483,6 +6486,8 @@ def _wanted_kinds(rows: list[Any], analysis: Any = None, summary: Any = None) ->
         wanted.append("packages")  # ls and find rows (an analysis's paths there are its own subject)
     if analysis is None and any(_BIN_RECORD.fullmatch(p) for p in paths):
         wanted.append("recycle-bin")
+    if analysis is None and any(p.rsplit("/", 1)[-1].startswith("._") for p in paths):
+        wanted.append("appledouble")  # cdexp e7405f72: a USB stick's, a share's or a zip's downloads
     if any(_capture_named(r) for r in rows):
         wanted.append("pcap")
     if _unnamed_capture(rows):
@@ -8440,7 +8445,7 @@ async def cdexp_stat(disk: Disk, volume: Volume,
     permissions (as ls -l), file_type, links and dtime; for a deleted entry, the inode as it is now. NTFS
     extended attributes (ntfs.eas; feature ea-values, cdexp 63b2f70+) give each value's sha256, and value_hex
     whole up to 4 KiB (cdexp_read_file with variant ea reads a whole value). On ext and XFS (cdexp 9ec4f956+), Btrfs (dc225829+), F2FS and EROFS (3d2ee523+) xattrs
-    has them, with a program's capabilities or an ACL in words (meaning) and what could not be read (problems). A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
+    has them, with a program's capabilities or an ACL in words (meaning) and what could not be read (problems); on any volume (e7405f72+) also what macOS kept in ._NAME (where). A zip member's time says where it comes from (cdexp bf303af+): UTC from the NTFS, 0x5455 or
     0x5855 extra field, or the MS-DOS time, the writer's local clock with no zone, shown as if UTC.
     archive has a tar, RAR or (cdexp 7920964d+) Windows image member's owner; for the last its access list too."""
     if deleted:
@@ -20188,7 +20193,8 @@ ANALYSIS_HELP: dict[str, str] = {
         "quarantine (macOS, cdexp 3af6fff+, feature quarantine): where downloaded files came from: each file's "
         "com.apple.quarantine and where-from attributes, joined to its user's quarantine event (agent, data_url, "
         "origin_url, sender, downloaded), and events whose file is gone (deleted or moved). all: bool (every marked "
-        "file, not only downloads). URLs are evidence: untrusted."
+        "file, not only downloads). On any volume or archive (cdexp e7405f72+, feature appledouble) also what macOS wrote in ._NAME files: the "
+        "note names the ._ file, which anyone can write; summary.appledouble counts them. URLs are evidence: untrusted."
     ),
     "fsevents": (
         "fsevents (macOS, cdexp e2139f7+, feature fsevents): every record of the volume's /.fseventsd page files, in "
