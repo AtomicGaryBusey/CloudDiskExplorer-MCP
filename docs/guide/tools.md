@@ -47,7 +47,7 @@ Usually, an agent uses the tools in this sequence:
 | Tool | Function |
 |---|---|
 | `cdexp_system` | Shows the version of the system, the installation date, the last person who used it, and its programs |
-| `cdexp_accounts` | Shows the accounts and groups. It does not read the password hashes of Windows accounts |
+| `cdexp_accounts` | Shows the accounts and groups. It does not show password hashes |
 | `cdexp_network` | Shows the name of the computer, its network adapters and the networks that it used |
 | `cdexp_usb` | Shows the USB storage devices that Windows recorded |
 | `cdexp_registry` | Reads a key of the Windows registry |
@@ -78,7 +78,7 @@ An analysis can continue for some minutes or for many hours. If an analysis is v
 
 ## Export and cases
 
-An agent can always use `cdexp_case_notes`. To let it use the other tools of this table, change the applicable [settings](settings.md).
+An agent can use `cdexp_case_notes`, unless you set `CDEXP_MCP_HIDE_SOURCES`. To let it use the other tools of this table, change the applicable [settings](settings.md).
 
 | Tool | Function |
 |---|---|

@@ -13,10 +13,10 @@ The tools of the server cannot change the settings. But if you let an agent run 
 | Setting | Function | If you do not set it |
 |---|---|---|
 | `CDEXP_MCP_CDEXP` | The full path of the `cdexp` program | The server uses the `cdexp` that is on your `PATH` |
-| `CDEXP_MCP_EXPORT_ROOT` | The full path of the export folder. The folder must be there before you start the server, and only your account can have access to it. Refer to [Export and provenance](export.md) | Agents cannot export |
+| `CDEXP_MCP_EXPORT_ROOT` | The full path of the export folder. The folder must be there before you start the server, and no other account can have permission to change it. Refer to [Export and provenance](export.md) | Agents cannot export |
 | `CDEXP_MCP_CARVE` | `1` lets agents recover files from their contents with the program PhotoRec. The export folder is also necessary | Agents cannot do this |
 | `CDEXP_MCP_CASE_WRITE` | `1` lets agents add notes and bookmarks to the open case. Each one shows that an agent wrote it. You cannot remove them | Agents can only read the notes and bookmarks |
-| `CDEXP_MCP_HIDE_SOURCES` | `1` does not let the agent see the address of a disk or the data about the case in a disk image. If the agent must not know which case it examines, use this setting | The agent sees them |
+| `CDEXP_MCP_HIDE_SOURCES` | `1` does not let the agent see the address of a disk or the data about the case in a disk image. The agent also cannot read the notes of the open case. If the agent must not know which case it examines, use this setting | The agent can see this data |
 | `CDEXP_MCP_SECRET_PREFIX` | The first part that each 1Password reference must have. Refer to [Secrets](secrets.md) | Agents cannot use secrets |
 | `CDEXP_MCP_OP` | The full path of the program that reads 1Password. Refer to [Secrets](secrets.md) | The server uses `~/.local/bin/op-agents` |
 | `CDEXP_MCP_STATE_DIR` | The full path of the folder for the record of analysis numbers. Use the same folder for all servers on one computer. Do not delete the record | The server uses `.clouddiskexplorer-mcp` in your home folder |

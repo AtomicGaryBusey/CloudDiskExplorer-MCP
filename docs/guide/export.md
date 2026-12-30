@@ -2,7 +2,7 @@
 
 An agent can export files only if you set an export folder. To do this, use the setting `CDEXP_MCP_EXPORT_ROOT`. Refer to [Settings](settings.md).
 
-The export folder must be there before you set it. Only your account can have access to it. The server does not use a folder that other accounts can change. If a cloud service makes copies of the folder, the server tells you.
+The export folder must be there before you set it. The server does not use a folder that other accounts can change. If a cloud service makes copies of the folder, the server tells you.
 
 **CAUTION: Do not open exported programs or documents on a computer that you use for other work. They are evidence, and they can contain software that causes damage.**
 
@@ -31,10 +31,11 @@ A log is a text file. Each line is one record in the JSON (JavaScript Object Not
 
 | Record | Contents |
 |---|---|
-| `export_request` | The request of the agent. The server writes it only in the second log, before `cdexp` starts. If no other record comes after it, the export stopped at its start |
-| `export` | The time, the purpose that the agent gave, the disk, the volume, the versions of the programs, the computer and the account |
-| `file` | The source of the file, its dimension in bytes, and its MD5, SHA-1 and SHA-256 hashes. For a file of the file system, the record also gives its times and attributes |
-| `end` | The result of the export, and the files that are missing from the export |
+| `export_request`, `carve_request` | The request of the agent. The server writes it only in the second log, before `cdexp` starts an export of files. If no other record comes after it, the export stopped at its start |
+| `export`, `carve` | The time, the purpose that the agent gave, the disk, the volume, the versions of the programs, the computer and the account |
+| `file`, `carved_file` | The source of the file, its dimension in bytes, and its MD5, SHA-1 and SHA-256 hashes. For a file of the file system, the record also gives its times and attributes |
+| `not_exported` | A file that is missing from the export, and the cause |
+| `end` | The result of the export |
 
 After an export, the server reads each file again and calculates its hashes again. The text `verified: true` shows that the dimension and the three hashes agree. If a log has no `end` record, the export did not complete.
 

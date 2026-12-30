@@ -44,6 +44,14 @@ def test_a_page_has_one_title_and_its_links_lead_somewhere(page):
     assert page.name == "README.md" or f"]({page.name})" in _text("README.md")
 
 
+def test_the_logs_records_are_in_the_guide():
+    source = (ROOT / "src" / "clouddiskexplorer_mcp" / "server.py").read_text(encoding="utf-8")
+    kinds = {k for k in re.findall(r'"record": "([a-z_]+)"', source) if k.split("_")[0] not in ("carve",)} | {"export_request", "carve_request", "carve"}
+    assert len(kinds) > 6
+    table = "\n".join(line for line in _text("export.md").splitlines() if line.startswith("| `"))
+    assert kinds <= set(re.findall(r"`([a-z_]+)`", table))
+
+
 def test_the_keys_fingerprint_is_the_release_keys():
     import base64
     import hashlib
