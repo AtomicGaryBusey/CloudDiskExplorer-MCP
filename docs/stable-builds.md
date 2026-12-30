@@ -99,7 +99,7 @@ New since 20261229b:
 | Windows 11 ARM64 (RTX) | 2 | 12,529 passed, 0 failed, 96 skipped (exit 0; one process; the same skips as the pair before) | 30:13 |
 | Linux ARM64 (ZGX) | 2 | (not run: its session is offline) | |
 
-cdexp's own whole runs (tools/ci.py) of ea84e00d: on this Mac 10,101 passed, 0 failed, with validation, sweep, docs, Pythons and installs passed (reported by its session). On Windows x64 (Azure VM): 10,137 passed, 0 failed, 149 skipped (reported by that machine's session). On Windows ARM64 it was still running when the pair was named.
+cdexp's own whole runs (tools/ci.py) of ea84e00d: on this Mac 10,101 passed, 0 failed, with validation, sweep, docs, Pythons and installs passed (reported by its session). On Windows x64 (Azure VM): 10,137 passed, 0 failed, 149 skipped (reported by that machine's session). On Windows ARM64: 10,141 passed, 0 failed, 137 skipped, sweep 968 of 968, 2 h 24; it was still running when the pair was named (reported by that machine's session).
 
 Known in it:
 
@@ -109,6 +109,8 @@ Known in it:
 Deployed on this Mac on 2026-12-29, 16:59 PST: both tags good, lock files unchanged; this session's old server was stopped before the checkouts changed; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing, 0 warnings).
 
 Deployed on Windows 11 x64 on 2026-12-29, 17:00:26 PST (2026-12-30, 01:00:26 UTC), as its session reports: both tags with the objects and commits given here; no lock changes; server_info gave the pair with both dirty false; doctor exit 0 (23 ok, 2 missing). An export through the new server gave the expected SHA-256, and 16 of 16 NTFS-compressed files their right hashes.
+
+Deployed on Windows 11 ARM64 on 2026-12-29, 17:43:41 PST, as its session reports, after cdexp's run above passed there: both tags good, their objects and commits as given here; server_info gave the pair with both dirty false; doctor 21 ok, 2 missing, 0 warnings, 3 not on this platform. An index was rebuilt (1,443 names) and an export gave the expected SHA-256; a job's new source_reads was there, with changed false. The fix for a changed image was not tried through the live server; its tests passed there.
 
 Rollback: 20261229b.
 
