@@ -36,10 +36,9 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
 
 ## Requirements
 
-- macOS or Linux. Windows is new (run on Windows 11 ARM64 and Windows 11 x64, 2026-12-02 and 03): the server
-  starts and its read-only tools work; secrets are not available. Export runs there by Windows' own folder handles
-  (since 2026-12-03; its tests pass on Windows 11 ARM64 and x64). On Windows, use cdexp `9e298b74` or
-  later: before it, a cdexp started with `--exit-on-stdin-eof` could hang on its first request.
+- macOS, Linux or Windows 11 (x64 or ARM64). [docs/stable-builds.md](docs/stable-builds.md) says what each named
+  build was tested on. On Windows and Linux, secrets are not available (see "For secrets only" below). On Windows, use
+  cdexp `9e298b74` or later: before it, a cdexp started with `--exit-on-stdin-eof` could hang on its first request.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its main at
   `ff679557` or later (on Windows `9e298b74` or later): the v0.1.0 release is too old. The "cdexp versions" table below says which feature needs
@@ -304,7 +303,7 @@ secrets in the vault. This needs macOS with someone logged in.
 ## cdexp versions
 
 The server reads `features` from cdexp's `/api/info` and says plainly when a tool needs a newer cdexp.
-It was last checked against cdexp `8302027`.
+[docs/stable-builds.md](docs/stable-builds.md) gives, for each named build, the cdexp commit it was tested with.
 
 | Feature | Needs cdexp |
 |---|---|
@@ -613,7 +612,7 @@ uv run pytest -q
 
 The tests start a real `cdexp gui` over cdexp's own test images, with `CDEXP_CONFIG` and `CDEXP_CACHE`
 in a temporary folder. Your saved disks are never touched. They look for cdexp at
-`~/AzureVhdExplorer/.venv/bin/cdexp` (the cdexp checkout on the maintainer's Mac). Elsewhere, point them at your
+`~/AzureVhdExplorer/.venv/bin/cdexp` (where the maintainer's Mac has its cdexp checkout). Elsewhere, point them at your
 cdexp checkout with `CDEXP_TEST_CDEXP_SRC` (its fixtures, test helpers and source) and `CDEXP_MCP_CDEXP` (its CLI),
 and the fixtures folder with `CDEXP_FIXTURES`. `tests/pin-cdexp.sh` makes a pinned checkout and prints both.
 
@@ -668,6 +667,13 @@ No image is copied into this repository; the evaluations read them from where th
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report a vulnerability privately, as [SECURITY.md](SECURITY.md) says.
+
+The project's records:
+
+- [docs/stable-builds.md](docs/stable-builds.md): the named builds, what each was tested on, and its known faults.
+- [docs/history.md](docs/history.md): every change, with its reasons, its tests and what was not done. It is long: search it.
+- [docs/swap-test.md](docs/swap-test.md): the test of the export folder against a second account on the same machine.
+- [CLAUDE.md](CLAUDE.md): the rules and decisions that the coding agents working on this repository follow.
 
 ## License
 
