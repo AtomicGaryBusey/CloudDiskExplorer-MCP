@@ -20,5 +20,5 @@ The tools of the server cannot change the settings. But if you let an agent run 
 | `CDEXP_MCP_SECRET_PREFIX` | The first part that each 1Password reference must have. Refer to [Secrets](secrets.md) | Agents cannot use secrets |
 | `CDEXP_MCP_OP` | The full path of the program that reads 1Password. Refer to [Secrets](secrets.md) | The server uses `~/.local/bin/op-agents` |
 | `CDEXP_MCP_STATE_DIR` | The full path of the folder for the record of analysis numbers. Use the same folder for all servers on one computer. Do not delete the record | The server uses `.clouddiskexplorer-mcp` in your home folder |
-| `CDEXP_ALLOW_SLEEP` | `1` lets the computer go to sleep automatically during a long task | macOS and Windows do not go to sleep automatically during a task of more than one minute |
+| `CDEXP_ALLOW_SLEEP` | `1` lets the computer go to sleep automatically during a long task. Only versions after `mcp-stable-20261230c` have this setting | macOS and Windows do not go to sleep automatically during a task of more than one minute |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | The folders where `cdexp` keeps its saved disks and keys, and its cache | `cdexp` uses its usual folders |

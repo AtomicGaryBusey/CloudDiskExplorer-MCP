@@ -29,7 +29,7 @@ An agent can do these tasks:
 - An agent can write files only in the export folder. If you do not set an export folder, the agent cannot export.
 - An agent cannot write in the record of a case. If you change a setting, it can add notes and bookmarks.
 
-If a task of the server continues for more than one minute, macOS and Windows do not go to sleep automatically during the task. You can still put the computer to sleep. To change this, refer to [Settings](settings.md).
+This paragraph is applicable only to versions after `mcp-stable-20261230c`. If a task of the server continues for more than one minute, macOS and Windows do not go to sleep automatically during the task. You can still put the computer to sleep. To change this, refer to [Settings](settings.md).
 
 `cdexp` writes its own files while an agent works. It keeps indexes and copies of the data that it read in its cache. It also keeps the results of the analyses. When `cdexp` stops correctly, it deletes these results.
 

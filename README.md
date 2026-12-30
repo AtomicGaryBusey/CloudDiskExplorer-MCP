@@ -94,7 +94,7 @@ saved disk, for `cdexp_open_inner`.
 | Variable | Meaning |
 |---|---|
 | `CDEXP_MCP_CDEXP` | Path of the `cdexp` executable (default: `cdexp` on `PATH`) |
-| `CDEXP_ALLOW_SLEEP` | `1` lets the computer go to idle sleep during long work. By default, macOS and Windows are kept from it while a call works for more than a minute |
+| `CDEXP_ALLOW_SLEEP` | `1` lets the computer go to idle sleep during long work. By default, macOS and Windows are kept from it while a call works for more than a minute. Newer than mcp-stable-20261230c: that build and the ones before it have neither |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | Passed through to cdexp: its saved disks and keys, and its caches and indexes |
 | `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_export_find` and `cdexp_carve` may write into. Unset (the default): export is off |
 | `CDEXP_MCP_STATE_DIR` | A folder, by absolute path, for the record of the job numbers given out (`job-numbers.sqlite`), so that no two servers give one job ID. Default: `.clouddiskexplorer-mcp` in the home folder. A folder that is not there is made, but not the ones above it. As with the export root, no other account may be able to change it. cdexp is not started where it cannot be written, or where it is damaged: it is never begun again by itself, as the numbers given out would not be known. Then name a new folder here for all servers. Do not delete the record, and give all servers the same folder |

@@ -61,6 +61,8 @@ line, and only that commit hides them.
    added to its record.
 6. **Using it.** A platform session deploys the newest `mcp-stable-*` tag, with the cdexp build its record names (a
    cdexp `stable-*` tag where there is one), as [deployment.md](deployment.md) says; an evaluation round pins both.
+7. **The guide.** docs/guide on main is published for readers who install the newest named build. A text on something no
+   named build has yet says "only versions after TAG"; when a build that has it is named, take those words out.
 
 ## The record of each named build
 
