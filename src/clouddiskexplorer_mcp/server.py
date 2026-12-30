@@ -3867,6 +3867,22 @@ async def _volume_start(disk: str, volume: str) -> int | None:
     return start if isinstance(start, int) else None
 
 
+START_POINTER_TIMEOUT = 10.0
+START_UNKNOWN_NOTE = ("where this volume starts on the disk could not be read just now, so volume_disk_offset is not given; the offsets here are "
+                      "the volume's, and are right. cdexp_disk_info gives the start")
+
+
+async def _start_pointer(disk: str, volume: str) -> dict[str, Any]:
+    """volume_disk_offset for a result that is there already (a read, a search, a started job): a disk that cannot be asked now, or
+    does not answer in time, loses this pointer, says so, and never the result (2026-12-30)."""
+    try:
+        async with asyncio.timeout(START_POINTER_TIMEOUT):
+            base = await _volume_start(disk, volume)
+    except (CdexpApiError, CdexpStartError, TimeoutError):
+        return {"volume_disk_offset_unknown": START_UNKNOWN_NOTE}
+    return {} if base is None else {"volume_disk_offset": base}
+
+
 # -- index and browsing -----------------------------------------------------------------------
 
 # confirm_cost tokens (search_bytes, run_analysis; cdexp_index_volume since backlog item 56, so defined here).
@@ -10321,9 +10337,7 @@ async def cdexp_read_bytes(
            "volume": data.get("volume"), "offset": start, "length": length,
            "read": len(raw), "size": data.get("size"), "nonzero": len(raw) - raw.count(0)}
     out.update(await _image_unread(disk, volume, [(start, len(raw))]) or {})  # backlog item 73
-    base = await _volume_start(disk, volume)
-    if base is not None:
-        out["volume_disk_offset"] = base
+    out.update(await _start_pointer(disk, volume))
     if encoding == "hexdump":
         return {**out, "encoding": "hexdump", "hexdump": _hexdump(raw, start)}
     return {**out, **_fit_bytes(out, raw, encoding, start, strings_min_length,
@@ -10362,9 +10376,7 @@ async def _fat_entries(disk: str, volume: str, offset: str, length: int, encodin
     if len(raw) % FAT_SLOT:
         out["partial_slot_bytes"] = len(raw) % FAT_SLOT  # cdexp decodes whole slots only
     out.update(await _image_unread(disk, volume, [(start, len(raw))]) or {})  # backlog item 73: unused slots there
-    base = await _volume_start(disk, volume)
-    if base is not None:
-        out["volume_disk_offset"] = base
+    out.update(await _start_pointer(disk, volume))
     shown = _fit(entries, PAGE_BUDGET - _size(out) - 600)
     if len(shown) == 1 and isinstance(shown[0], dict) and "oversized" in shown[0] and isinstance(entries[0], dict):
         # (_fit gives copies since the review of 21b8ec0, so its placeholder is told by its mark, not by identity)
@@ -10446,9 +10458,7 @@ async def _read_runs(disk: str, volume: str, spans: list[tuple[int, int]], encod
     out: dict[str, Any] = {"_untrusted": UNTRUSTED, "volume": volume or None, "runs_total": len(spans),
                            "length": total, "read": len(raw), "size": size, "nonzero": len(raw) - raw.count(0),
                            **_overlaps(spans), **(await _image_unread(disk, volume, spans) or {})}  # backlog item 73
-    base = await _volume_start(disk, volume)
-    if base is not None:
-        out["volume_disk_offset"] = base
+    out.update(await _start_pointer(disk, volume))
     listed = {"runs": _run_list(spans)}
     if encoding == "hexdump":
         encoded: dict[str, Any] = {"encoding": "hexdump", "hexdump": _hexdump(raw, 0)}  # 4 KiB: about 25 KB
@@ -13095,9 +13105,7 @@ async def cdexp_search_bytes(
         result["read_retries"] = cut["retries"]  # downloads cut off and read again from the first byte not received
     if stopped == "read_error" and re.fullmatch(r"[a-z_]{1,32}", str(cut["error"].code)):
         result["read_error"] = cut["error"].code  # cdexp's code only: its message can name the source
-    base = await _volume_start(disk, volume)
-    if base is not None:  # offsets here are the volume's; add this for the disk's (check-disk, disk-wide searches)
-        result["volume_disk_offset"] = base
+    result.update(await _start_pointer(disk, volume))  # offsets here are the volume's: for the disk's (check-disk, disk-wide searches)
     spent = time.monotonic() - began
     if (scanned >= PACE_MIN_BYTES and spent >= PACE_MIN_SECONDS and not watch.stalled
             and scanned - zeros >= PACE_NONZERO_MIN * scanned):  # this volume's pace, for the next estimate
@@ -23391,14 +23399,8 @@ async def cdexp_run_analysis(
                 and await _raw_container_or_none(disk) == "e01"):
             started = {**started, "container_note": CONTAINER_NOTE}
     if kind in RECOVERED_ASSUMPTIONS and isinstance(started, dict) and volume:
-        # The job is started: a disk that cannot be read now, or not in time, loses this pointer and never the job's ID (2026-12-30).
-        try:
-            async with asyncio.timeout(STALL_POLL_TIMEOUT):
-                base = await _volume_start(disk, volume)
-        except (CdexpApiError, CdexpStartError, TimeoutError):
-            base = None
-        if base is not None:  # data_offset and data_runs are volume offsets: pass the volume to the range tools
-            started = {**started, "volume_disk_offset": base}
+        # data_offset and data_runs are volume offsets: pass the volume to the range tools
+        started = {**started, **await _start_pointer(disk, volume)}
     formats = await _formats(kind)
     if kind == "journal" and options.get("summary"):
         formats = ["txt", "json"]
