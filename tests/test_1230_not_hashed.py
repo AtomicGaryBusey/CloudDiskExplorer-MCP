@@ -1,0 +1,50 @@
+"""hashset counts the files it could not read among those in no set. "No match" was read as an answer for them."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+
+import pytest
+from conftest import CDEXP
+from test_1230_contents_not_known import damaged  # noqa: F401
+
+import clouddiskexplorer_mcp.server as srv
+
+READ = "{} file(s) not read, so not hashed and looked up in no set, though counted among those in no set: /a"
+CUT = "{} file(s) not hashed, so in no set: cut short, not the whole file, as their archive ends inside them: /b"
+SECTORS = "{} file(s) not hashed, so in no set: they lie partly on sectors the image's acquisition could not read: /c"
+
+
+@pytest.mark.parametrize("notes, said", [
+    ([READ.format(7)], {"not_read": 7}), ([CUT.format(2)], {"cut_short": 2}), ([SECTORS.format(3)], {"unread_sectors": 3}),
+    ([READ.format(1), None, CUT.format(2), SECTORS.format(3)], {"not_read": 1, "cut_short": 2, "unread_sectors": 3}),
+    ([READ.format(0)], {}), (["/x: " + READ.format(7)], {}), (["27 file(s), 27 hashed"], {}), ("7 file(s)", {}), (7, {}), (None, {})])
+def test_the_counts_come_from_cdexps_own_words(notes, said):
+    assert srv._hashset_not_hashed({"notes": notes}) == said and srv._hashset_not_hashed(None) == {}
+    assert srv._unread_note("hashset", {"notes": notes}) == ({"not_hashed": said, "not_hashed_note": srv.HASHSET_NOT_HASHED_NOTE} if said else {})
+    assert srv._unread_note("check-image", {"notes": notes}) == {}
+
+
+@pytest.fixture
+def zeros(cdexp_env, tmp_path):
+    """The hashes of files of zeros, as a known-bad set: a read that gave zeros would match it."""
+    (tmp_path / "z.txt").write_text("".join(f"{hashlib.sha256(bytes(n)).hexdigest()}  zeros{n}\n" for n in (50000, 60000)))
+    subprocess.run([str(CDEXP), "hashsets", "add", "zeros", str(tmp_path / "z.txt"), "--known-bad"], env=cdexp_env, check=True, capture_output=True)
+    yield "zeros"
+    subprocess.run([str(CDEXP), "hashsets", "remove", "zeros"], env=cdexp_env, check=True, capture_output=True)
+
+
+async def test_a_real_job_says_it_first_and_flags_it(call, damaged, zeros):  # noqa: F811
+    where, paths = damaged
+    out = await call("cdexp_run_analysis", kind="hashset", options={"sets": [zeros], "under": "/"}, wait_seconds=60, **where)
+    assert list(out).index("not_hashed") < list(out).index("options_read_as")  # a finding leads
+    job = out["job"]["id"]
+    assert {r["path"] for r in out["job"]["rows_here"]} == {"/lower/hole.bin"}  # a real hole, and none of the refused ones
+    count = out["not_hashed"]["not_read"]
+    assert count >= len(paths) and out["not_hashed_note"] == srv.HASHSET_NOT_HASHED_NOTE
+    for again in (await call("cdexp_job_status", job_id=job), await call("cdexp_job_results", job_id=job)):
+        assert again["not_hashed"] == {"not_read": count}
+    flagged = await call("cdexp_flagged")
+    flags = [f for item in flagged["flagged"] if item["job_id"] == job for f in item.get("flags", [item])]
+    assert any({"flag": "files_not_hashed", "not_read": count}.items() <= f.items() for f in flags) and any(f["flag"] == "known_bad" for f in flags)

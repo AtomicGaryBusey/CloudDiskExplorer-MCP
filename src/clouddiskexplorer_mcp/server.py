@@ -6069,6 +6069,29 @@ def _disk_not_read(summary: Any) -> dict[str, Any]:
     if summary.get("incomplete"):
         out["incomplete"] = True
     return out
+
+
+# 2026-12-30: hashset counts the files it did not read among those in no set, and says so only at the end of its notes. Its counts here come
+# from the start of each note, before any path.
+HASHSET_NOT_HASHED_NOTE = ("not_hashed: files that hashset did not hash, so it compared them with no set. No match is no answer for these files, and the "
+                           "summary's unmatched can count them. not_read: the read failed or cdexp refused it (their contents may not be "
+                           "on this disk). cut_short: their archive ends inside them. unread_sectors: they lie partly on sectors that the "
+                           "image's acquisition could not read. The summary's notes name some of them; cdexp_hash_files gives the reason for "
+                           "each. Say so in a report that rests on this")
+HASHSET_NOT_HASHED_TOP = ("not_hashed", "not_hashed_note")
+_HASHSET_NOT_HASHED = {
+    "not_read": re.compile(r"([0-9]{1,15}) file\(s\) not read, so not hashed and looked up in no set, "),
+    "cut_short": re.compile(r"([0-9]{1,15}) file\(s\) not hashed, so in no set: cut short, "),
+    "unread_sectors": re.compile(r"([0-9]{1,15}) file\(s\) not hashed, so in no set: they lie partly on sectors ")}
+
+
+def _hashset_not_hashed(summary: Any) -> dict[str, int]:
+    """{not_read, cut_short, unread_sectors} of a finished hashset's notes, those above 0; {} for none."""
+    notes = summary.get("notes") if isinstance(summary, dict) else None
+    notes = [n for n in notes if isinstance(n, str)] if isinstance(notes, list) else []
+    return {key: int(m[1]) for key, said in _HASHSET_NOT_HASHED.items() for n in notes if (m := said.match(n)) and int(m[1])}
+
+
 # Backlog item 65 (cdexp f84b8b8, feature udf-history-unread-bytes): a udf-history row's unread_bytes counts the bytes of
 # its runs in sectors the disk image says its acquisition could not read (EWF's error2, AFF, AFF4). The image holds
 # zeros there, so such a row's contents and sha256 are of those zeros, whatever runs_complete says: never the file's.
@@ -6296,6 +6319,8 @@ def _unread_other(analysis: Any, summary: Any, job: Any = None, forte_read: bool
         return {"videos_not_read": summary["videos_not_read"], "videos_not_read_note": VIDEOS_NOT_READ_NOTE}
     if analysis == "check-disk" and (unread := _disk_not_read(summary)):
         return {"disk_not_read": unread, "disk_not_read_note": DISK_NOT_READ_NOTE}
+    if analysis == "hashset" and (missed := _hashset_not_hashed(summary)):
+        return {"not_hashed": missed, "not_hashed_note": HASHSET_NOT_HASHED_NOTE}
     if _count(_summary_unread(analysis, summary)):
         return {"unread_bytes_rows": summary["rows_with_unread_bytes"], "unread_bytes_note": UNREAD_BYTES_NOTE}
     return {}
@@ -23509,7 +23534,7 @@ async def cdexp_run_analysis(
         job = _shown(await _finished(job))
         top = {k: job[k] for k in CONCURRENT_TOP + PARTIAL_TOP + SOURCE_CHANGED_TOP + READ_FAILURES_TOP + PATHS_MISSING_TOP + IMAGE_VERIFIED_TOP
                + MAIL_ROWS_LOST_TOP + MAIL_KINDS_TOP + CLOCK_WINDOWS_TOP + DIFF_RERUN_TOP + STORES_TOP
-               + CLIENTS_TOP + VIDEOS_TOP + DISK_NOT_READ_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
+               + CLIENTS_TOP + VIDEOS_TOP + DISK_NOT_READ_TOP + HASHSET_NOT_HASHED_TOP + UNREAD_BYTES_TOP + STICKY_TOP + BURN_TOP + ROW_COUNTS_TOP + ZIPSCAN_TOP
                if isinstance(job, dict) and k in job}  # round 32, item 2; round 36
         if top and isinstance(job, dict):  # round r1217, item 1: once, at the top, never again inside the job
             job = {k: v for k, v in job.items() if k not in top}
@@ -23620,7 +23645,7 @@ async def cdexp_run_analysis(
         # had come after options_read_as).
         head = {k: started[k] for k in ("_untrusted", *CONCURRENT_TOP, *PARTIAL_TOP, *SOURCE_CHANGED_TOP, *READ_FAILURES_TOP,
                                         *PATHS_MISSING_TOP, *IMAGE_VERIFIED_TOP, *MAIL_ROWS_LOST_TOP, *MAIL_KINDS_TOP, *CLOCK_WINDOWS_TOP, *DIFF_RERUN_TOP,
-                                        *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *DISK_NOT_READ_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
+                                        *STORES_TOP, *CLIENTS_TOP, *VIDEOS_TOP, *DISK_NOT_READ_TOP, *HASHSET_NOT_HASHED_TOP, *UNREAD_BYTES_TOP, *STICKY_TOP,
                                         *BURN_TOP, *ROW_COUNTS_TOP, *ZIPSCAN_TOP) if k in started}
         started = {**head, "options_read_as": read_as, "options_read_as_note": OPTIONS_READ_AS_NOTE, **started}
     if left_aside and isinstance(started, dict):
@@ -29045,6 +29070,7 @@ FLAG_NOTES = {
     "clients_not_read": CLIENTS_NOT_READ_NOTE,
     "videos_not_read": VIDEOS_NOT_READ_NOTE,
     "disk_not_read": DISK_NOT_READ_NOTE,
+    "files_not_hashed": HASHSET_NOT_HASHED_NOTE,
     "unread_bytes_rows": UNREAD_BYTES_NOTE,  # backlog item 65
     "chunks_not_decoded": DECODE_NOTE,  # round r1112, item 6
     "event_records_lost": EVTX_LOST_NOTE,
@@ -29140,6 +29166,8 @@ def _flags_of(out: dict[str, Any], summary: Any) -> list[dict[str, Any]]:
         flags.append({"flag": "videos_not_read", "count": out["videos_not_read"]})
     if isinstance(out.get("disk_not_read"), dict):
         flags.append({"flag": "disk_not_read", **out["disk_not_read"]})
+    if isinstance(out.get("not_hashed"), dict):
+        flags.append({"flag": "files_not_hashed", **out["not_hashed"]})
     if _count(out.get("unread_bytes_rows")):  # backlog item 65 (cdexp f84b8b8)
         flags.append({"flag": "unread_bytes_rows", "count": out["unread_bytes_rows"]})
     elif _count(out.get("unread_bytes_rows_at_least")):  # backlog item 73: counted over the rows read
