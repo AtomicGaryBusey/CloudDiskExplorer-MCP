@@ -18179,6 +18179,12 @@ async def _triage(disk: str, volume: str) -> dict[str, Any]:
                 if captures and TRIAGE_PCAP not in suggestions and await _volume_has(disk, volume, "pcap-file"):
                     suggestions.append(TRIAGE_PCAP)
                 named += captures
+        if "appledouble" in (await _features() or []):  # its call, from _wanted_kinds: one ._ file is enough for that
+            found_rows, _ = await client.get(*segments, params={"pattern": "._*", "limit": 20})
+            doubles = [r for r in found_rows if isinstance(r, dict) and r.get("kind") == "file" and not r.get("deleted")]
+            if doubles:
+                suggestions.append(TRIAGE_APPLEDOUBLE)
+                named += doubles[:1]
     except (CdexpApiError, CdexpStartError):
         pass
     # Round 33, item 3: sticky-notes was offered six times in one run and never run; triage is always read. Where the
@@ -18322,6 +18328,7 @@ async def _sticky_present(disk: str, volume: str) -> dict[str, str]:
     return {}
 
 
+TRIAGE_APPLEDOUBLE = ("quarantine (where the files that a Mac wrote here were downloaded from, as its ._ files keep it)")
 TRIAGE_GDRIVE = ("google-drive (Google Drive's desktop client before Drive for desktop: its sync log's events and its "
                  "databases' rows, uploads, downloads, shares and deletions, live and deleted)")
 

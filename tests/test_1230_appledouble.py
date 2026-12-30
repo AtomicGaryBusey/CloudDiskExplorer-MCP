@@ -30,17 +30,18 @@ def _double(attributes):
 
 
 @pytest.fixture
-async def archive(call, cdexp_env, tmp_path):
+async def archive(call, cdexp_env, tmp_path, request):
+    name = f"mac-{request.node.name[5:30]}"  # its own: a disk whose quarantine has run gets no offer of it
     if "appledouble" not in (await srv._features() or []):
         pytest.skip("this cdexp does not read them")
     with zipfile.ZipFile(tmp_path / "mac.zip", "w") as z:
-        for name, data in (("docs/a.pdf", b"%PDF-"), ("docs/plain.txt", b"1"), ("__MACOSX/docs/._a.pdf", _double(HELD)),
-                           ("__MACOSX/docs/._gone.pdf", _double(HELD))):
-            z.writestr(name, data)
-    subprocess.run([str(CDEXP), "add", "maczip", str(tmp_path / "mac.zip")], env=cdexp_env, check=True, capture_output=True)
-    volume = (await call("cdexp_disk_info", disk="maczip"))["volumes"][0]["label"]
-    await call("cdexp_index_volume", disk="maczip", volume=volume, wait_seconds=60)
-    return {"disk": "maczip", "volume": volume}
+        for member, data in (("docs/a.pdf", b"%PDF-"), ("docs/plain.txt", b"1"), ("__MACOSX/docs/._a.pdf", _double(HELD)),
+                             ("__MACOSX/docs/._gone.pdf", _double(HELD))):
+            z.writestr(member, data)
+    subprocess.run([str(CDEXP), "add", name, str(tmp_path / "mac.zip")], env=cdexp_env, check=True, capture_output=True)
+    volume = (await call("cdexp_disk_info", disk=name))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk=name, volume=volume, wait_seconds=60)
+    return {"disk": name, "volume": volume}
 
 
 def _offered(out):
@@ -58,6 +59,34 @@ async def test_the_downloads_are_offered_and_listed(call, archive):
     assert set(rows) == {"/docs/a.pdf", "/docs/gone.pdf"} and page["summary"]["appledouble"] == 2
     assert rows["/docs/a.pdf"]["where_froms"] == "https://files.example/a.pdf" and rows["/docs/a.pdf"]["agent"] == "Safari"
     assert "not there" in rows["/docs/gone.pdf"]["note"]
+
+
+async def test_the_first_look_offers_them(call, archive, monkeypatch):
+    out = await call("cdexp_triage", **archive)
+    assert len(_offered(out)) == 1 and srv.TRIAGE_APPLEDOUBLE in out["suggested_analyses"]
+    get = srv.client.get
+
+    async def none_to_read(*segments, **more):
+        body, headers = await get(*segments, **more)
+        if (more.get("params") or {}).get("pattern") == "._*":
+            body = [{**row, **other} for row in body for other in ({"deleted": True}, {"kind": "dir"})]
+        return body, headers
+
+    monkeypatch.setattr(srv.client, "get", none_to_read)  # quarantine reads live files alone
+    out = await call("cdexp_triage", **archive)
+    assert not _offered(out) and srv.TRIAGE_APPLEDOUBLE not in out["suggested_analyses"]
+
+
+async def test_the_first_look_with_an_older_cdexp_or_no_such_file(call, archive, indexed_ntfs, monkeypatch):
+    assert srv.TRIAGE_APPLEDOUBLE not in (await call("cdexp_triage", disk=indexed_ntfs, volume="0"))["suggested_analyses"]
+    features = [f for f in await srv._features() if f != "appledouble"]
+
+    async def older():
+        return features
+
+    monkeypatch.setattr(srv, "_features", older)
+    out = await call("cdexp_triage", **archive)
+    assert not _offered(out) and srv.TRIAGE_APPLEDOUBLE not in out["suggested_analyses"]
 
 
 async def test_stat_gives_what_the_other_file_holds(call, archive):

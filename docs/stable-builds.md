@@ -121,6 +121,8 @@ stopped first; neither half's lock changed; mcp `uv sync --frozen`, cdexp `pip i
 doctor exit 0 (23 ok, 2 missing, 0 warnings); server_info cdexp 0.1.1+gd245bfc0 and mcp_server mcp-stable-20261230d, bd0a26c, not dirty.
 Windows 11 x64, 2026-12-30, 17:48 UTC (reported by its session): both tags good; server_info the same two commits, not dirty; one export with
 the expected SHA-256.
+Linux ARM64, 2026-12-30, about 10:05 PST (reported by its session): both tags good; doctor 25 ok, 0 missing; server_info the same two commits,
+not dirty (read through a server that its check script started); an export with 2 of 2 files verified.
 
 ### mcp-stable-20261230c: 45304d0 (named 2026-12-30, 06:17 PST, tag object 1dfa563d1edca6709e97665b1322c898fd370617)
 
