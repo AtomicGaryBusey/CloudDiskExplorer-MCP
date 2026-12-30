@@ -81,6 +81,38 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261230b: 16c1b39 (named 2026-12-30, 02:50 PST, tag object d96a8a7aaee4fe21641b929974cc45e066f81881)
+
+cdexp: `stable-20261230b` (efc75048, tag object 643780eef9758532b4e7595d07ba4093d16ea2ef).
+
+New since 20261230:
+
+- **xfs-deleted gives no `blocks_sha256` where another deleted file names some of the blocks too (cdexp 72d22a68)**, and reiserfs-deleted no sha256 where the comparison ran out. The job counts these rows (`blocks_unsure_rows`) and a page marks them.
+- **An xfs-deleted hash of extents that the log does not confirm is marked** (`extents_unlogged_rows`, `extents_unlogged_shown`): a match shows that those bytes are there, not that they were that deleted file's.
+- A search match, or an owner, placed in an f2fs-deleted or reiserfs-deleted file says where that file's blocks were used again (`live_overlap`, `reused`).
+- An XFS volume's @replayed view finishes the block map updates that the log had begun, as Linux does (cdexp aafc9148).
+- On XFS, an entry is what its inode says it is, where the folder that names it says another kind (cdexp efc75048), as on ext since 20261229c. On a volume that was cut off, some folders had been listed as files without what is in them, and links without a target.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,587 passed, 0 failed, 88 skipped (exit 0; one process) | 23:57 |
+| Windows 11 x64 | 1 | 12,550 passed, 0 failed, 125 skipped (exit 0; one process; the same skips as the pair before) | 27:23 |
+| Windows 11 ARM64 (RTX) | 2 | 12,579 passed, 0 failed, 96 skipped (exit 0; one process, with another program busy on the machine) | 47:10 |
+| Linux ARM64 (ZGX) | 2 | 12,579 passed, 0 failed, 96 skipped (exit 0; the same total as on the Mac) | 21:11 |
+
+cdexp's own whole runs (tools/ci.py) of efc75048: on this Mac 10,147 passed, 0 failed, the RAR files apart, 32 passed, sweep 978 of 978, with every other part passed; on Linux ARM64 10,199 passed (reported by its session). On Windows x64 (Azure VM): 10,182 passed, 0 failed, 150 skipped, 132.7 min. Not run on Windows ARM64.
+
+Known in it:
+
+- An xfs-deleted hash can still be of another file's data where the log no longer holds the file's list of extents: 57 of 425 on volumes made to show it, every one in a row that is marked.
+- A file that got blocks and lost them within one journal transaction leaves no trace on an ext volume, so "recoverable" is still no proof.
+- Where the disk stops answering just after a deleted-file recovery job has started (fat-orphans, udf-history, f2fs-deleted, reiserfs-deleted, mft-search), cdexp_run_analysis can end in an error though the job runs: cdexp_list_jobs has it. Fixed after this pair (3976746); in the pairs since mcp-stable-20261204 too.
+- Where the disk stops answering just as a cdexp_search_bytes or cdexp_read_bytes on a volume ends, the call can end in an error and its matches or bytes are lost: run it again. Nothing wrong is given. Fixed after this pair (8f15c56); in the pairs since mcp-stable-20261204 too.
+
+Rollback: 20261230, which has the xfs-deleted fault that this pair corrects.
+
+Deployed on this Mac on 2026-12-30, 02:51 PST (10:51 UTC): both tags verified, with the objects and commits given here; no lock changes; cdexp doctor exit 0; cdexp_server_info gave the pair with both dirty false, and cdexp_list_disks answered.
+
 ### mcp-stable-20261230: f851672 (named 2026-12-29, tag object 208595bcd0ec3c503659a91919d970a005156a02)
 
 cdexp: `stable-20261230` (f9bb54f9, tag object 6caf64613e80f6482ee28cf412b40d06e07e2eb6).
