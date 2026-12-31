@@ -84,6 +84,48 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261230e: a97ff36 (named 2026-12-30, 22:52 PST, tag object 327428f5819749dd01717a8038ee3041c83e8f0a)
+
+cdexp: `stable-20261230e` (c7bcbe9c, tag object b994a6fb75a8331c2b3e3e07c1924f7bd07c0a7e): the commit for cdexp 0.1.1, in place of 20261230d, which was withdrawn before a release.
+
+New since 20261230d:
+
+- **On EROFS too, a file that overlayfs marks as metadata only is refused (cdexp a6e7adb2);** it read as zeros. So is a file with no block whose attributes are damaged, on each file system: whether its contents are elsewhere is not known.
+- **A folder that macOS keeps for iCloud or another cloud service, and has not fetched, is said to be that:** `not_here_dirs` of an index job, `dataless` in cdexp_ls, and notes that its files are not on this disk. It was listed as empty or in part, with no word.
+- **`event_records_lost` no longer counts event logs that were only cleared once (cdexp d8639b4f).** Builds with cdexp de0861cd to d245bfc0 say of such a healthy log that thousands of its records are lost: do not use that flag's counts from them.
+- **Two silent faults with compressed EROFS images are corrected.** In images made with `mkfs.erofs -E fragments` or `all-fragments`, the end of a file could be wrong (cdexp f7f5b0f7). A file whose map header contradicts itself is now refused, as Linux refuses it; it gave bytes, mostly zeros (cdexp 51842676; `mkfs.erofs` 1.7.1 writes such files with blocks of 1 KiB). Each older build has both, with no error or note and the right size: read, hash or export the files of such images again.
+- A connection to `cdexp gui` that times out is tried once more, the error says what is known, and each such timeout is logged.
+- A hashset job says first how many files it did not hash (`not_hashed`), and cdexp_flagged names it.
+- cdexp_system: `product_name_note` where the registry says "Windows 10" and the build is Windows 11's.
+- A Mac's files: their flags (`mac_flags`; cdexp_find `with_` `mac-hidden` and `mac-dataless`), whose a file is, what macOS keeps in `._` files (`xattrs` in cdexp_stat, rows of `quarantine`, and cdexp_triage's offer of it), and the escaped form of where a link leads.
+- cdexp_export says first which copies match a known-bad hash set, and how much of the volume was compared with one.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,862 passed, 0 failed, 105 skipped (one process) | 24:45 |
+| Windows 11 x64 | 1 | 12,824 passed, 0 failed, 143 skipped | 29:40 |
+| Windows 11 ARM64 (RTX) | 2 | 12,853 passed, 0 failed, 114 skipped | time not reported |
+| Linux ARM64 (ZGX) | 2 | 12,852 passed, 0 failed, 115 skipped | 22:14 |
+| Linux x64 (an Azure VM) | 2 | 12,852 passed, 0 failed, 115 skipped | 24:29 |
+
+cdexp's own whole runs (tools/ci.py), reported by its sessions: c7bcbe9c passed on all five systems (macOS 10,259 passed, Linux ARM64 10,304, 0 failed).
+
+By Linux ARM64 through the server with bc6eb266: the once-wrong EROFS file hashes and exports to Linux's own SHA-256.
+
+Compared with Windows itself (the Windows x64 session, a test Windows 11 with made-up accounts, 2026-12-30): 44 of 45 account and system facts the same (the other is the product name, above); 23,413 event records in four logs, none missing or extra. Through server 36adfd46 with cdexp 0b64dd8f, whose event log code is this pair's, the four logs raise no flag, and copies with a record, a chunk or the end destroyed each raise the right one. On the real SOFTWARE and SYSTEM hives of a Windows 11 (build 26200), cdexp_system gave the product name note.
+
+Known in it:
+
+- In one whole run of an earlier commit (169efe3e) on the Windows ARM64 laptop, calls could not connect to `cdexp gui` within 10 s, in two groups. **The cause is not known** and the failure was not seen again. A later whole run there had 14,954 ports in TIME_WAIT of about 15,124 usable (the server opens a connection for each request); whether that is the cause is not shown.
+- A file that is refused for its damaged attributes says so when it is read, hashed, searched or exported; cdexp_stat and lists do not say it.
+- An xfs-deleted hash can still be of another file's data where the log no longer holds the file's list of extents; every such row on the volumes made to show it is marked.
+- A file that got blocks and lost them within one journal transaction leaves no trace on an ext volume, so "recoverable" is still no proof.
+- A file or folder that iCloud itself has emptied was not at hand: the tests set the mark by hand.
+
+Rollback: 20261230d, without its `event_records_lost` counts.
+
+Deployed: this Mac, 2026-12-30.
+
 ### mcp-stable-20261230d: bd0a26c (named 2026-12-30, 09:45 PST, tag object c0c917f0c149c43c6e06be143c8f9009ac3e0cfa)
 
 cdexp: `stable-20261230d` (d245bfc0, tag object c23206277518978522376233e22f0b8580cdd151): the commit for cdexp 0.1.1. Under cdexp/ it is 20261230c's 23f72dce with three wrong answers corrected.
