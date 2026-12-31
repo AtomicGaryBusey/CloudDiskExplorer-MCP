@@ -430,6 +430,7 @@ MEMORY = sorted(name for name, value in vars(srv).items()
 def _per_test_memory(monkeypatch):
     """What the server remembers per job or volume (round 26: burn_note whole once per job; the volume checks behind
     next_calls) starts empty in each test, since tests reuse job IDs and mocked volumes."""
+    srv.client.ask_info_again()  # its held GET info: a mocked request's answer is not the next test's
     # Every such container of the server's, those named below and those added since: which file ran first decided some
     # tests while _runs, _job_options and others were kept (a mocked job "1-9" and a real one).
     for name in MEMORY:

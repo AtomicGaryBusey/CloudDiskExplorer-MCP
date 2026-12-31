@@ -2578,6 +2578,7 @@ async def cdexp_server_info() -> dict[str, Any]:
     without each. build (cdexp info-build): the exact version and whether the build had uncommitted changes
     (dirty). case_open (cdexp case-status): whether a case is open, so that what is read here is recorded in its
     examination record. mcp_server: this MCP server's own version, commit, mcp-stable-* tag and dirty."""
+    client.ask_info_again()
     data, _ = await client.get("info")
     out = {k: data.get(k) for k in ("version", "find_limit", "ls_limit")}
     # Backlog item 65 (cdexp 452ecab, feature info-commit): the commit cdexp runs from, 40 hex digits, or null for an

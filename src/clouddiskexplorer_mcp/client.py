@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import copy
 import importlib.util
 import logging
 import sys
@@ -121,6 +122,10 @@ class CdexpClient:
         # ("data") once it came, so the watch can tell what the request did (GET disks/{disk}'s layout_skipped).
         self.watch: Callable[[str, tuple[str, ...], dict[str, Any] | None],
                              AsyncContextManager[dict[str, Any] | None]] | None = None
+        # GET info's answer and the generation that gave it: what cdexp offers cannot change while its process runs, and
+        # nearly every tool asks. Each question was a connection, which Windows holds for two minutes after it closed,
+        # of about 15,000 (2026-12-31).
+        self._info: tuple[int, Any, httpx.Headers] | None = None
 
     def _watching(self, method: str, segments: tuple[str, ...],
                   params: dict[str, Any] | None = None) -> AsyncContextManager[Any]:
@@ -189,7 +194,23 @@ class CdexpClient:
             raise CdexpApiError(response.status_code, "bad_response", "cdexp gui answered with something other "
                                 "than JSON") from None
 
+    def ask_info_again(self) -> None:
+        """Before a caller that shows what can change while cdexp runs (the optional readers, the build's files)."""
+        self._info = None
+
     async def get(self, *segments: str, params: dict[str, Any] | None = None) -> tuple[Any, httpx.Headers]:
+        if segments != ("info",) or params:
+            return await self._get(segments, params)
+        if self._info is None or self._info[0] != await self.generation():
+            data, headers = await self._get(segments, params)
+            if not isinstance(data, dict) or not isinstance(data.get("features"), list):
+                return data, headers
+            self._info = answered_by.get(), data, headers  # the one that answered: another can have started meanwhile
+        generation, data, headers = self._info
+        answered_by.set(generation)
+        return copy.deepcopy(data), headers
+
+    async def _get(self, segments: tuple[str, ...], params: dict[str, Any] | None) -> tuple[Any, httpx.Headers]:
         async with self._watching("GET", segments, params) as seen:
             data, headers = await self.request("GET", *segments, params=params)
             if isinstance(seen, dict):

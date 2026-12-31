@@ -114,7 +114,7 @@ Known in it:
 
 Rollback: 20261230e, without its fixes above.
 
-Deployed: this Mac, 2026-12-31.
+Deployed: this Mac, Windows 11 ARM64 (RTX) and Windows 11 x64, 2026-12-31.
 
 ### mcp-stable-20261230e: a97ff36 (named 2026-12-30, 22:52 PST, tag object 327428f5819749dd01717a8038ee3041c83e8f0a)
 
