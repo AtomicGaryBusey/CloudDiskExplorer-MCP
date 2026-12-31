@@ -48,6 +48,12 @@ def test_messages_of_two_stores_are_named_with_their_stores_numbers():
     assert out["read_bodies"]["arguments"]["options"] == {"message": ["0#@12", "1#@40"]}
 
 
+@pytest.mark.parametrize("name, note", [("a letter.eml", srv.BODIES_BY_NAME_NOTE), (NAME, srv.BODIES_BY_NAME_NOTE),
+                                        (None, srv.BODIES_CALL_WHOLE_NOTE), ("", srv.BODIES_CALL_WHOLE_NOTE)])
+async def test_a_file_with_no_number_gets_the_note_in_any_folder(call, monkeypatch, name, note):
+    assert (await _page(call, monkeypatch, [_row(A, None, name)]))["read_bodies_note"] == note
+
+
 @pytest.mark.parametrize("rows, left", [([_row(A, "@12"), _row(A, None), _row(A, None, None)], 2), ([_row(A, "@12"), _row(A, None, 7)], None)])
 async def test_rows_that_the_call_cannot_name_are_counted(call, monkeypatch, rows, left):
     out = await _page(call, monkeypatch, rows)

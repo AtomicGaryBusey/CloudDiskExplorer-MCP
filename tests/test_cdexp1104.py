@@ -127,7 +127,8 @@ def test_the_mail_clients_are_cdexps_fixed_names():
     tree = __import__("conftest").cdexp_ops_tree()
     value = next(node.value for node in tree.body if isinstance(node, ast.Assign)
                  and any(getattr(t, "id", None) == "UNREAD_MAIL" for t in node.targets))
-    assert tuple(what for what, _ in ast.literal_eval(value)) == srv.MAIL_CLIENTS
+    theirs = [what for what, _ in ast.literal_eval(value)]  # fewer as cdexp learns to read them: an older one still gives the others
+    assert theirs and set(theirs) <= set(srv.MAIL_CLIENTS)
 
 
 CLIENTS = {srv.MAIL_CLIENTS[0]: 3, srv.MAIL_CLIENTS[3]: 2, EVIDENCE + " (.x)": 4, srv.MAIL_CLIENTS[1]: 0,

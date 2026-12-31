@@ -25680,7 +25680,7 @@ def _bodies_call(run: tuple, rows: list[Any], unused: bool = False, store_form: 
     if not ids:
         if options.get("bodies") is True:  # run with bodies already: recovered messages with no text, the same again
             return {}
-        if any(isinstance(r, dict) and "file_ref" in r and "/" in str(r.get("identifier")) for r in rows):  # a Maildir's
+        if any(isinstance(r, dict) and "file_ref" in r and r.get("identifier") not in (None, "") for r in rows):  # a file's name
             return {"read_bodies_note": BODIES_BY_NAME_NOTE}
         return {"read_bodies": {"tool": "cdexp_run_analysis", "arguments": {
                     "disk": disk, "volume": volume, "kind": "mail", "options": {**options, "bodies": True}}},
