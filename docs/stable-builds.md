@@ -100,8 +100,9 @@ New since 20261230e:
 | macOS | 1 | 12,914 passed, 0 failed, 90 skipped (four parts at once) | time not kept here |
 | Windows 11 x64 | 1 | 12,876 passed, 0 failed, 128 skipped | 29:34 |
 | Windows 11 ARM64 (RTX) | 2 | 12,905 passed, 0 failed, 99 skipped | 31:46 |
+| Linux ARM64 (ZGX) | 2 | 12,904 passed, 0 failed, 100 skipped | 22:41 |
 
-Linux ARM64 and Linux x64 had not reported when this was written.
+Not run on Linux x64: that machine was off.
 
 cdexp's own whole runs, from its record: passed on macOS, Windows x64 and Windows ARM64; on Linux ARM64 1 of 10,560 failed, a race in the test itself, since corrected; none on Linux x64.
 
@@ -114,7 +115,7 @@ Known in it:
 
 Rollback: 20261230e, without its fixes above.
 
-Deployed: this Mac, Windows 11 ARM64 (RTX) and Windows 11 x64, 2026-12-31.
+Deployed: this Mac, Windows 11 ARM64 (RTX), Windows 11 x64 and Linux ARM64 (ZGX), 2026-12-31.
 
 ### mcp-stable-20261230e: a97ff36 (named 2026-12-30, 22:52 PST, tag object 327428f5819749dd01717a8038ee3041c83e8f0a)
 
