@@ -116,7 +116,7 @@ Compared with Windows itself (the Windows x64 session, a test Windows 11 with ma
 
 Known in it:
 
-- In one whole run of an earlier commit (169efe3e) on the Windows ARM64 laptop, calls could not connect to `cdexp gui` within 10 s, in two groups. **The cause is not known** and the failure was not seen again. A later whole run there had 14,954 ports in TIME_WAIT of about 15,124 usable (the server opens a connection for each request); whether that is the cause is not shown.
+- In one whole run of an earlier commit (169efe3e) on the Windows ARM64 laptop, calls could not connect to `cdexp gui` within 10 s, in two groups. **The cause is not known** and the failure was not seen again. A later whole run there had 14,954 ports in TIME_WAIT of about 15,124 usable (the server opens a connection for each request); a direct check there then showed that a connection made with the ports full fails at once with another error (`ConnectError`), so that does not explain the timeouts. While the ports were full, no program on the laptop could connect.
 - A file that is refused for its damaged attributes says so when it is read, hashed, searched or exported; cdexp_stat and lists do not say it.
 - An xfs-deleted hash can still be of another file's data where the log no longer holds the file's list of extents; every such row on the volumes made to show it is marked.
 - A file that got blocks and lost them within one journal transaction leaves no trace on an ext volume, so "recoverable" is still no proof.
