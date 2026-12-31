@@ -430,7 +430,7 @@ async def test_out_of_sequence_is_passed_noted_and_refused_by_an_older_cdexp(cal
     assert out["out_of_sequence_note"] == srv.REG_UNORDERED_NOTE and "unverified" in out["out_of_sequence_note"]
     asked.clear()
     plain = await call("cdexp_registry", **args)
-    assert "out_of_sequence" not in asked[0] and "out_of_sequence_note" not in plain
+    assert "out_of_sequence" not in asked[0] and plain["out_of_sequence_note"] == srv.REG_NEWER_NOTE  # not asked: applied as newer
     _registry(monkeypatch, [], asked, {**replay, "out_of_sequence": False})  # asked, and nothing was out of order
     assert "out_of_sequence_note" not in await call("cdexp_registry", **args, out_of_sequence=True)
     _registry(monkeypatch, [], asked, {"dirty": True, "format": "new", "applied": 3, "notes": []})  # older cdexp

@@ -269,6 +269,21 @@ async def test_the_plain_reading_says_what_out_of_sequence_would_change(call, mo
     assert "out_of_sequence: true" in srv.REG_NOT_APPLIED_NOTE
 
 
+NEWER = ("the hive's last write did not finish, and its logs' entries 12 to 14 do not follow the hive's secondary sequence "
+         "number (9). They are applied, because they are newer than the hive: a key written 2026-12-31 10:00, the hive's last 09:00")
+
+
+@pytest.mark.parametrize("asked", [False, True])
+@pytest.mark.parametrize("notes, said", [([NEWER], "REG_NEWER_NOTE"), (["other", NEWER], "REG_NEWER_NOTE"), ([], None), (None, None),
+                                         ([5], None)])
+async def test_entries_applied_as_newer_are_not_called_unverified(call, monkeypatch, asked, notes, said):
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    _registry(monkeypatch, [], None, {"format": "new", "applied": 3, "dirty": True, "out_of_sequence": True, "notes": notes})
+    out = await call("cdexp_registry", **ARGS, **({"out_of_sequence": True} if asked else {}))
+    assert out["out_of_sequence_note"] == getattr(srv, said or ("REG_UNORDERED_NOTE" if asked else "REG_NEWER_NOTE"))
+    assert "not_applied_note" not in out and "out_of_sequence_differs" not in out
+
+
 async def test_no_not_applied_note_when_out_of_sequence_was_asked(call, monkeypatch):
     _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
     _registry(monkeypatch, [], None, {"format": "new", "applied": 0, "out_of_sequence": False, "notes": [NOT_APPLIED]})

@@ -17281,6 +17281,15 @@ REG_UNORDERED_NOTE = ("out_of_sequence: as asked, the hive's transaction log ent
                       "does not follow), and some were: these keys and values are unverified and can be older than "
                       "the hive's own (replay's notes name the gap). Read the key without out_of_sequence for the "
                       "plain reading, and say in a report which reading a finding comes from")
+# cdexp's feature registry-newer-logs: a running Windows 11 keeps its newest changes only in entries that do not follow the
+# hive's number, and cdexp applies those unasked where they bring a key written after every key of the hive. Then
+# replay.out_of_sequence is true in a plain reading too, and "as asked" and "can be older" would be wrong of it.
+REG_NEWER_MARK = "because they are newer than the hive"
+REG_NEWER_NOTE = ("out_of_sequence_note: cdexp applied transaction log entries that do not follow the hive's sequence number, in "
+                  "memory, because they bring a key written later than every key of the hive file (replay's notes give both "
+                  "times). So keys and values here can be newer than the hive file's own bytes, and a program that reads the "
+                  "file alone, or applies only the entries that follow it, can show older ones. Say in a report that this "
+                  "reading includes the transaction logs")
 # Round r1110c, item 8: replay said the logs' entries do not follow the hive's sequence and none was applied, and two
 # agents could not tell whether to read again with out_of_sequence. cdexp's note (registry._replay_new) is matched by
 # its fixed words, never echoed.
@@ -17471,7 +17480,8 @@ async def cdexp_registry(
     out_of_sequence: Annotated[bool, Field(description=(
         "Also apply the hive's transaction log entries that do not follow its sequence number (cdexp 658b962+), in "
         "memory only: unverified, as they can be older than the hive's own keys. The plain reading (false) stays the "
-        "default; compare the two where replay's notes name a gap"))] = False,
+        "default; compare the two where replay's notes name a gap. With cdexp's registry-newer-logs, entries shown to be "
+        "newer than the hive are applied without it"))] = False,
 ) -> dict[str, Any]:
     """One registry key of a hive file on the volume: its last-write time, its subkeys (with theirs) and its
     values (name, type, data), with the hive's transaction logs replayed (`replay` says what was applied).
@@ -17595,8 +17605,9 @@ async def cdexp_registry(
         out["stopped"], out["note"] = stopped, REG_SUBKEY_NOTES[stopped]
         if stopped == SOURCE_WAITING:
             out.update(waited.fields())
-    if out_of_sequence and replay.get("out_of_sequence") is True:
-        out["out_of_sequence_note"] = REG_UNORDERED_NOTE
+    if replay.get("out_of_sequence") is True:
+        newer = not out_of_sequence or any(isinstance(n, str) and REG_NEWER_MARK in n for n in replay.get("notes") or [])
+        out["out_of_sequence_note"] = REG_NEWER_NOTE if newer else REG_UNORDERED_NOTE
     elif not out_of_sequence and _logs_not_applied(replay):
         out["not_applied_note"] = REG_NOT_APPLIED_NOTE
         out.update(await _out_of_sequence_compared(disk, volume, params, data))  # round r1203, item 4
