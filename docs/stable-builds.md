@@ -84,6 +84,38 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261231: c228839 (named 2026-12-31, 15:12 PST, tag object 68a78ab94cdf4e2a0e1b5f7cc4e2e5db342fa863)
+
+cdexp: `stable-20261231` (5c343d33, tag object 8dce95bd9a51bf45643411f2c8c21409c753ebf9).
+
+New since 20261230e:
+
+- **Kind `containers`:** the containers, pods, images and volumes that Docker, Podman and containerd recorded on a Linux volume. Its help says what a row does not prove.
+- **A grep or yara job says first which files it did not search** (`files_left_out`), and cdexp_flagged names those that could not be read or took too long.
+- cdexp_server_info says why it has no commit of this server (`commit_note`), where git gives none.
+- From cdexp, each of which can change results: mbox files with no Thunderbird index are read by `mail` (they were left out with no word); one table made to be strange no longer hides the other tables of a SQLite database; what macOS keeps in `._` files is read into the attributes of the file they belong to; three differences from macOS on HFS+ and APFS are corrected.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 12,914 passed, 0 failed, 90 skipped (four parts at once) | time not kept here |
+| Windows 11 x64 | 1 | 12,876 passed, 0 failed, 128 skipped | 29:34 |
+| Windows 11 ARM64 (RTX) | 2 | 12,905 passed, 0 failed, 99 skipped | 31:46 |
+
+Linux ARM64 and Linux x64 had not reported when this was written.
+
+cdexp's own whole runs, from its record: passed on macOS, Windows x64 and Windows ARM64; on Linux ARM64 1 of 10,560 failed, a race in the test itself, since corrected; none on Linux x64.
+
+Known in it:
+
+- **Of a message in an mbox, a .dbx or a Thunderbird folder with several text parts, `mail` gives only the first, and does not say so.** `mime_parts` names them all: where it lists more than one text part, read the message in its file. 20261230e and release 0.1.0 with cdexp 0.1.1 have this too. A fix is being made in cdexp.
+- `mail` does not read Maildir, .eml, .emlx or Eudora's mailboxes; `clients_not_read` counts them.
+- The server still opens a connection for each request. On Windows ARM64 a whole test run had 14,952 of about 15,124 usable ports in TIME_WAIT at its highest. No connection failed in it.
+- Under an account that does not own the checkout (Windows' SYSTEM account was tried), git refuses to answer, so commit, tag and dirty are null, with `commit_note`. That is git's own protection, and nothing is worked around.
+
+Rollback: 20261230e, without its fixes above.
+
+Deployed: this Mac, 2026-12-31.
+
 ### mcp-stable-20261230e: a97ff36 (named 2026-12-30, 22:52 PST, tag object 327428f5819749dd01717a8038ee3041c83e8f0a)
 
 cdexp: `stable-20261230e` (c7bcbe9c, tag object b994a6fb75a8331c2b3e3e07c1924f7bd07c0a7e): the commit for cdexp 0.1.1, in place of 20261230d, which was withdrawn before a release.
