@@ -25525,6 +25525,9 @@ BODIES_CALL_WHOLE_NOTE = ("read_bodies: the rows shown have no identifier (messa
                           "space, or an index's items), so no call can read only them: this is the job's own run again "
                           "with bodies, every message's whole text (personal data: run it only if the question needs "
                           "the text)")
+BODIES_NOT_ALL_NOTE = ("read_bodies_not_in_call: this many of the rows shown are not in read_bodies, since they have no number that "
+                       "a call can name them by. A row that has an identifier can be read with message set to it, whole and "
+                       "unchanged; for the others, run mail with bodies true (personal data: only as the question needs)")
 BODIES_BY_NAME_NOTE = ("read_bodies is not given: the identifiers of the rows shown are names of files on this disk, and their "
                        "files have no entry number. To read one message whole, run mail again with message set to the row's "
                        "identifier, whole and unchanged (personal data: only as the question needs)")
@@ -25698,6 +25701,9 @@ def _bodies_call(run: tuple, rows: list[Any], unused: bool = False, store_form: 
     if indexed:
         stores = {"read_bodies_stores_note": (stores["read_bodies_stores_note"].split(";")[0] + BODIES_INDEXED_NOTE)
                   if stores else BODIES_INDEXED_NOTE.lstrip("; ")}
+    unnamed = sum(1 for r in rows if isinstance(r, dict) and _mail_key(r, unused) is None)
+    if unnamed:
+        stores = {**stores, "read_bodies_not_in_call": unnamed, "read_bodies_not_in_call_note": BODIES_NOT_ALL_NOTE}
     return {"read_bodies": call, "read_bodies_note": BODIES_CALL_NOTE + ("" if path else BODIES_CALL_NO_PATH),
             **stores}
 

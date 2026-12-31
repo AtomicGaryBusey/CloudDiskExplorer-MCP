@@ -48,6 +48,13 @@ def test_messages_of_two_stores_are_named_with_their_stores_numbers():
     assert out["read_bodies"]["arguments"]["options"] == {"message": ["0#@12", "1#@40"]}
 
 
+@pytest.mark.parametrize("rows, left", [([_row(A, "@12"), _row(A, None), _row(A, None, None)], 2), ([_row(A, "@12"), _row(A, None, 7)], None)])
+async def test_rows_that_the_call_cannot_name_are_counted(call, monkeypatch, rows, left):
+    out = await _page(call, monkeypatch, rows)
+    assert out["read_bodies"]["arguments"]["options"]["message"][0] == "@12" and out.get("read_bodies_not_in_call") == left
+    assert out.get("read_bodies_not_in_call_note") == (srv.BODIES_NOT_ALL_NOTE if left else None)
+
+
 def test_one_file_in_two_stores_is_said_where_the_stores_have_no_numbers():
     rows = [_row(A, "@12"), _row(B, "@12")]  # a hard link
     out = srv._bodies_call(("pc", "2", "mail", {}), rows, True, "path", None)
