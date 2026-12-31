@@ -123,11 +123,26 @@ RELEASE_BRANCH_COMMITS = 60
 
 def _newer(commit: str | None) -> bool:
     """Whether commit is one CDEXP_SRC does not have yet: it descends from its HEAD, or from one a little before it (HEAD is on a release's
-    own branch, 2026-12-30). False where git cannot say."""
+    own branch, 2026-12-30). A commit that this test lists as later, and that the clone does not hold, is newer too: a clone of one release
+    has no other. False where git cannot say."""
     if commit is None or not (CDEXP_SRC / ".git").exists() or _git("merge-base", "--is-ancestor", commit, "HEAD"):
         return False
+    if not _git("cat-file", "-e", f"{commit}^{{commit}}"):
+        return commit in {*NEWER_NAMES.values(), *NEWER_FEATURES.values()}
     since = subprocess.run(["git", "-C", str(CDEXP_SRC), "rev-list", "--count", f"{commit}..HEAD"], capture_output=True, text=True)
     return since.returncode == 0 and int(since.stdout) <= RELEASE_BRANCH_COMMITS
+
+
+def test_a_commit_the_clone_does_not_hold():
+    if not (CDEXP_SRC / ".git").exists():
+        pytest.skip("CDEXP_SRC is not a git checkout")
+    listed = NEWER_NAMES["quarantine", "appledouble"]
+    assert not _git("cat-file", "-e", "0000000^{commit}") and not _newer("0000000")  # a mistyped one is still a failure
+    NEWER_NAMES["quarantine", "gone"] = "0000001"
+    try:
+        assert _newer("0000001") and listed in NEWER_NAMES.values()
+    finally:
+        del NEWER_NAMES["quarantine", "gone"]
 
 
 def _skip_if_newer(commit: str | None) -> None:
