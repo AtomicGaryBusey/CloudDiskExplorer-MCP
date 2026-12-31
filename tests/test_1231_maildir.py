@@ -91,6 +91,7 @@ async def test_eml_and_emlx_files_are_read_by_their_ready_call(call, cdexp_env, 
     subprocess.run([str(CDEXP), "add", "emlfiles", str(tmp_path / "e.tar")], env=cdexp_env, check=True, capture_output=True)
     on = {"disk": "emlfiles", "volume": (await call("cdexp_disk_info", disk="emlfiles"))["volumes"][0]["label"]}
     await call("cdexp_index_volume", **on, wait_seconds=60)
+    assert (await call("cdexp_find", **on, pattern="*.eml*"))["mail_note"] == srv.MAIL_ONE_EACH_NOTE
     job = await call("cdexp_run_analysis", **on, kind="mail", wait_seconds=60)
     page = await call("cdexp_job_results", job_id=job["job"]["id"], columns=["subject", "body"])
     assert {r["subject"] for r in page["rows"]} == {"loose", "apple"} and "read_bodies_not_in_call" not in page

@@ -4868,6 +4868,12 @@ MAIL_NOTE = ("these rows include Outlook Express .dbx mail folders or a Thunderb
              "or its Mail folder (every mbox under it with a .msf beside it), or leave path out for every mail "
              "store the index has. Files passed as path are the only ones read: passing Inbox.dbx and Outbox.dbx reads those two "
              "and no other folder")
+# cdexp 31a4aab6 (mail-maildir) and b3ac96c2 (mail-eml): files that hold one message each. Said only where declared.
+MAIL_ONE_EACH_NOTE = ("these rows include files that hold one mail message each (Maildir, .eml or Apple Mail's .emlx): "
+                      "cdexp_run_analysis kind mail reads every one on the volume, live and deleted, with sender, recipients, "
+                      "subject and times. path takes a folder or a file, for those alone. A file with such a name can be "
+                      "something else")
+_MAILDIR_FILE = re.compile(r"/(?:cur|new)/[0-9]{9,}\.[^/]+$")  # Maildir's own form: seconds since 1970, a dot, the rest
 # Round 25: mail on one .dbx gave 0 rows and no word; MAIL_NOTE rides only on rows that name mail folders.
 MAIL_STORE_FILES = (".dbx", ".pst", ".ost")
 MAIL_FILES_EMPTY_NOTE = ("no message was read from the mail store file(s) given as path, and only those were read. An "
@@ -5315,7 +5321,13 @@ def _inode_given(value: Any) -> int | None:
 
 def _mail_note(rows: list[Any]) -> dict[str, str]:
     """A fixed pointer to the mail analysis when returned rows hold .dbx files or Thunderbird mail."""
-    return {"mail_note": MAIL_NOTE} if any(map(_mail_path, _row_paths(rows))) else {}
+    if any(map(_mail_path, _row_paths(rows))):
+        return {"mail_note": MAIL_NOTE}
+    declared = _features_seen or ()
+    if "mail-eml" in declared and any(p.endswith((".eml", ".emlx")) for p in _row_paths(rows)) \
+            or MAIL_MAILDIR_FEATURE in declared and any(map(_MAILDIR_FILE.search, _row_paths(rows))):
+        return {"mail_note": MAIL_ONE_EACH_NOTE}
+    return {}
 
 
 def _mail_path(path: str) -> bool:
@@ -18474,8 +18486,11 @@ TRIAGE_PARITY: dict[str, list[tuple[str, str]]] = {
         # identities from its settings file.
         ("text-logs-chat-identities", "text-logs with no path (a chat client's logs it knows, and the user's chat "
                                       "identities from the client's settings file: summary.chat_identities)"),
+        ("mail-eml", "mail also reads .eml files (Windows Mail, Windows Live Mail, and messages any program saved)"),
     ],
     "macos": [
+        ("mail-eml", "mail (Apple Mail's .emlx files, saved .eml files and other programs' mail stores: messages, deleted "
+                     "ones too; previews only: bodies: true for whole texts)"),
         ("persistence", "persistence (launchd jobs, background items, login hooks: what starts by itself)"),
         ("quarantine", "quarantine (where downloaded files came from: URLs, the app that downloaded them)"),
         ("unified-log", "unified-log (macOS's unified logs; narrow by after and before: a volume holds millions of "
@@ -18526,6 +18541,8 @@ TRIAGE_LINUX_NEWER = (
                         "log that others write to /var/log/syslog and auth.log; narrow by unit, after and before)"),
     ("containers", "containers (the containers, pods, images and volumes that Docker, Podman and containerd recorded, "
                    "with their times, mounts and privileges, and the folder of what each container wrote)"),
+    ("mail-maildir", "mail (Maildir, where Dovecot, Postfix and KMail keep a file for each message, and other programs' "
+                     "mail stores: messages, deleted ones too; previews only: bodies: true for whole texts)"),
 )
 TRIAGE_ZFS_HISTORY = ("zfs-history (the pool's own history: each zpool and zfs command run on it, with its time, "
                       "host and user, and the internal events; cdexp 5ea7638e+)")
