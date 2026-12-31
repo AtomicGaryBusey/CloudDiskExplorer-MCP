@@ -39,6 +39,12 @@ An agent can make an error, or not find an important fact. Examine each importan
 
 File names and file contents come from the disk that you examine. A person can write them to give you, or the agent, incorrect information.
 
+## A known problem
+
+In one test run on one Windows ARM64 laptop, the server did not get a connection to `cdexp gui` in some calls. The cause is unknown. We did not get the same result again.
+
+If there is no connection in 10 seconds, the server tries one more time. It writes each occurrence in its log. The program that starts the server keeps this log. If you get the error "no connection to the cdexp gui server", send us the log with your report.
+
 ## Pages
 
 - [Set-up](setup.md)

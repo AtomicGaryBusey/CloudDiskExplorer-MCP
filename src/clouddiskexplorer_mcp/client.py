@@ -17,6 +17,7 @@ import contextvars
 import importlib.util
 import logging
 import sys
+import time
 from typing import Any, AsyncContextManager, AsyncIterator, Callable
 from urllib.parse import quote
 
@@ -36,6 +37,33 @@ TIMEOUT = httpx.Timeout(600.0, connect=10.0)
 # httpx logs each request's URL at INFO: a download ticket, and disk names and paths from the evidence.
 for _name in ("httpx", "httpcore"):
     logging.getLogger(_name).setLevel(logging.WARNING)
+
+log = logging.getLogger(__name__)
+
+
+class _Stalls:
+    """The longest the event loop did not run while inside, in `longest` (seconds past the tick it was due). A connect
+    can time out because this process stood still, with a server that answers (2026-12-30)."""
+
+    STEP = 0.1
+
+    def __enter__(self) -> "_Stalls":
+        self.loop = asyncio.get_running_loop()
+        self.last, self.longest = self.loop.time(), 0.0
+        self.handle = self.loop.call_later(self.STEP, self._tick)
+        return self
+
+    def _gap(self) -> None:
+        now = self.loop.time()
+        self.longest, self.last = max(self.longest, now - self.last - self.STEP), now
+
+    def _tick(self) -> None:
+        self._gap()
+        self.handle = self.loop.call_later(self.STEP, self._tick)
+
+    def __exit__(self, *exc: object) -> None:
+        self._gap()
+        self.handle.cancel()
 
 
 # Backlog (2026-11-12), items 18 and 22: cdexp a8fe9d0 (raw-lock-per-chunk) and a9865a5 (volume-source-waiting) answer
@@ -114,7 +142,32 @@ class CdexpClient:
                                  "one disk at a time")
         if gone:
             return _exited()
+        if isinstance(exc, httpx.ConnectTimeout):
+            return CdexpApiError(0, "unreachable", _no_connection())
         return CdexpApiError(0, "unreachable", f"cannot reach the cdexp gui server ({type(exc).__name__})")
+
+    async def _once_more(self, send: Callable[[], Any], generation: int) -> Any:
+        """send(), tried a second time after a ConnectTimeout while the same cdexp still runs: no connection was made,
+        so nothing was sent and nothing is done twice. No other failure is tried again. Each timeout is written to this
+        server's log, so that a second try that works does not hide it."""
+        for attempt in (1, 2):
+            with _Stalls() as stalls:
+                try:
+                    return await send()
+                except httpx.ConnectTimeout as exc:
+                    failed = exc
+            running = self.server.running and self.server.generation == generation
+            started = getattr(self.server, "started_at", None)
+            causes, cause = [], failed.__cause__ or failed.__context__
+            while cause is not None and len(causes) < 4:  # types alone: a transport error's text can quote a URL
+                causes.append(type(cause).__name__)
+                cause = cause.__cause__ or cause.__context__
+            log.warning("no connection to cdexp gui (try %d of 2): %s after the cdexp server started, process %s, "
+                        "event loop stood still %.1f s at the longest, cause %s", attempt,
+                        "?" if started is None else f"{time.monotonic() - started:.0f} s",
+                        "running" if running else "not running", stalls.longest, " < ".join(causes) or "?")
+            if attempt == 2 or not running:
+                raise failed
 
     async def request(self, method: str, *segments: str, params: dict[str, Any] | None = None,
                       body: dict[str, Any] | None = None) -> tuple[Any, httpx.Headers]:
@@ -123,8 +176,8 @@ class CdexpClient:
         headers = {"X-Cdexp-Token": token}
         try:
             async with _http(base) as http:
-                response = await http.request(method, api_path(*segments), params=_query(params), headers=headers,
-                                              json=body)
+                response = await self._once_more(lambda: http.request(
+                    method, api_path(*segments), params=_query(params), headers=headers, json=body), generation)
         except httpx.HTTPError as exc:
             raise self._unreachable(exc, generation) from None
         answered_by.set(generation)
@@ -165,8 +218,10 @@ class CdexpClient:
         _same_cdexp(segments, generation)
         try:
             async with _http(base) as http:
-                async with http.stream("GET", api_path(*segments), params={**(_query(params) or {}),
-                                                                       "ticket": ticket}) as response:
+                response = await self._once_more(lambda: http.send(http.build_request(
+                    "GET", api_path(*segments), params={**(_query(params) or {}), "ticket": ticket}), stream=True),
+                    generation)
+                async with contextlib.aclosing(response):
                     if response.status_code >= 400:
                         await response.aread()
                         raise _error(response)
@@ -177,6 +232,8 @@ class CdexpClient:
         except httpx.HTTPError as exc:
             if not self.server.running or self.server.generation != generation or isinstance(exc, httpx.ReadTimeout):
                 raise self._unreachable(exc, generation) from None
+            if isinstance(exc, httpx.ConnectTimeout):  # nothing came: not a download cut off
+                raise CdexpApiError(0, "read_failed", _no_connection()) from None
             raise CdexpApiError(0, "read_failed", f"the download was cut off ({type(exc).__name__})") from None
 
     async def download(self, segments: tuple[str, ...], ticket: str, offset: int, max_bytes: int,
@@ -205,6 +262,12 @@ class CdexpClient:
         finally:
             await stream.aclose()
         return bytes(kept), False
+
+
+def _no_connection() -> str:
+    return (f"no connection to the cdexp gui server within {TIMEOUT.connect:.0f} s, twice; its process is still "
+            "running. This program standing still that long (a machine asleep or very busy) can cause this, and so can "
+            "something between the two: try again")
 
 
 def _exited() -> CdexpApiError:

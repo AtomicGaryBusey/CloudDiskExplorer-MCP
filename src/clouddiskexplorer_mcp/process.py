@@ -99,6 +99,7 @@ class CdexpServer:
         self._token = ""
         self._watches_parent = watch_parent
         self.generation = 0
+        self.started_at: float | None = None  # time.monotonic() when the running one had started
         self.numbers: Callable[[], tuple[int, int]] | None = None  # reserves a block of generations: (start, end)
         self.last_generation: int | None = None  # the end of the block: the numbers past it can be another server's
         self.starting = False  # a cdexp gui is being started, by another thread's call of connection()
@@ -126,6 +127,7 @@ class CdexpServer:
                 self.starting = True
                 try:
                     self._start()
+                    self.started_at = time.monotonic()
                 finally:
                     self.starting = False
             return self._base_url, self._token, self.generation
