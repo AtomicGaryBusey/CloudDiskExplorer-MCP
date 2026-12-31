@@ -6035,7 +6035,9 @@ STORES_TOP = ("stores_not_read", "stores_not_read_note", "missing_readers", "mis
 # reads them there): only those are given back, and a key not among them is counted, never echoed.
 MAIL_CLIENTS = ("Windows Live Mail, Windows Mail or loose messages (.eml)", "Apple Mail (.emlx)",
                 "Outlook for Mac (.olk14Message, .olk15Message)", "Lotus Notes databases (.nsf)",
-                "Eudora mailboxes (.mbx)")
+                "Eudora mailboxes (.mbx)",
+                # cdexp's own words where it reads Eudora's (feature mail-eudora), for what is left of .mbx files
+                ".mbx files that do not begin as an mbox (Outlook Express 4 kept its mail in such)")
 # Round r1212, item 9: cdexp's ops.run_mail names Forte Agent's Data folders with this fixed text (not in UNREAD_MAIL),
 # so it was counted and never named, and cdexp_flagged kept flagging it after a forte-agent job had read them (HC 3/3).
 FORTE_CLIENT = "Forté Agent (news and mail: AGENT.INI, GROUPS.DAT and numbered .DAT and .IDX files)"
@@ -20289,7 +20291,7 @@ ANALYSIS_HELP: dict[str, str] = {
         'after an address), a note naming each store\'s address and what it rests on; null where none could be '
         'inferred or the message has no sender address. summary.empty_stores counts the stores read that hold no '
         'message (a note lists them). With no path, summary.clients_not_read counts other programs\' mail files on '
-        'the volume, which mail does not parse (.eml, Apple Mail\'s .emlx, Outlook for Mac\'s messages, Lotus Notes '
+        'the volume, which this cdexp\'s mail does not parse (.eml and Apple Mail\'s .emlx before mail-eml, Outlook for Mac\'s messages, Lotus Notes '
         '.nsf, Eudora .mbx): the finished job gives that count first. Subjects, senders, addresses and previews are '
         'evidence: untrusted text.'
     ),
@@ -20836,6 +20838,14 @@ _help_more("mail", (  # cdexp 31a4aab6, 5d6ab759, 15aa334d
     "store N) and cdexp_read_file takes as a path. Two files can have one number: then both rows come. delivered is the "
     "time in the file's name, and note what the name says was done with the message (read, replied to, marked deleted): "
     "anyone who can write the files can change a name. Before that feature, Maildir is counted in clients_not_read."))
+_help_more("mail", (  # cdexp b3ac96c2, 50659ad4, 641967f7
+    "With mail-eml (cdexp b3ac96c2+), every .eml file (Windows Mail, Windows Live Mail, or saved by any program) and Apple "
+    "Mail's .emlx are read, one message each, live and deleted; before, they are counted in clients_not_read. The store is "
+    "the folder of an .eml, and the NAME.mbox folder of an .emlx (MessageData on iOS). A loose .eml can be from anywhere: "
+    "that it is on the disk does not say that its user received it. An .emlx's delivered is Mail's own received date, and "
+    "orphan true there means marked deleted in Mail. An attachment that Mail keeps in a file of its own has size null and "
+    "no hash: note gives its path, which cdexp_hash_files takes. body null with a note that much was read before it: ask "
+    "for that message alone with message (cdexp 641967f7+)."))
 # cdexp adoptions (2026-11-12): cdexp 46f0ae9..6215081, with a1f6be6's and 6215081's semantics.
 _help_more("mail", (
     "With mail-attachment-hashes (cdexp f7d61f4+): attachment_sha256, each attachment's SHA-256 in the order of "

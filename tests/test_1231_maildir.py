@@ -77,6 +77,30 @@ async def test_an_older_cdexp_is_not_asked(call, monkeypatch, value):
         await call("cdexp_run_analysis", disk="pc", volume="2", kind="mail", options={"message": [value, "3"]})
 
 
+async def test_eml_and_emlx_files_are_read_by_their_ready_call(call, cdexp_env, tmp_path):
+    if "mail-eml" not in (await srv._features() or []):
+        pytest.skip("this cdexp reads no .eml (before b3ac96c2)")
+    text = b"From: a@x.example\nSubject: %s\n\nThe text. " + b"word " * 100 + b"\nend-%s\n"
+    loose, apple = text % (b"loose", b"one"), text % (b"apple", b"two")
+    with tarfile.open(tmp_path / "e.tar", "w") as tar:
+        for name, data in (("home/ann/a #1 letter.eml", loose),
+                           ("Users/ann/Library/Mail/V10/U/INBOX.mbox/U/Data/Messages/7.emlx", b"%d\n" % len(apple) + apple)):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    subprocess.run([str(CDEXP), "add", "emlfiles", str(tmp_path / "e.tar")], env=cdexp_env, check=True, capture_output=True)
+    on = {"disk": "emlfiles", "volume": (await call("cdexp_disk_info", disk="emlfiles"))["volumes"][0]["label"]}
+    await call("cdexp_index_volume", **on, wait_seconds=60)
+    job = await call("cdexp_run_analysis", **on, kind="mail", wait_seconds=60)
+    page = await call("cdexp_job_results", job_id=job["job"]["id"], columns=["subject", "body"])
+    assert {r["subject"] for r in page["rows"]} == {"loose", "apple"} and "read_bodies_not_in_call" not in page
+    asked = page["read_bodies"]["arguments"]
+    assert len(asked["options"]["message"]) == 2 and "letter" not in str(asked) and "Library" not in str(asked)
+    whole = await call("cdexp_run_analysis", **asked, wait_seconds=60)
+    rows = (await call("cdexp_job_results", job_id=whole["job"]["id"], columns=["subject", "body"]))["rows"]
+    assert sorted(r["body"].strip()[-3:] for r in rows) == ["one", "two"]
+
+
 async def test_a_message_of_a_real_maildir_is_read_by_its_ready_call(call, cdexp_env, tmp_path):
     if "mail-maildir" not in (await srv._features() or []):
         pytest.skip("this cdexp reads no Maildir (before 31a4aab6)")
