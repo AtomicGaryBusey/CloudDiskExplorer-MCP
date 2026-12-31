@@ -20864,6 +20864,14 @@ _help_more("mail", (  # cdexp b3ac96c2, 50659ad4, 641967f7
     "orphan true there means marked deleted in Mail. An attachment that Mail keeps in a file of its own has size null and "
     "no hash: note gives its path, which cdexp_hash_files takes. body null with a note that much was read before it: ask "
     "for that message alone with message (cdexp 641967f7+)."))
+_help_more("mail", (  # cdexp 603e0333, 94825e7d, 5a69bd11
+    "Of an mbox, .dbx, .eml or Maildir message with several text parts, cdexp before 603e0333 gives only the first in body "
+    "and body_preview and does not say so (mime_parts lists them all: read the message in its file). Since then body has "
+    "every one, a blank line between them, body_format is the first one's, and text outside the parts, which mail programs "
+    "do not show, comes last under a line that says so. With mail-eudora (cdexp 94825e7d+) Eudora's .mbx folders are read; "
+    "before, they are counted in clients_not_read, and one given as path is read wrongly. Eudora saved attachments apart "
+    "from the message, so attachments is empty there: note gives the paths its text names, and a sender can write such a "
+    "line too."))
 # cdexp adoptions (2026-11-12): cdexp 46f0ae9..6215081, with a1f6be6's and 6215081's semantics.
 _help_more("mail", (
     "With mail-attachment-hashes (cdexp f7d61f4+): attachment_sha256, each attachment's SHA-256 in the order of "
