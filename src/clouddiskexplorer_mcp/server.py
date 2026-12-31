@@ -20834,7 +20834,7 @@ _help_more("mail", (  # cdexp 31a4aab6, 5d6ab759, 15aa334d
     "deleted: the store is the inbox's folder, folder the mail folder in it, identifier the path of the message's file "
     "there, and file_ref (15aa334d+) that file's entry as @N, which message takes in place of the identifier (N#@M for "
     "store N) and cdexp_read_file takes as a path. Two files can have one number: then both rows come. delivered is the "
-    "time in the file's name, and note what the name says was done with the message (read, answered, marked deleted): "
+    "time in the file's name, and note what the name says was done with the message (read, replied to, marked deleted): "
     "anyone who can write the files can change a name. Before that feature, Maildir is counted in clients_not_read."))
 # cdexp adoptions (2026-11-12): cdexp 46f0ae9..6215081, with a1f6be6's and 6215081's semantics.
 _help_more("mail", (
