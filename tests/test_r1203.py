@@ -1517,6 +1517,7 @@ async def test_mcp_build_from_this_checkout(monkeypatch):
     out = await srv._mcp_server_build()
     head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
     assert out["commit"] == head and out["version"] == importlib_version() and isinstance(out["dirty"], bool)
+    assert "commit_note" not in out
 
 
 def importlib_version():
@@ -1545,6 +1546,14 @@ async def test_mcp_build_without_git_is_null(monkeypatch):
     monkeypatch.setattr(srv, "_git", git)
     out = await srv._mcp_server_build()
     assert out["commit"] is None and out["tag"] is None and out["dirty"] is None
+    assert out["commit_note"] == srv.MCP_COMMIT_NOTE and (await srv._mcp_server_build()) == out
+
+
+async def test_mcp_build_says_why_when_another_account_owns_the_checkout(monkeypatch):
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")  # git's own switch for its tests: the refusal, for real
+    monkeypatch.setattr(srv, "_mcp_build", {})
+    out = await srv._mcp_server_build()
+    assert out["commit"] is None and "safe.directory" in out["commit_note"] and out["version"]
 
 
 async def test_mcp_build_refuses_a_commit_that_is_not_one(monkeypatch):

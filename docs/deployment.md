@@ -106,7 +106,8 @@ Only when a new `mcp-stable-*` is named. Never `git pull` main into a stable che
    - `cdexp doctor`, run as the server runs it (cdexp-stable's own cdexp, by full path), exits 0;
    - `claude mcp get clouddiskexplorer` says Connected;
    - from a session, one `cdexp_server_info` call shows the expected pair: `commit` is cdexp-stable's commit, and
-     `mcp_server.tag` is the `mcp-stable-*` deployed, with `mcp_server.dirty` false; then one `cdexp_list_disks` (a
+     `mcp_server.tag` is the `mcp-stable-*` deployed, with `mcp_server.dirty` false (all null, with a `commit_note`, where the
+     server runs as an account that does not own the checkout: compare with `git` as the owner); then one `cdexp_list_disks` (a
      Connected server can still fail its tools), and one export where export is on;
    - the saved disks (cdexp's `sources.json` under its config) hold only what the owner added.
 7. **Report** to both principals (Cloud Disk Explorer MCP (Mac) and Cloud Disk Explorer (Mac)): the two tags, doctor's summary line, server_info's

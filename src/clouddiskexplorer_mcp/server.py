@@ -2533,6 +2533,10 @@ async def _with_job(response: Any) -> Any:
 # else null) and dirty (tracked files changed). Each is null where it cannot be told (no git, not a checkout).
 MCP_TAG = re.compile(r"mcp-stable-\d{8}[a-z]?")
 _mcp_build: dict[str, Any] = {}
+# Seen on Windows under the SYSTEM account (2026-12-30). git's refusal is kept: safe.directory is the person's to set.
+MCP_COMMIT_NOTE = ("commit, tag and dirty are null: git could not say them. Either git is not on this account's PATH, the server was "
+                   "not installed from a git checkout, or git refused because another account owns the checkout "
+                   "(its safe.directory rule): check the build as the account that owns it")
 
 
 async def _git(*args: str) -> str | None:
@@ -2561,6 +2565,8 @@ async def _mcp_server_build() -> dict[str, Any]:
             commit=commit if commit is not None and _COMMIT.fullmatch(commit) else None,
             tag=max((t for t in (tags or "").splitlines() if MCP_TAG.fullmatch(t)), default=None),
             dirty=None if status is None else bool(status))
+        if commit is None:
+            _mcp_build["commit_note"] = MCP_COMMIT_NOTE
     return dict(_mcp_build)
 
 
