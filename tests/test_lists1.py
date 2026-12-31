@@ -14,6 +14,8 @@ from conftest import posix_shell_only
 import itertools
 import json
 import re
+import time
+import types
 
 import pytest
 from conftest import ToolFailed
@@ -141,7 +143,8 @@ async def test_a_pace_is_kept_for_the_volume_only_from_data(monkeypatch, fill, k
     data = fill * (60 << 20) + b"x" * (4 << 20)  # 6% data with zero fill
     _sized(monkeypatch, len(data), data)
     clock = itertools.count(0, 5)  # never runs out, whatever else reads the clock
-    monkeypatch.setattr(srv.time, "monotonic", lambda: float(next(clock)))
+    # srv's own clock alone: time.monotonic is the event loop's clock too, and a jump of it ends every connection being made.
+    monkeypatch.setattr(srv, "time", types.SimpleNamespace(**{**vars(time), "monotonic": lambda: float(next(clock))}))
     await _search(volume="swap")
     assert (("d", "swap") in srv._search_pace) == kept and ("d", "") not in srv._search_pace
 

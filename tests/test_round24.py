@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
+import types
 
 import pytest
 from conftest import ToolFailed, cost_token
@@ -394,7 +396,8 @@ async def test_the_estimate_uses_this_disks_measured_pace(monkeypatch):
 async def test_a_long_enough_search_records_its_pace(monkeypatch):
     _sized(monkeypatch, 64 << 20, b"x" * (64 << 20))  # data: a zero range keeps no pace (complete-lists, item 3)
     clock = iter(range(0, 1000, 5))
-    monkeypatch.setattr(srv.time, "monotonic", lambda: float(next(clock)))
+    # srv's own clock alone: time.monotonic is the event loop's clock too, and a jump of it ends every connection being made.
+    monkeypatch.setattr(srv, "time", types.SimpleNamespace(**{**vars(time), "monotonic": lambda: float(next(clock))}))
     await _search()
     assert srv._search_pace[("d", "")] > 0
 
