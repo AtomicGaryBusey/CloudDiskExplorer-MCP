@@ -76,7 +76,7 @@ def test_the_message_option_takes_identifiers(value):
     srv._check_r1203_options("mail", {"message": value})
 
 
-@pytest.mark.parametrize("value", [5, ["1", 2], [" "], ["x" * 65], ["1"] * 1001, {"a": 1}])
+@pytest.mark.parametrize("value", [5, ["1", 2], [" "], ["x" * 4898], ["1"] * 1001, {"a": 1}])
 def test_the_message_option_refuses_anything_else(value):
     with pytest.raises(srv.ToolError, match="mail message"):
         srv._check_r1203_options("mail", {"message": value})

@@ -19252,17 +19252,32 @@ MAIL_MESSAGE_CHARS = 64
 # Round r1215, item 3 (USB r1 #46: a store's path with "#" and the identifier passed 64 characters, refused here and by
 # cdexp): cdexp 11640546 (feature mail-message-store-path) takes STORE#IDENTIFIER with the store's path up to 4,096
 # characters, the identifier still at most 64. Such a value is checked here and needs that feature.
+# cdexp 31a4aab6 and 15aa334d (feature mail-maildir): a Maildir message's identifier is the path of its file in the store, up to
+# 800 characters, and can hold "#" anywhere, as the store can: so no text is split to refuse it, only to tell which
+# feature it needs. file_ref, "@N", is its file's entry number, which message takes too, and holds no evidence text.
+MAIL_MAILDIR_FEATURE = "mail-maildir"
+MAIL_MAILDIR_CHARS = 800
+_MAIL_FILE_REF = re.compile(r"@[0-9]{1,20}")
 MAIL_STORE_PATH_CHARS = 4096
 MAIL_STORE_PATH_FEATURE = "mail-message-store-path"
 
 
 def _mail_message_ok(value: Any) -> bool:
-    if not isinstance(value, str) or not value.strip():
-        return False
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= MAIL_STORE_PATH_CHARS + 1 + MAIL_MAILDIR_CHARS
+
+
+def _mail_message_feature(value: str) -> tuple[str, str] | None:
+    """The feature that a mail message value needs beyond mail-message (unused@ and N# apart), and since when; None for none."""
+    store, hash_, ident = value.rpartition("#")
+    if _MAIL_FILE_REF.fullmatch(ident) and (store or not hash_):  # an older cdexp finds no such message, and says only that
+        return MAIL_MAILDIR_FEATURE, "15aa334d"
     if len(value) <= MAIL_MESSAGE_CHARS:
-        return True
-    store, _, ident = value.rpartition("#")
-    return bool(store.strip()) and 0 < len(ident) <= MAIL_MESSAGE_CHARS and len(store) <= MAIL_STORE_PATH_CHARS
+        return None
+    if store.strip() and 0 < len(ident) <= MAIL_MESSAGE_CHARS and len(store) <= MAIL_STORE_PATH_CHARS:
+        return MAIL_STORE_PATH_FEATURE, "11640546"
+    return MAIL_MAILDIR_FEATURE, "31a4aab6"
+
+
 DOC_META_PREVIEW_MAX = 64 * 1024  # cdexp docmeta.MAX_PREVIEW
 
 
@@ -19351,7 +19366,7 @@ def _check_r1203_options(kind: str, options: dict[str, Any]) -> None:
         value = [options["message"]] if isinstance(options["message"], str) else options["message"]
         if not (isinstance(value, list) and 1 <= len(value) <= MAIL_MESSAGES_MAX
                 and all(_mail_message_ok(v) for v in value)):
-            raise _option_error(f"mail message: a row's identifier as text (up to {MAIL_MESSAGE_CHARS} characters, or "
+            raise _option_error(f"mail message: a row's identifier or file_ref as text (up to {MAIL_MAILDIR_CHARS} characters, or "
                                 f"STORE#IDENTIFIER with the store's path up to {MAIL_STORE_PATH_CHARS}), or a list of "
                                 f"1 to {MAIL_MESSAGES_MAX}", options["message"])
 
@@ -20814,6 +20829,13 @@ _help_more("mail", (  # cdexp 5b6f7f49, d880f879
     "(index), and message takes N#IDENTIFIER, one store's message by its number; the notes say \"store N\", one note "
     "naming the stores by number. summary.kinds counts mail and news, summary.from_owner yes, no and unknown, over "
     "every message read."))
+_help_more("mail", (  # cdexp 31a4aab6, 5d6ab759, 15aa334d
+    "With mail-maildir (cdexp 31a4aab6+), Maildir is read too (Dovecot, Postfix, KMail: a file for each message), live and "
+    "deleted: the store is the inbox's folder, folder the mail folder in it, identifier the path of the message's file "
+    "there, and file_ref (15aa334d+) that file's entry as @N, which message takes in place of the identifier (N#@M for "
+    "store N) and cdexp_read_file takes as a path. Two files can have one number: then both rows come. delivered is the "
+    "time in the file's name, and note what the name says was done with the message (read, answered, marked deleted): "
+    "anyone who can write the files can change a name. Before that feature, Maildir is counted in clients_not_read."))
 # cdexp adoptions (2026-11-12): cdexp 46f0ae9..6215081, with a1f6be6's and 6215081's semantics.
 _help_more("mail", (
     "With mail-attachment-hashes (cdexp f7d61f4+): attachment_sha256, each attachment's SHA-256 in the order of "
@@ -23526,10 +23548,8 @@ async def cdexp_run_analysis(
     if any(isinstance(m, str) and m.startswith("unused@") for m in ([message] if isinstance(message, str)
                                                                      else message if isinstance(message, list) else [])):
         await _require(MAIL_UNUSED_FEATURE, "f059dece")  # an older cdexp would match none of them, silently
-    if any(isinstance(m, str) and len(m) > MAIL_MESSAGE_CHARS for m in ([message] if isinstance(message, str)
-                                                                         else message if isinstance(message, list)
-                                                                         else [])):
-        await _require(MAIL_STORE_PATH_FEATURE, "11640546")  # round r1215, item 3: an older cdexp refuses it
+    for feature, since in {_mail_message_feature(m) for m in ([message] if isinstance(message, str) else message or [])} - {None}:
+        await _require(feature, since)  # round r1215, item 3: an older cdexp refuses it, or finds nothing
     if any(isinstance(m, str) and MAIL_STORE_INDEX.fullmatch(m) for m in ([message] if isinstance(message, str)
                                                                          else message if isinstance(message, list)
                                                                          else [])):
@@ -25505,6 +25525,9 @@ BODIES_CALL_WHOLE_NOTE = ("read_bodies: the rows shown have no identifier (messa
                           "space, or an index's items), so no call can read only them: this is the job's own run again "
                           "with bodies, every message's whole text (personal data: run it only if the question needs "
                           "the text)")
+BODIES_BY_NAME_NOTE = ("read_bodies is not given: the identifiers of the rows shown are names of files on this disk, and their "
+                       "files have no entry number. To read one message whole, run mail again with message set to the row's "
+                       "identifier, whole and unchanged (personal data: only as the question needs)")
 _MAIL_IDENTIFIER = re.compile(r"[0-9]{1,64}")  # an explicit range: ASCII digits only, no flag needed
 # cdexp b9d5fa41, declared as mail-message-unused in f059dece (asked after round r1212's item 4): a message recovered
 # from a store's unused space has identifier unused@OFFSET, which message takes. Fixed text and a number: no evidence.
@@ -25520,6 +25543,13 @@ def _mail_identifier(value: Any, unused: bool = False) -> str | None:
     if not isinstance(value, str):
         return None
     return value if _MAIL_IDENTIFIER.fullmatch(value) or (unused and _MAIL_UNUSED_IDENTIFIER.fullmatch(value)) else None
+
+
+def _mail_key(row: dict[str, Any], unused: bool = False) -> str | None:
+    """What names a row's message in a ready call: its file_ref (a Maildir message's; only a cdexp that takes it gives one), or its
+    identifier where that is a number. A Maildir identifier is a file's name, evidence, and goes in no call."""
+    ref = row.get("file_ref")
+    return ref if isinstance(ref, str) and _MAIL_FILE_REF.fullmatch(ref) else _mail_identifier(row.get("identifier"), unused)
 
 
 async def _bodies_ready(job_id: str) -> tuple | None:
@@ -25558,7 +25588,7 @@ def _bodies_stores(rows: list[Any], unused: bool, store_form: bool | str) -> dic
     by_id: dict[str, set[str]] = {}
     for r in rows:
         if isinstance(r, dict) and isinstance(r.get("store"), str):
-            ident = _mail_identifier(r.get("identifier"), unused)
+            ident = _mail_key(r, unused)
             if ident is not None:
                 by_id.setdefault(ident, set()).add(r["store"])
     stores = len({s for v in by_id.values() for s in v})
@@ -25641,19 +25671,21 @@ def _bodies_call(run: tuple, rows: list[Any], unused: bool = False, store_form: 
     """read_bodies for a mail page whose bodies were left out, or {}: the rows shown with an identifier, read from the
     whole rows (columns may leave identifier out; rows recovered from unused space have none before
     mail-message-unused)."""
-    ids = list(dict.fromkeys(i for i in (_mail_identifier(r.get("identifier"), unused) for r in rows
+    ids = list(dict.fromkeys(i for i in (_mail_key(r, unused) for r in rows
                                          if isinstance(r, dict)) if i is not None))  # fewer than cdexp's 1000
     disk, volume, _, options = run
     if not ids:
         if options.get("bodies") is True:  # run with bodies already: recovered messages with no text, the same again
             return {}
+        if any(isinstance(r, dict) and "file_ref" in r and "/" in str(r.get("identifier")) for r in rows):  # a Maildir's
+            return {"read_bodies_note": BODIES_BY_NAME_NOTE}
         return {"read_bodies": {"tool": "cdexp_run_analysis", "arguments": {
                     "disk": disk, "volume": volume, "kind": "mail", "options": {**options, "bodies": True}}},
                 "read_bodies_note": BODIES_CALL_WHOLE_NOTE}
     path = options.get("path")
     stores = _bodies_stores(rows, unused, store_form)
     indexed = None
-    named = [(r.get("store"), _mail_identifier(r.get("identifier"), unused)) for r in rows if isinstance(r, dict)]
+    named = [(r.get("store"), _mail_key(r, unused)) for r in rows if isinstance(r, dict)]
     named = [(s, i) for s, i in named if i is not None]
     # Round r1217, item 6: wherever the rows shown come from more than one store (not only where an identifier
     # repeats), each is named by its store's number, so no identifier can reach another store's message.
@@ -25782,7 +25814,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
              # Round r1217 (HC r3 item 8: N#IDENTIFIER guessed from row order; HC r2: orphan true and a Mozilla deleted
              # mark read as two states): the headers bring identifier, orphan brings its reason (cdexp 197bbb2b).
              "from": ("identifier",), "to": ("identifier",), "date": ("identifier",), "sender": ("identifier",),
-             "orphan": ("orphan_basis",)},
+             "orphan": ("orphan_basis",),
+             "identifier": ("file_ref",)},  # cdexp 15aa334d: a Maildir message's short name for message
     # Round r1110c, item 4: in 3 of 3 Linux runs the continuation lines carrying the exploit showed the line before
     # them's time (the boot), and a time filter placed them there; continued_left_out counted them, unread.
     # time_after and time_before (cdexp 213ae35e, fd2d0e39): a continuation line's lines before and after, its interval
@@ -25876,7 +25909,7 @@ COLUMNS_ADDED_NOTES = {
              "body_preview (the start of the message's text) says what a message with that subject said; report "
              "what a message relevant to the question says, not only its subject (max_cell_chars shortens it); "
              "identifier names a message for mail's message option (with its store's number where read_bodies gives "
-             "N#IDENTIFIER); orphan_basis says why a message is an orphan in its store (one reason, not a second "
+             "N#IDENTIFIER); file_ref is a Maildir message's short name for that option, null for other mail; orphan_basis says why a message is an orphan in its store (one reason, not a second "
              "state); filled_from_index names the fields a recovered message took from Windows Search's index, "
              "not its store (every field, for a message only in the index)"),
     "text-logs": ("columns_added: columns not asked for, added because a column asked for is read with them: "

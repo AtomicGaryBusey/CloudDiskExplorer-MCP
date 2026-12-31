@@ -608,6 +608,8 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `check-volume` on XFS: quota records checked too; on FAT and exFAT, the finding `folder` | `b8ea249a`, `c717b954` (no feature) |
 | `persistence` on ext and XFS: programs with file capabilities | `371367a5` (feature `persistence-capabilities`) |
 | kind `containers` (the containers, pods, images, volumes and registry logins that Docker, Podman and containerd recorded, and what nothing names any more; `root` for a store on a volume of its own; a Linux triage line) | `5c343d33` (feature `containers`) |
+| `mail` reads Maildir (Dovecot, Postfix, KMail); a row's `file_ref` (`@N`) in `message` and in `read_bodies` | `31a4aab6`, `15aa334d` (feature `mail-maildir`; refused without it) |
+| Files of EROFS images made with dedupe; a note where the whole index of a compressed file is zeros, whose bytes and hash are not the file's | `070655e3`, `ed132f08` (no feature; an older one refuses the first, and gives the second with no note) |
 
 ## Changes that break older callers
 

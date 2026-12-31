@@ -159,12 +159,21 @@ async def test_the_stores_note_names_a_form_cdexp_takes(call, monkeypatch, featu
     assert out["read_bodies_stores_note"] == srv.BODIES_STORES_NOTE.format(stores=2, repeated=1) + form
 
 
-@pytest.mark.parametrize("value, ok", [
-    ("3", True), ("x" * 64, True), ("x" * 65, False), (LONG_STORE + "#3", True), (LONG_STORE + "#" + "9" * 64, True),
-    (LONG_STORE + "#" + "9" * 65, False), ("/" + "s" * 4095 + "#3", True), ("/" + "s" * 4096 + "#3", False),
-    (" " * 70 + "#3", False), ("y" * 70 + "#", False), (" ", False), (3, False)])
-def test_a_message_value_is_checked_as_cdexp_checks_it(value, ok):
-    assert srv._mail_message_ok(value) is ok
+@pytest.mark.parametrize("value, needs", [
+    ("3", None), ("x" * 64, None), ("x" * 65, "mail-maildir"), (LONG_STORE + "#3", "mail-message-store-path"),
+    (LONG_STORE + "#" + "9" * 64, "mail-message-store-path"), (LONG_STORE + "#" + "9" * 65, "mail-maildir"),
+    ("/" + "s" * 4095 + "#3", "mail-message-store-path"), ("/" + "s" * 4096 + "#3", "mail-maildir"),
+    (" " * 70 + "#3", "mail-maildir"), ("y" * 70 + "#", "mail-maildir"),
+    ("@12", "mail-maildir"), ("2#@12", "mail-maildir"), ("/a#b#@12", "mail-maildir"), ("@x", None), ("unused@12", None), ("#@12", None)])
+def test_a_message_value_names_the_feature_it_needs(value, needs):
+    assert srv._mail_message_ok(value) is True  # cdexp refuses what it does not take: a "#" is anywhere in some names
+    found = srv._mail_message_feature(value)
+    assert (found and found[0]) == needs
+
+
+@pytest.mark.parametrize("value", [" ", "", 3, None, "x" * (4096 + 1 + 801)])
+def test_a_message_value_that_no_cdexp_takes_is_refused(value):
+    assert srv._mail_message_ok(value) is False
 
 
 async def test_a_long_store_value_needs_the_feature(call, monkeypatch):
