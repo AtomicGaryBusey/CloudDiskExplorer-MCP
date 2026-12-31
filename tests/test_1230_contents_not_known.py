@@ -72,7 +72,7 @@ async def test_an_export_of_their_folder_copies_the_others_alone(call, damaged, 
     where, paths = damaged
     await call("cdexp_export", paths=["/upper"], folder="whole", purpose="a test of a folder", wait_seconds=60, **where)
     folder = export_root / "whole"
-    copied = {"/" + str(f.relative_to(folder)) for f in (folder / "upper").rglob("*") if f.is_file()}
+    copied = {"/" + f.relative_to(folder).as_posix() for f in (folder / "upper").rglob("*") if f.is_file()}
     assert copied == {"/upper/added.txt", "/upper/written.txt", "/upper/replaced/new.txt"}
     with (folder / "cdexp-manifest.csv").open(newline="", encoding="utf-8") as file:
         rows = {r["path"]: r for r in csv.DictReader(file)}
