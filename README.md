@@ -606,6 +606,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | xfs-deleted and reiserfs-deleted: the same rows, with no hash (`blocks_unsure_rows`); xfs-deleted's hashes of extents that the log does not confirm are marked with any cdexp (`extents_unlogged_rows`) | `72d22a68` (no feature: older builds call such rows free now, with a hash) |
 | `check-volume` on XFS: quota records checked too; on FAT and exFAT, the finding `folder` | `b8ea249a`, `c717b954` (no feature) |
 | `persistence` on ext and XFS: programs with file capabilities | `371367a5` (feature `persistence-capabilities`) |
+| kind `containers` (the containers, pods, images, volumes and registry logins that Docker, Podman and containerd recorded, and what nothing names any more; `root` for a store on a volume of its own; a Linux triage line) | `5c343d33` (feature `containers`) |
 
 ## Changes that break older callers
 

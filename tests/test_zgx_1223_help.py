@@ -35,7 +35,7 @@ OFFERED_SINCE["browser-history", "search_urls"] = "322ec93b"
 CLOCK_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
 OFFERED_SINCE |= {(kind, "clock_corrected"): "f4384b0b" for kind in CLOCK_KINDS} | {("diff", "hash_estimate"): "164023eb", ("diff", "fetch_limit"): "35d3314b", ("diff", "hash_changed"): "c8d81e8a", ("srum", "clock_corrected"): "ffa1f4b8"}
 # Whole kinds only a cdexp with this commit has.
-NEWER_KIND = {"mft-search": "d47f30c2"}
+NEWER_KIND = {"mft-search": "d47f30c2", "containers": "5c343d33"}
 # Names and features a kind's help gives that only a cdexp with this commit has.
 NEWER_NAMES = {
     ("fat-orphans", "unplaced_geometries"): "7bd57f33", ("fat-orphans", "data_start"): "7bd57f33",
@@ -206,6 +206,9 @@ def _columns(kind: str) -> set[str]:
     if kind == "check-disk":  # no table: its rows' keys are written in the function that makes them
         return next(_strings(n) for n in _tree("cdexp/analyses/checks.py").body
                     if isinstance(n, ast.FunctionDef) and n.name == "run_check_disk")
+    if kind == "containers":  # not in columns.json
+        return next(_strings(n.value) for n in _tree("cdexp/containers.py").body
+                    if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "COLUMNS")
     if kind in NO_TABLE:
         return set()
     names = own.get(kind) or [f"ops.{t}_COLUMNS" for t in TABLES.get(kind, [kind.upper().replace("-", "_")])]
