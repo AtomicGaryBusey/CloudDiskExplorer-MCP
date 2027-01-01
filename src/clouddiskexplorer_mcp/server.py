@@ -28709,7 +28709,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -29545,7 +29545,7 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
     if again := _deleted_again(analysis, summary):  # cdexp bf2b83fb: a count only, never a path
         return [{"flag": "deleted_again", "count": again["deleted_again_paths"]}]
     if gaps := _audit_gaps(analysis, summary):
-        return [{"flag": "audit_log_gaps", **gaps}]
+        return [{"flag": "audit_log_gaps", **gaps["audit_log_gaps"]}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
         return [{"flag": "known_bad", "count": summary["known_bad"]}]
     return []
@@ -30094,7 +30094,8 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "typed_installs", "typed_installs_at_least", "typed_installs_left_out", "typed_installs_note",
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
-                  "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note")
+                  "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
+                  "audit_log_gaps", "audit_log_gaps_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -33239,6 +33240,7 @@ async def cdexp_job_results(
         extra.update(again)
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
     extra.update(_log_damage(page.get("analysis"), summary))
+    extra.update(_audit_gaps(page.get("analysis"), summary))
     extra.update(_journal_lost(page.get("analysis"), page.get("summary")))
     if not offset and not scan:
         extra.update(await _save_all(page.get("analysis"), total))
@@ -33638,22 +33640,25 @@ def _wipe_renames(analysis: Any, summary: Any) -> dict[str, Any]:
 
 
 # cdexp 01f5b480: a linuxaudit job's rows can be filtered, its summary counts every gap of the files it read.
-FLAG_NOTES["audit_log_gaps"] = (
+AUDIT_GAPS_NOTE = (
     "audit_log_gaps: the Linux audit log that this job read is not complete. missing_numbers counts the serial numbers that are not in it, in so "
     "many gaps (option kind: lost records lists each, with the times before and after it); deleted_logs counts deleted log files named in its "
     "folder, which were not read. What was recorded there is not in any result, so do not report an event as absent from that time. The "
     "kernel can drop records, a rule can leave events out and old logs are deleted in rotation: it is no sign by itself that someone removed "
     "them. Say in the report that the log was not whole")
+FLAG_NOTES.update(audit_log_gaps=AUDIT_GAPS_NOTE)
 
 
-def _audit_gaps(analysis: Any, summary: dict[str, Any]) -> dict[str, Any]:
-    if analysis != "linuxaudit":
+def _audit_gaps(analysis: Any, summary: Any) -> dict[str, Any]:
+    """What a linuxaudit job's log lacks, by its summary's counts, with the note; {} where nothing is known to be missing."""
+    if analysis != "linuxaudit" or not isinstance(summary, dict):
         return {}
     kinds = summary.get("kinds")
     missing, deleted = _count(summary.get("lost_records")), _count(summary.get("deleted_not_read"))
     gaps = _count(kinds.get("lost records")) if missing and isinstance(kinds, dict) else None
-    return {**({"missing_numbers": missing} if missing else {}), **({"gaps": gaps} if gaps else {}),
-            **({"deleted_logs": deleted} if deleted else {})}
+    shown = {**({"missing_numbers": missing} if missing else {}), **({"gaps": gaps} if gaps else {}),
+             **({"deleted_logs": deleted} if deleted else {})}
+    return {"audit_log_gaps": shown, "audit_log_gaps_note": AUDIT_GAPS_NOTE} if shown else {}
 
 
 # cdexp 22b2f6b7 (feature logfile-damage-fields, asked for): summary.log_damage, null where $LogFile was read whole. Before it a check-times
