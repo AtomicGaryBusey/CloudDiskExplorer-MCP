@@ -15539,7 +15539,7 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
                                                    "(cdexp_volume_info): evidence of its time zone then")
     found = data.get("found", [])
     doubt = await _unread_doubt(disk, volume, "timezone", found)  # /etc/localtime, or the hives, may not have been read
-    if not found and not data.get("volume_recorded_offsets") and not doubt.get("not_read"):
+    if not _system_in_folder(data) and not found and not data.get("volume_recorded_offsets") and not doubt.get("not_read"):
         data["none_found_note"] = ("no zone setting on this volume: removable media seldom keep one. Other evidence: "
                                    "exFAT entries' utc_offsets (cdexp_find utc_offset), a disc's recorded offsets "
                                    "(cdexp_volume_info), the same file on a disk whose zone is known (equal hashes, "
@@ -16076,6 +16076,17 @@ def _named_cut(part: dict[str, Any], *keys: str) -> None:
             part[key], part[f"{key}_total"] = part[key][:ACCOUNTS_NAMED], len(part[key])
 
 
+# cdexp 6c9ce059 (feature program-system-component): usual for a part of another program, and a way to hide one. Counted before the list is cut.
+PROGRAMS_UNLISTED_NOTE = ("programs_unlisted counts the programs that Windows leaves out of its own list of apps (system_component true). That is usual "
+                          "for a part of another program, and a program can also set it so that its user does not see it. By itself it shows neither")
+
+
+def _unlisted_programs(data: dict[str, Any]) -> None:
+    if count := sum(isinstance(p, dict) and p.get("system_component") is True for f in data.get("found") or [] if isinstance(f, dict)
+                    for p in (f.get("programs") if isinstance(f.get("programs"), list) else [])):
+        data |= {"programs_unlisted": count, "programs_unlisted_note": PROGRAMS_UNLISTED_NOTE}
+
+
 def _one_account_programs(data: dict[str, Any]) -> None:
     """What the findings' programs leave out of those installed for one account alone: all of them (an older cdexp, which does not say
     it), or some accounts'."""
@@ -16381,9 +16392,24 @@ async def cdexp_accounts(
     found = out.get("found") or []
     if any(f.get("system") == "linux" and f.get("error") for f in found):
         out["note"] = LINUX_UNREAD_NOTE
-    elif not found and not out.get("not_read"):
+    elif not _system_in_folder(out) and not found and not out.get("not_read"):
         out["note"] = NO_ACCOUNTS_NOTE if LINUX_ACCOUNTS_FEATURE in (await _features() or []) else NO_SAM_NOTE
     return out
+
+
+# cdexp 6c9ce059 (feature systems-in-folders): a view that found nothing says that a Linux or macOS is in a folder of the volume, as in the zip
+# of a collection. Its words name the folder, which is evidence. Our own notes of nothing found would say otherwise, so they give way to it.
+SYSTEM_IN_FOLDER_NOTE = ("system_in_folder: the files of a system are in that folder and not at the root of the volume, and this tool did not read "
+                         "them. So an empty found is not their absence: read the same files below that folder (cdexp_ls, cdexp_read_file)")
+
+
+def _system_in_folder(data: dict[str, Any]) -> bool:
+    """Scrub and cut cdexp's words for a system that is in a folder, and say what to do; whether there are any."""
+    said = data.pop("system_in_folder", None)
+    if data.get("found") or not isinstance(said, str) or not said:
+        return False
+    data |= {"system_in_folder": _scrub(said)[:1000], "system_in_folder_note": SYSTEM_IN_FOLDER_NOTE}
+    return True
 
 
 LINUX_ACCOUNTS_FEATURE = "linux-accounts"
@@ -16489,6 +16515,7 @@ async def cdexp_system(
         _edge_boots(whole)
         _windows_11(whole)
         _one_account_programs(whole)
+        _unlisted_programs(whole)
         _lighter_programs(whole, PAGE_BUDGET - 2000)
 
     data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_TRIMMED, since="e1d0b27",
@@ -16522,7 +16549,7 @@ async def cdexp_system(
             await asyncio.to_thread(_trim_lists, data, (*SYSTEM_TRIMMED, "clock_times"), PAGE_BUDGET - SYSTEM_REST_ROOM,
                                     {"linux": SYSTEM_LINUX_OVERSIZED})
             data |= _system_rest(data, disk, volume)
-    elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
+    elif not _system_in_folder(data) and not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
         try:
             fs_type = str(await _fs_type(disk, volume) or "")
             # A root on ZFS counts where it holds a Linux package database (the owner's backlog pick, 2026-12-11):
@@ -16762,6 +16789,7 @@ async def _system_section(disk: str, volume: str, section: str, offset: int) -> 
                 finding[section] = _scrub_cells(against.get(key))
         if section == "programs":
             _one_account_programs(data)
+            _unlisted_programs(data)
         _one_section(data, section, offset)
 
     out = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, (section,), since="e1d0b27", within=PROGRAM_TIMES,
@@ -16916,6 +16944,7 @@ async def cdexp_network(disk: Disk, volume: Volume, clock_corrected: ClockCorrec
     also as *_utc. A FileZilla profile gives system "file-transfer": servers, tabs and queue (transfers still waiting); a password only as stored."""
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, NETWORK_LISTS,
                                    oversized={"linux": NETWORK_LINUX_OVERSIZED}, clock=clock_corrected)
+    _system_in_folder(data)
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
     if adapters:
         events = await _address_events(disk, volume)  # before found: agents act on what leads
@@ -30237,7 +30266,8 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
                   "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note", "programs_for_all_note",
                   "left_out_no_time", "left_out_no_time_note", "other_devices", "other_devices_note", "other_places", "other_places_note",
-                  "header_times_other", "header_times_other_note")
+                  "header_times_other", "header_times_other_note", "elsewhere", "elsewhere_note", "installations_count",
+                  "installations_count_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -33816,7 +33846,25 @@ SAID_COUNTS = {
         "does not tell which is right, and this is no proof of a change: report both times, and look for other evidence. cdexp_job_results with where "
         + json.dumps({"header_time": {"exists": True}}) + " reads those among the rows"),
 }
+# cdexp 6c9ce059 (feature elsewhere): the kinds that count the files of their own that are not at the usual place. lnk has had its own
+# count and offer since 98b38d4 (_lnk_elsewhere).
+ELSEWHERE_KINDS = ("evtx", "prefetch", "srum", "search-index", "jumplists", "shellbags", "explorer", "sticky-notes", "google-drive", "clock-changes")
+ELSEWHERE_NOTE = ("elsewhere counts files of this kind that are on the volume and not at the usual place (an older installation in Windows.old, "
+                  "another Windows folder, or a copy). This job did not read them, and its notes say where they are. Before you report that "
+                  "something is absent, run the kind again with path for each (clock-changes takes no path: run evtx on those logs), and keep what "
+                  "they tell apart from this installation's")
+SAID_COUNTS.update({(kind, "elsewhere"): ELSEWHERE_NOTE for kind in ELSEWHERE_KINDS})
+# The same cdexp names the installations whose records a job's rows are of, where there are more than one. Their folders are evidence: counted here.
+INSTALLATION_NOTES = {
+    "execution": "installations_count: the rows are of so many Windows installations, or copies of one (summary.installations has their folders), and "
+                 "the artifact of a row says which. Do not report a run of an older installation or a copy as one of the installation in use",
+    "launched": "installations_count: the runs of so many Windows installations, or copies of one, are added together in these rows "
+                "(summary.installations has their folders), so a run count or a first time can be of an older one. Run execution before you report "
+                "one: it has a row for each, and the artifact says which installation",
+}
 FLAG_NOTES.update({name: note for (_, name), note in SAID_COUNTS.items()})
+FLAG_NOTES["installations_count"] = ("installations_count: this job's rows are of more than one Windows installation, or copies of one, and launched adds "
+                                     "their runs together. Say of which installation a run is: the artifact of an execution row tells")
 
 
 def _said_counts(analysis: Any, summary: Any) -> dict[str, Any]:
@@ -33824,6 +33872,9 @@ def _said_counts(analysis: Any, summary: Any) -> dict[str, Any]:
     for (kind, name), note in SAID_COUNTS.items():
         if kind == analysis and isinstance(summary, dict) and (count := _count(summary.get(name))):
             out |= {name: count, f"{name}_note": note}
+    folders = summary.get("installations") if isinstance(summary, dict) else None
+    if (note := INSTALLATION_NOTES.get(str(analysis))) and isinstance(folders, list) and len(folders) > 1:
+        out |= {"installations_count": len(folders), "installations_count_note": note}
     return out
 
 

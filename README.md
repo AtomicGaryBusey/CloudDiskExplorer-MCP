@@ -636,6 +636,9 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `cdexp_find` `with_` `encrypted`: files and folders that the file system itself encrypts (EFS, fscrypt); and the note "encrypted (fscrypt)" on an entry of ext4 or F2FS | `287aff21` (feature `fscrypt-said`, after 0.1.2; the filter is refused without it, and an older one says nothing of fscrypt on ext4) |
 | The browsers of Android in `browser-history`, the `TCC.db` of iOS in `tcc`, the records of other devices in `biome`, with the counts `other_places` and `other_devices` | `b5489f23` (feature `phone-places`, after 0.1.2; an older one answers "none found" for Android's browsers) |
 | `header_times_other` of an `evtx` job, and `header_time` of its rows | `09d54204` (feature `evtx-header-time`, after 0.1.2) |
+| `system_in_folder` in `cdexp_accounts`, `cdexp_network`, `cdexp_system` and `cdexp_timezone`: a Linux or macOS whose files are in a folder, as in a collection's zip, and were not read | `6c9ce059` (feature `systems-in-folders`, after 0.1.2; an older one gives an empty `found` with no word of it) |
+| `elsewhere` on ten Windows kinds (files of the kind in `Windows.old`, another Windows folder or a copy, not read), and `installations_count` on `execution` and `launched` | `6c9ce059` (feature `elsewhere`, after 0.1.2) |
+| `programs_unlisted` in `cdexp_system`, and `system_component`, `parent_key` and `release_type` of a program | `6c9ce059` (feature `program-system-component`, after 0.1.2) |
 
 ## Changes that break older callers
 
