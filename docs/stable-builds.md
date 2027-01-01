@@ -84,6 +84,41 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20270101c: d65a654 (named 2027-01-01, 15:21 PST, tag object 574e165441b2a93882e09fd789022c843ef89d2b)
+
+cdexp: `stable-20270101c` (4cd64861, tag object 6a285b8f9672c011bc00c1d106bc33fc2b69ee4d).
+
+New since 20270101b:
+
+- **Kind `persistence` reads Windows:** Run keys, services and drivers, Winlogon, Startup folders, WMI subscriptions, accounts' COM classes, open commands and Group Policy scripts. `cdexp_system` offers it. What of them could not be read leads the result (`persistence_not_whole`).
+- **A time filter says what it left out:** `left_out_no_time` counts the records whose time is not known; with an older cdexp a note says that they are not counted.
+- **A file that is given encrypted says so** (`encrypted`, EFS and fscrypt) when it is read, hashed, searched or typed; `cdexp_find` finds such files.
+- **Other places of a volume are named:** a second system in a folder, files of a kind in `Windows.old` or a copy, and the browsers of Android and iOS.
+- **Microsoft Store apps** of each account are in `cdexp_system`, and `launched` names the package of one that ran.
+- **NTFS files that were deleted together with their folder keep their path** (cdexp 21f81ead). A path in an earlier report can differ; the ref does not. cdexp makes an index that has deleted files again, once.
+- It names itself 0.1.1: the public release 0.1.1 is 20270101b with that number, and does not have the changes above.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 13,375 passed, 0 failed, 91 skipped (four parts at once) | 8:12, the longest part |
+| Windows 11 x64 | 1 | 13,337 passed, 0 failed, 129 skipped (an Azure machine, build 26200.10251, standard user) | 28:56 |
+| Windows 11 ARM64 (RTX) | 2 | 13,366 passed, 0 failed, 100 skipped; at most 1,751 local ports in TIME_WAIT | 27:38 |
+| Linux ARM64 (ZGX) | 2 | 13,366 passed, 0 failed, 100 skipped | 21:43 |
+| Linux x64 (a cloud machine, from ZGX) | | not run when the build was named | |
+
+cdexp's own whole runs of 4cd64861, as its session reported them: macOS 11,400 passed, 0 failed; Linux ARM64 11,436 passed, 0 failed; Windows 11 ARM64 11,419 passed, 0 failed; Windows 11 x64 11,414 passed, 0 failed, 174 skipped.
+
+Known in it:
+
+- cdexp's own known faults are in its record.
+- `persistence` does not read Office add-ins, browser extensions, Winsock providers, credential providers and the Explorer's own extensions; its summary says so.
+- One test, test_270101_encrypted_said, needs about 4.5 GB of memory: it unpacks a 2 GiB image whole. No fault of the server; corrected on main after the name.
+- Secrets need macOS: the approval prompts for Windows and Linux, and KeePass, are not in it.
+
+Rollback: 20270101b.
+
+Deployed: this Mac, 2027-01-01 15:22 (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). Windows 11 ARM64 (RTX), 2027-01-01 15:22 PST: tags verified, cdexp doctor 21 ok, 2 missing. Linux ARM64 (ZGX), 2027-01-01 15:22 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01 15:24 PST: tags verified, cdexp doctor 23 ok, 2 missing, a test export right, 16 of 16 files of the compressed NTFS fixture as before.
+
 ### mcp-stable-20270101b: 6bff932 (named 2027-01-01, 08:56 PST, tag object a9367651f7eb0e44af7411996da5e52d207a9e19)
 
 cdexp: `stable-20270101b` (8e817651, tag object cd8068f2c61222cde7e74a4aa17e7329e9d2f4af), which is cdexp's release 0.1.2 (`v0.1.2`).

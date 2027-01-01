@@ -4,6 +4,7 @@ say so. Until then a hash of such a file, and no match in it, looked like any ot
 from __future__ import annotations
 
 import lzma
+import shutil
 import subprocess
 
 import pytest
@@ -76,7 +77,8 @@ async def test_real_images(call, cdexp_env, tmp_path, image, how):
     source = CDEXP_SRC / "tests" / "fixtures" / f"{image}.xz"
     if not await srv._declared(srv.ENCRYPTED_FEATURE) or not source.exists():
         pytest.skip("this cdexp has no encrypted-said (before 60b42151)")
-    (tmp_path / image).write_bytes(lzma.decompress(source.read_bytes()))
+    with lzma.open(source) as packed, open(tmp_path / image, "wb") as out:  # in parts: refs-efs.vhd is 2 GiB, and whole it took over 4 GiB of memory
+        shutil.copyfileobj(packed, out, 1 << 20)
     subprocess.run([str(CDEXP), "add", f"sealed{how}", str(tmp_path / image)], env=cdexp_env, check=True, capture_output=True)
     volumes = (await call("cdexp_disk_info", disk=f"sealed{how}"))["volumes"]
     on = {"disk": f"sealed{how}", "volume": next(v["label"] for v in volumes if v["fs_type"] in ("ext", "refs"))}
