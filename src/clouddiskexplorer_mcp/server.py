@@ -21022,7 +21022,7 @@ ONE_WINDOWS_HELP = "With no path one Windows folder is read: a Windows.old besid
 for _kind in ("prefetch", "srum", "search-index"):  # evtx's is in HELP_MORE: its help is at its limit
     _help_more(_kind, ONE_WINDOWS_HELP)
 HELP_MORE["evtx"] += " " + ONE_WINDOWS_HELP + (
-    " after and before leave out every event whose time_created is null, with no count. An event that another computer forwarded (the "
+    " after and before leave out every event whose time_created is null; from cdexp fba9bcb9 (feature left-out-no-time) left_out_no_time counts them. An event that another computer forwarded (the "
     "ForwardedEvents log) can be one: before you report that nothing was logged in a period, run that log again without them (path) and "
     "read the rows where time_created does not exist.")
 _help_more("tasks", ("Where the volume has a Windows.old, a cdexp before ed242bb2 can set one installation's registry against the other's task file: "
@@ -28835,7 +28835,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_ran_not_installed(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_left_out_no_time(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -29633,12 +29633,14 @@ def _count(value: Any) -> int | None:
 
 
 def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
-    """log_damaged, journal_lost, _kind_flags, then event_records_lost and chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
+    """log_damaged, journal_lost, left_out_no_time, _kind_flags, then event_records_lost and chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
     undecoded, events = _decode_failures(summary), _events_lost(summary)
     damage = _log_damage(analysis, summary)
     lost = _journal_lost(analysis, summary).get("journal_lost")
+    timeless = _left_out_no_time(analysis, summary).get("left_out_no_time")
     return ([{"flag": "log_damaged", **damage["log_damage"]}] if damage else []) + (
-        [{"flag": "journal_lost", "lost": lost}] if lost else []) + _kind_flags(analysis, summary) + (
+        [{"flag": "journal_lost", "lost": lost}] if lost else []) + (
+        [{"flag": "left_out_no_time", "count": timeless}] if timeless else []) + _kind_flags(analysis, summary) + (
         [{"flag": "event_records_lost", **events}] if events else []) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
 
 
@@ -30225,7 +30227,8 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
-                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note", "programs_for_all_note")
+                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note", "programs_for_all_note",
+                  "left_out_no_time", "left_out_no_time_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -33372,6 +33375,7 @@ async def cdexp_job_results(
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
     extra.update(_log_damage(page.get("analysis"), summary))
     extra.update(_audit_gaps(page.get("analysis"), summary))
+    extra.update(_left_out_no_time(page.get("analysis"), summary))
     extra.update(_ran_not_installed(page.get("analysis"), summary))
     extra.update(_journal_lost(page.get("analysis"), page.get("summary")))
     if not offset and not scan:
@@ -33769,6 +33773,20 @@ FLAG_NOTES.update(wipe_renames=WIPE_RENAMES_NOTE)
 def _wipe_renames(analysis: Any, summary: Any) -> dict[str, Any]:
     count = _count(summary.get("wipe_renames")) if analysis == "journal" and isinstance(summary, dict) else None
     return {"wipe_renames": count, "wipe_renames_note": WIPE_RENAMES_NOTE} if count else {}
+
+
+# cdexp fba9bcb9 (feature left-out-no-time, asked for here): a job with a time filter left rows out because their time in UTC is not known.
+LEFT_OUT_NO_TIME_KINDS = ("evtx", "browser-history", "text-logs", "journal")
+LEFT_OUT_NO_TIME_NOTE = (
+    "left_out_no_time counts the records that fit this job's other options but have no time known in UTC, so its time filter (after and before, "
+    "or since and until) left them out of the rows. Each can be from the time asked for, so do not report that nothing else happened then. Run "
+    "the same analysis without the time filter to read them")
+FLAG_NOTES.update(left_out_no_time=LEFT_OUT_NO_TIME_NOTE)
+
+
+def _left_out_no_time(analysis: Any, summary: Any) -> dict[str, Any]:
+    count = _count(summary.get("left_out_no_time")) if analysis in LEFT_OUT_NO_TIME_KINDS and isinstance(summary, dict) else None
+    return {"left_out_no_time": count, "left_out_no_time_note": LEFT_OUT_NO_TIME_NOTE} if count else {}
 
 
 # cdexp 01f5b480: a linuxaudit job's rows can be filtered, its summary counts every gap of the files it read.

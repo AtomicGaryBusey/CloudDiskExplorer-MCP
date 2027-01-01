@@ -632,6 +632,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | Windows programs installed for one account alone, in `cdexp_system` and kind `launched`, with the accounts that could not be read | `7dccb17c` (feature `system-user-programs`; with an older one they are missing, and `ran_not_installed` can name them: this server's next build says so) |
 | Windows answers that were wrong or silent: `persistence` says that it reads nothing of Windows, `tasks` keeps a Windows.old apart, `ps-history` reads every profile, `crypto-inventory` finds SSH keys on Windows and macOS, a forwarded event in `evtx` has its time | `ed242bb2` (no feature; with an older one this server's next build warns in a `persistence` job of 0 rows, and in the help of the others) |
 | EROFS images made with both `ztailpacking` and `fragments`: the ends of their files are read right | `f79d186e` (no feature; an older one can give wrong bytes there with no note: index such a volume again after the update) |
+| `left_out_no_time` on an `evtx`, `browser-history`, `text-logs` or `journal` job and in `cdexp_flagged`: the rows that a time filter left out because their time is not known | `fba9bcb9` (feature `left-out-no-time`, after 0.1.2; an older one leaves them out with no count) |
 
 ## Changes that break older callers
 

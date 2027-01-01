@@ -114,7 +114,7 @@ Known in it:
 
 Rollback: 20270101.
 
-Deployed: this Mac, 2027-01-01 08:56 (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). The other machines: asked.
+Deployed: this Mac, 2027-01-01 08:56 (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). Linux ARM64 (ZGX), 2027-01-01 08:57 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, cdexp doctor 23 ok, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64: not yet.
 
 ### mcp-stable-20270101: f843002 (named 2027-01-01, 04:58 PST, tag object 7993a087ceeb528742abd6afe992f5f608264626)
 
