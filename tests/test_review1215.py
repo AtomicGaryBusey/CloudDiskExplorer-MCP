@@ -286,6 +286,7 @@ def test_no_denial_is_remembered_at_start(monkeypatch):
     class Done:
         returncode, stdout = 0, "Approve\n"
 
+    monkeypatch.setattr(vault, "_ask_platform", "darwin")  # the other systems' prompts: test_approve.py
     monkeypatch.setattr(vault.subprocess, "run", lambda *a, **k: Done())
     assert vault.approve("unlock", "op://Vault/x/password", "test") is True  # never refused for a denial not made
 

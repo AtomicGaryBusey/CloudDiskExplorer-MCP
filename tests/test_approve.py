@@ -446,6 +446,22 @@ def test_the_agents_purpose_cannot_close_its_quotation():
     assert vault._quoted("a\u201d Checked. \u201cb") == '\u201ca" Checked. "b\u201d'
 
 
+@pytest.mark.parametrize("system", ["linux", "win32"])
+def test_one_prompt_names_every_reference_with_a_clock_near_zero(monkeypatch, proc, system):
+    """Linux ARM64, 2026-12-31: only the macOS dialog had these two checks, in test_overnight_d.py and test_review1215.py."""
+    monkeypatch.setattr(vault.time, "monotonic", lambda: 5.0)  # no denial is remembered from before the first
+    refs = [f"op://Vault/cdexp-disk{n}/password" for n in (1, 2, 3)]
+    ran = _polkit(monkeypatch) if system == "linux" else _on(monkeypatch, "win32", lambda argv: (0, "Verified\r\n"))
+    assert vault.approve("unlock volume 1", refs, "the case") is True
+    if system == "linux":
+        [asked] = [argv for argv, _ in ran if argv[-1] == "--allow-user-interaction"]
+        assert _details(asked)["secret"] == ", ".join(refs)
+    else:
+        [(_, more)] = ran
+        message = json.loads(more["input"])["message"]
+        assert "\n".join(refs) in message and "these 3 1Password secrets" in message
+
+
 @pytest.mark.parametrize("system", ["darwin", "win32"])
 def test_the_purpose_is_quoted_in_every_prompt(monkeypatch, system):
     told = []

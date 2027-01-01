@@ -76,6 +76,6 @@ On Linux, if the screen was locked, you can find a prompt when you unlock it. It
 
 `cdexp` keeps the secret only in memory. When `cdexp` stops, you must approve the use again.
 
-Versions 0.1.0 and 0.1.1 of `cdexp` write a part of the address of such a disk to files: the host and the path. They do not write the query, which contains the signature of an Azure or AWS link. But if you recover files with `cdexp_carve` from an image in such a disk, the file `cdexp-manifest.csv` in the export folder can contain the signature. Later versions do not do this.
+Versions 0.1.0 and 0.1.1 of `cdexp` write a part of the address of such a disk to files: the host and the path. They do not write the query, which contains the signature of an Azure or AWS link. But there is one exception: an image in such a disk. If you export files from that image with version 0.1.0, or use `cdexp_carve` on it with version 0.1.1, the file `cdexp-manifest.csv` contains the signature. Later versions do not do this.
 
 If a reference does not have the first part that you set, the server does not accept it. It does not show a dialog.

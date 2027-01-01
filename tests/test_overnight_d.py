@@ -30,6 +30,7 @@ def test_one_dialog_names_every_reference(prefix, monkeypatch):
         shown.append(argv[3])
         return subprocess.CompletedProcess(argv, 0, stdout="Approve\n", stderr="")
 
+    monkeypatch.setattr(vault, "_ask_platform", "darwin")  # the other systems' prompts: test_approve.py
     monkeypatch.setattr(vault.subprocess, "run", run)
     assert vault.approve("unlock volume 1 of disk \"a\"", REFS, "open the archive")
     assert len(shown) == 1 and all(ref in shown[0] for ref in REFS) and "these 3 1Password secrets" in shown[0]
