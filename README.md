@@ -45,8 +45,9 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
   cdexp older than `9e298b74` (0.1.1 is newer) could hang on its first request.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its release
-  [0.1.1](https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.1) or later; cdexp 0.1.0 is too old. This server's release 0.1.0
-  was tested with it. A feature added here since can need cdexp's main: the "cdexp versions" table below says which feature needs which
+  [0.1.2](https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.2) or later, which has every commit that the table below
+  named when it came out. 0.1.1 works too, and this server's release 0.1.0 was tested with it, but some of its answers are wrong or silent
+  ([docs/stable-builds.md](docs/stable-builds.md) names them); cdexp 0.1.0 is too old. A feature added here since can need cdexp's main: the "cdexp versions" table below says which feature needs which
   commit. Set `CDEXP_MCP_CDEXP` to its path (`.venv/bin/cdexp` in its checkout, `.venv\Scripts\cdexp.exe` on
   Windows), or put it on `PATH`.
 - For secrets only: macOS with someone logged in (each use is approved in an `osascript` dialog), and
@@ -593,8 +594,8 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | Both of these on Btrfs; on F2FS and EROFS | `dc225829` (feature `btrfs-xattrs`); `3d2ee523` (feature `f2fs-erofs-xattrs`) |
 | `cdexp_find` `with_` `user-ea` and `acl`, and `ea` on ext and XFS | `bde8fb83` (feature `find-xattrs`; refused without it) |
 | `cdexp_find` `with_` `metacopy` | `f63f9ac7` (feature `overlay-metacopy`; refused without it) |
-| `known_bad_copies` of `cdexp_export`: copies that match a known-bad hash set | `32b1b0c5` (feature `export-known-bad`) |
-| `known_bad_compared` of `cdexp_export`: how much of the volume was looked up in a known-bad hash set | `86b03c72` (feature `export-known-bad-compared`) |
+| `known_bad_copies` of `cdexp_export`: copies that match a known-bad hash set | `12eaf59a` (feature `export-known-bad`) |
+| `known_bad_compared` of `cdexp_export`: how much of the volume was looked up in a known-bad hash set | `daaea3e7` (feature `export-known-bad-compared`) |
 | `unix_owner` of a file on APFS and HFS+ | `8a802180` (feature `mac-owner`) |
 | What macOS keeps in `._NAME` files: `xattrs` in `cdexp_stat`, rows of the analysis `quarantine`, and the offer of it | `e7405f72` (feature `appledouble`; not offered without it) |
 | `mac_flags` of a file on APFS and HFS+; `cdexp_find` `with_` `mac-hidden`, `mac-dataless`; `dataless` of an empty folder in `cdexp_ls` | `fcd706b8` (feature `mac-flags`; the filters are refused without it) |

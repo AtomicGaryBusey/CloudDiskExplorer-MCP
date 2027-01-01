@@ -29,7 +29,7 @@ An agent can do these tasks:
 - An agent can write files only in the export folder. If you do not set an export folder, the agent cannot export.
 - An agent cannot write in the record of a case. If you change a setting, it can add notes and bookmarks.
 
-If the agent waits for the answer of a tool for more than one minute, macOS and Windows do not go to sleep automatically during that time. A long analysis can continue after the tool gives its answer. `cdexp` versions after 0.1.1 also prevent automatic sleep during an analysis of more than one minute. With `cdexp` 0.1.1, the computer can go to sleep during the analysis, and the analysis stops until you use the computer again. You can still put the computer to sleep. To change this, refer to [Settings](settings.md).
+If the agent waits for the answer of a tool for more than one minute, macOS and Windows do not go to sleep automatically during that time. A long analysis can continue after the tool gives its answer. `cdexp` 0.1.2 and later versions also prevent automatic sleep during an analysis of more than one minute. With `cdexp` 0.1.1, the computer can go to sleep during the analysis, and the analysis stops until you use the computer again. You can still put the computer to sleep. To change this, refer to [Settings](settings.md).
 
 `cdexp` writes its own files while an agent works. It keeps indexes and copies of the data that it read in its cache. It also keeps the results of the analyses. When `cdexp` stops correctly, it deletes these results.
 
