@@ -48,4 +48,6 @@ If you do not click in two minutes, the server does not use the secret. After **
 
 `cdexp` keeps the secret only in memory. When `cdexp` stops, you must approve the use again.
 
+Versions 0.1.0 and 0.1.1 of `cdexp` write a part of the address of such a disk to files: the host and the path. They do not write the query, which contains the signature of an Azure or AWS link. But if you recover files with `cdexp_carve` from an image in such a disk, the file `cdexp-manifest.csv` in the export folder can contain the signature. Later versions do not do this.
+
 If a reference does not have the first part that you set, the server does not accept it. It does not show a dialog.
