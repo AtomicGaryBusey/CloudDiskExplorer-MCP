@@ -91,6 +91,12 @@ def test_anything_else_is_a_denial_and_cools_down(prefix, monkeypatch, stdout, c
         vault.approve("open a disk", "op://Vault/cdexp-a/password", "test")
 
 
+@pytest.fixture(autouse=True)
+def on_a_mac(monkeypatch):
+    """The dialog's tests are the Mac's on every system; the other systems' tests set their own."""
+    monkeypatch.setattr(vault, "_ask_platform", "darwin")
+
+
 def _stub_op(tmp_path: Path, monkeypatch, body: str) -> Path:
     stub = tmp_path / "op-stub"
     posix_shell_only()

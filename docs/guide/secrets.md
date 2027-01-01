@@ -4,7 +4,7 @@ An agent can open a disk that has a secret address, and it can unlock an encrypt
 
 This function has these limits:
 
-- It operates only on macOS, and a person must be at the computer.
+- A person must be at the computer. On Windows, the computer must have Windows 11 and Windows Hello. On Linux, it must have a desktop and polkit.
 - It does not operate until you set it up.
 - We did tests only with the configuration that this page shows.
 
@@ -22,6 +22,13 @@ Prepare these items:
 The server runs `COMMAND read --no-newline REFERENCE` to read a secret, and `COMMAND item create` to store one. The program `op` of 1Password has these functions.
 
 In our tests, the command was a small script that starts `op`. The script used a 1Password service account that can read one vault only. We did no tests of `op` with the 1Password app.
+
+On Linux, an administrator must also install a file:
+
+1. Use the account that runs the server. Run `.venv/bin/clouddiskexplorer-mcp polkit-policy`.
+2. Put the text that the command shows in this file: `/usr/share/polkit-1/actions/io.github.atomicgarybusey.clouddiskexplorer-mcp.use-secret.policy`.
+
+If the account has no password, the server does not use secrets.
 
 ## Store a secret
 
@@ -41,10 +48,14 @@ If the secret is a key file, add `--file` and the name of the file to the comman
 
 1. The agent gives the reference and the purpose.
 2. A dialog on the computer shows the operation, the reference and the purpose.
-3. Read the dialog. If you agree with it, click **Approve**. If you do not agree, click **Deny**.
-4. After you click **Approve**, the server reads the secret and gives it to `cdexp`.
+3. Read the dialog. If you agree with it, approve the use:
+   - On macOS, click **Approve**.
+   - On Windows, use Windows Hello: your PIN, your fingerprint or your face.
+   - On Linux, type the password of your account.
+4. If you do not agree, click **Deny** or **Cancel**.
+5. After you approve, the server reads the secret and gives it to `cdexp`.
 
-If you do not click in two minutes, the server does not use the secret. After **Deny**, the server does not show a new dialog for 30 seconds.
+If you do not approve in two minutes, the server does not use the secret. After you refuse, the server does not show a new dialog for 30 seconds.
 
 `cdexp` keeps the secret only in memory. When `cdexp` stops, you must approve the use again.
 

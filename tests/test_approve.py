@@ -1,0 +1,206 @@
+"""Approving a secret on Windows (Windows Hello) and on a Linux desktop (polkit): the owner's decisions of 2026-12-31. Only the
+system's own "yes" approves; whatever cannot ask a person refuses. No prompt is shown by these tests."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import pytest
+
+from clouddiskexplorer_mcp import hello, vault
+
+REF = "op://Vault/cdexp-disk1/password"
+
+
+@pytest.fixture(autouse=True)
+def fresh(monkeypatch, tmp_path):
+    monkeypatch.setattr(vault, "_denied_at", None)
+    monkeypatch.setenv(vault.OP_ENV, str(tmp_path / "op"))
+
+
+def _on(monkeypatch, system: str, answers) -> list:
+    """`answers(argv)` gives (exit code, stdout) or an exception; the runs are recorded."""
+    ran: list = []
+
+    def run(argv, **more):
+        ran.append((argv, more))
+        said = answers(argv)
+        if isinstance(said, Exception):
+            raise said
+        out = said[1] if more.get("text") else said[1].encode()
+        return subprocess.CompletedProcess(argv, said[0], stdout=out, stderr=out[:0])
+    monkeypatch.setattr(vault, "_ask_platform", system)
+    monkeypatch.setattr(vault.subprocess, "run", run)
+    return ran
+
+
+def _ask(purpose: str = "the case", operation: str = "unlock volume 1") -> bool:
+    return vault.approve(operation, REF, purpose)
+
+
+# -- Windows ---------------------------------------------------------------------------------------------------------------
+
+def test_hello_is_asked_in_its_own_process_and_the_agents_words_go_on_stdin(monkeypatch):
+    ran = _on(monkeypatch, "win32", lambda argv: (0, "Verified\r\n"))
+    assert _ask("read \u202e it\n") is True
+    (argv, more), = ran
+    assert argv == [sys.executable, "-I", "-m", "clouddiskexplorer_mcp.hello"]
+    sent = json.loads(more["input"])
+    assert REF in sent["message"] and "read \\u202e it\\n" in sent["message"] and sent["seconds"] == vault.APPROVAL_SECONDS
+    assert more["timeout"] > vault.APPROVAL_SECONDS
+
+
+@pytest.mark.parametrize("said", [(1, "Canceled"), (1, "RetriesExhausted"), (1, "timeout"), (1, "Verified"), (0, "verified"),
+                                  (0, "Available"), (0, "Verified\nVerified"), subprocess.TimeoutExpired("x", 1)])
+def test_anything_but_verified_is_a_denial_and_cools_down(monkeypatch, said):
+    _on(monkeypatch, "win32", lambda argv: said)
+    assert _ask() is False
+    with pytest.raises(vault.SecretError, match="just denied"):
+        _ask()
+
+
+@pytest.mark.parametrize("said, words", [(OSError("no"), "could not be started"), ((1, "failed"), "Windows 11"), ((1, ""), "Windows 11"),
+                                         ((3221225477, ""), "Windows 11"), *(((1, word), why) for word, why in vault.HELLO_CANNOT.items())])
+def test_where_hello_cannot_ask_it_is_said_and_is_no_denial(monkeypatch, said, words):
+    _on(monkeypatch, "win32", lambda argv: said)
+    for _ in range(2):  # no cooldown: nobody denied anything
+        with pytest.raises(vault.SecretError) as told:
+            _ask()
+        assert words in str(told.value)
+
+
+@pytest.mark.parametrize("given", [None, "", "op.exe", "bin/op.exe"])
+def test_windows_needs_ops_full_path_before_anybody_is_asked(monkeypatch, given):
+    ran = _on(monkeypatch, "win32", lambda argv: (0, "Verified"))
+    monkeypatch.delenv(vault.OP_ENV) if given is None else monkeypatch.setenv(vault.OP_ENV, given)
+    with pytest.raises(vault.SecretError, match="full path"):
+        _ask()
+    assert not ran
+
+
+def test_hellos_words_and_its_operations_id():
+    assert hello.word(0, hello.ANSWERS) == "Verified" and hello.word(6, hello.ANSWERS) == "Canceled"
+    assert [hello.word(v, hello.ANSWERS) for v in (-1, 7, None, True, False, "0")] == ["failed"] * 6
+    assert hello.AVAILABILITY == ("Available", "DeviceNotPresent", "NotConfiguredForUser", "DisabledByPolicy", "DeviceBusy")
+    assert str(hello.operation_iid("enum(Windows.Security.Credentials.UI.UserConsentVerificationResult;i4)")) \
+        == "fd596ffd-2318-558f-9dbe-d21df43764a5"
+
+
+class _Fake:
+    def __init__(self, available="Available", says="Verified"):
+        self.says, self.asked, self.ready = says, [], available
+
+    def available(self):
+        return self.ready
+
+    def ask(self, message, seconds):
+        self.asked.append((message, seconds))
+        return self.says
+
+
+@pytest.mark.parametrize("fake, argv, sent, printed, code, asked", [
+    (_Fake(), [], b'{"message": "m", "seconds": 5}', "Verified", 0, [("m", 5.0)]),
+    (_Fake(says="Canceled"), [], b'{"message": "m", "seconds": 5}', "Canceled", 1, [("m", 5.0)]),
+    (_Fake("NotConfiguredForUser"), [], b'{"message": "m", "seconds": 5}', "NotConfiguredForUser", 1, []),
+    (_Fake(), ["--check"], b"", "Available", 0, []), (_Fake(), [], b"not json", "failed", 1, [])])
+def test_hellos_process(monkeypatch, capsys, fake, argv, sent, printed, code, asked):
+    import io
+    monkeypatch.setattr(hello, "_Windows", lambda: fake)
+    monkeypatch.setattr(sys, "argv", ["hello", *argv])
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(sent)))
+    assert hello.main() == code and capsys.readouterr().out.strip() == printed and fake.asked == asked
+
+
+def test_hello_shows_nothing_and_says_what_it_can_do_here():
+    done = subprocess.run([sys.executable, "-m", "clouddiskexplorer_mcp.hello", "--check"], capture_output=True, text=True, timeout=60)
+    said = done.stdout.strip()
+    if sys.platform == "win32":
+        assert said in (*hello.AVAILABILITY, "failed") and (done.returncode == 0) == (said == "Available")
+    else:
+        assert (done.returncode, said) == (1, "failed")
+
+
+# -- a Linux desktop ------------------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def proc(monkeypatch):
+    """/proc/self/stat of a program whose name holds ") 1 2": its 22nd field, the start time, is 777."""
+    real = Path.read_text
+    stat = "41 (a) 1 2) S " + " ".join(str(n) for n in range(4, 22)) + " 777 23 24"
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: stat if str(self) == "/proc/self/stat" else real(self, *a, **k))
+    monkeypatch.setattr(os, "getuid", lambda: 1000, raising=False)
+
+
+def _polkit(monkeypatch, needed=(2, ""), asked=(0, ""), found=(0, 'o "/org/freedesktop/Accounts/User1000"\n'), mode=(0, "i 0\n")):
+    def answers(argv):
+        if argv[0] == "/usr/bin/busctl":
+            return found if "FindUserById" in argv else mode
+        assert argv[0] == "/usr/bin/pkcheck"
+        return asked if argv[-1] == "--allow-user-interaction" else needed
+    return _on(monkeypatch, "linux", answers)
+
+
+def _details(argv: list[str]) -> dict[str, str]:
+    return {argv[i + 1]: argv[i + 2] for i, word in enumerate(argv) if word == "--detail"}
+
+
+def test_polkit_asks_for_the_password_with_the_agents_words_as_values(monkeypatch, proc):
+    ran = _polkit(monkeypatch)
+    assert _ask("x" * 199 + "\n$(secret)", "open \u202edisk") is True
+    first, second = (argv for argv, _ in ran if argv[0] == "/usr/bin/pkcheck")
+    assert second == [*first, "--allow-user-interaction"]
+    assert first[1:5] == ["--action-id", vault.POLKIT_ACTION, "--process", f"{os.getpid()},777,1000"]
+    told = _details(first)
+    assert told["secret"] == REF and told["operation"] == "open \\u202edisk"
+    assert told["purpose"] == "x" * 199 + "\\…"  # escaped, then cut at 200
+    assert ran[-1][1]["timeout"] == vault.APPROVAL_SECONDS
+
+
+@pytest.mark.parametrize("asked", [(1, ""), (3, ""), (127, ""), (-9, ""), subprocess.TimeoutExpired("x", 1)])
+def test_polkits_other_answers_are_denials(monkeypatch, proc, asked):
+    _polkit(monkeypatch, asked=asked)
+    assert _ask() is False
+    with pytest.raises(vault.SecretError, match="just denied"):
+        _ask()
+
+
+@pytest.mark.parametrize("more, words", [
+    ({"needed": (0, "")}, "with nobody asked"), ({"needed": (1, "")}, "polkit-policy"), ({"needed": (127, "")}, "polkit-policy"),
+    ({"asked": (2, "")}, "SSH"), ({"needed": OSError("none")}, "could not be started"), ({"mode": (0, "i 2\n")}, "has none"),
+    ({"mode": (0, "i 1\n")}, "has none"), ({"mode": (1, "i 0\n")}, "has none"), ({"mode": OSError("none")}, "has none"),
+    ({"found": (1, "")}, "has none"), ({"found": (0, 'o "/other"')}, "has none"),
+    ({"found": subprocess.TimeoutExpired("x", 1)}, "has none")])
+def test_where_polkit_cannot_ask_for_a_password_it_is_said_and_is_no_denial(monkeypatch, proc, more, words):
+    ran = _polkit(monkeypatch, **more)
+    for _ in range(2):
+        with pytest.raises(vault.SecretError) as told:
+            _ask()
+        assert words in str(told.value)
+    assert ("asked" in more) == any(argv[-1] == "--allow-user-interaction" for argv, _ in ran)
+
+
+def test_the_policy_file(monkeypatch, capsys):
+    monkeypatch.setattr(vault, "_ask_platform", "linux")
+    monkeypatch.setattr(os, "getuid", lambda: 1234, raising=False)
+    assert vault.policy_main([]) == 0
+    action, = ET.fromstring(capsys.readouterr().out.encode()).findall("action")
+    assert action.get("id") == vault.POLKIT_ACTION
+    assert {d.tag: d.text for d in action.find("defaults")} == {"allow_any": "no", "allow_inactive": "no", "allow_active": "auth_self"}
+    assert action.find("annotate").attrib == {"key": "org.freedesktop.policykit.owner"} and action.find("annotate").text == "unix-user:1234"
+    assert all(f"$({name})" in action.find("message").text for name in ("operation", "secret", "purpose"))
+
+
+def test_the_policy_file_is_linuxs(monkeypatch, capsys):
+    monkeypatch.setattr(vault, "_ask_platform", "darwin")
+    assert vault.policy_main([]) == 1 and capsys.readouterr().out == ""
+
+
+def test_any_other_system_is_refused(monkeypatch):
+    ran = _on(monkeypatch, "freebsd14", lambda argv: (0, "Approve"))
+    with pytest.raises(vault.SecretError, match="refused on this system"):
+        _ask()
+    assert not ran

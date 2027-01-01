@@ -83,8 +83,8 @@ Only when a new `mcp-stable-*` is named. Never `git pull` main into a stable che
    ```
 
    Optional variables are set only where the owner chose them for that machine: `CDEXP_MCP_EXPORT_ROOT` (export),
-   `CDEXP_MCP_SECRET_PREFIX` (1Password references; the approval dialog is macOS only, so secrets fail closed
-   elsewhere), `CDEXP_MCP_CASE_WRITE` (only `1` turns on writing to the case record), `CDEXP_MCP_HIDE_SOURCES`
+   `CDEXP_MCP_SECRET_PREFIX` (1Password references; each use is approved at the computer's own screen, and README's "Secrets" says
+   what Windows and Linux need first), `CDEXP_MCP_CASE_WRITE` (only `1` turns on writing to the case record), `CDEXP_MCP_HIDE_SOURCES`
    (evaluations).
 5. **Restart**: a running session keeps the old server and the old environment until `/mcp` reconnects it or a new
    session starts. Restart Claude Code itself after installing a helper program (unrar, PhotoRec), since the server

@@ -36067,6 +36067,8 @@ def main() -> None:
     import sys
     if sys.argv[1:2] == ["store-secret"]:
         raise SystemExit(vault.store_main(sys.argv[2:]))
+    if sys.argv[1:2] == ["polkit-policy"]:
+        raise SystemExit(vault.policy_main(sys.argv[2:]))
     for signum in _stop_signals():
         signal.signal(signum, _stop_and_exit)
     server_process.numbers = lambda: jobnumbers.reserve(_first_generation, GENERATION_ROOM)  # at the first cdexp gui

@@ -1,13 +1,15 @@
-"""Secrets from 1Password, each use approved by a person in a macOS dialog.
+"""Secrets from 1Password, each use approved by a person: in a dialog on macOS, with Windows Hello, or with polkit on Linux.
 
 An agent names a secret only by its 1Password reference (op://VAULT/cdexp-disk1/password). The value never
 reaches the agent: this server reads it with `op-agents read`, hands it to cdexp in a request body (never on a
 command line, which other local users can see), and removes it from anything cdexp answers. cdexp holds it in
 memory only (a transient disk, an unsaved unlock), so 1Password stays the one place it is stored.
 
-Every read is approved first in a native dialog on the Mac, which shows the operation, the reference and the
-agent's stated purpose. The model cannot see or answer it, and no MCP client setting can: Deny is the default
-button, and nobody answering within two minutes is a Deny.
+Every read is approved first in the system's own prompt, which shows the operation, the reference and the agent's stated
+purpose. The model cannot see or answer it, and no MCP client setting can. On the Mac Deny is the default button; on Windows
+the person gives their PIN, finger or face (hello.py; the owner's decision of 2026-12-31, as another program can click a
+message box there); on a Linux desktop, their account's password in polkit's prompt (the owner's decision of the same day, as
+another program can click an ordinary dialog there too). Nobody answering within two minutes is a Deny. Elsewhere, refused.
 
 Off unless a person sets CDEXP_MCP_SECRET_PREFIX, the start every usable reference must have (for example
 op://VAULT/cdexp-), so an agent can never ask for a secret outside it.
@@ -15,6 +17,7 @@ op://VAULT/cdexp-), so an agent can never ask for a secret outside it.
 
 from __future__ import annotations
 
+import argparse
 import getpass
 import json
 import os
@@ -35,6 +38,7 @@ DENY_COOLDOWN = 30.0  # after a Deny, no dialog for this long: an agent cannot w
 _REF = re.compile(r"op://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_. -]+){1,2}")
 _TITLE = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 
+_ask_platform = sys.platform  # which prompt asks (the tests set it)
 _denied_at: float | None = None  # review D-302: no denial yet (0.0 had refused within 30 s of the clock's zero)
 
 
@@ -79,7 +83,7 @@ end run"""
 
 
 def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
-    """Ask the person at the Mac. True only for a click on Approve."""
+    """Ask the person at the computer. True only where they approve."""
     global _denied_at
     if _denied_at is not None and time.monotonic() - _denied_at < DENY_COOLDOWN:
         raise SecretError("a secret was just denied: wait half a minute before asking again")
@@ -89,19 +93,139 @@ def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
     message = (f"An AI agent asks to {_shown(operation, 300)}, using {named}\n\n" + "\n".join(refs) + "\n\n"
                f"Its stated purpose (its own words, not verified):\n{_shown(purpose)}\n\n"
                "Approve only if you expected this. The agent never sees the secret.")
-    try:
-        done = subprocess.run(["/usr/bin/osascript", "-e", _DIALOG, message, str(APPROVAL_SECONDS)],
-                              capture_output=True, text=True, timeout=APPROVAL_SECONDS + 15)
-    except (OSError, subprocess.TimeoutExpired):
-        raise SecretError("the approval dialog could not be shown (this needs macOS, with someone logged in)") from None
-    approved = done.returncode == 0 and done.stdout.strip() == "Approve"
+    if _ask_platform == "win32":
+        _op()  # refused before the person is asked, where it is not set
+        approved = _ask_hello(message)
+    elif _ask_platform == "darwin":
+        approved = _ask_mac(message)
+    elif _ask_platform == "linux":
+        approved = _ask_polkit({"operation": _shown(operation, 300), "secret": _shown(", ".join(refs), 400),
+                                "purpose": _shown(purpose, 200)})
+    else:
+        raise SecretError("secrets are refused on this system: a person approves each use, and this server can ask one on "
+                          "macOS, Windows and Linux only")
     if not approved:
         _denied_at = time.monotonic()
     return approved
 
 
+def _ask_mac(message: str) -> bool:
+    try:
+        done = subprocess.run(["/usr/bin/osascript", "-e", _DIALOG, message, str(APPROVAL_SECONDS)],
+                              capture_output=True, text=True, timeout=APPROVAL_SECONDS + 15)
+    except (OSError, subprocess.TimeoutExpired):
+        raise SecretError("the approval dialog could not be shown (someone must be logged in at this Mac)") from None
+    return done.returncode == 0 and done.stdout.strip() == "Approve"
+
+
+HELLO_CANNOT = {"DeviceNotPresent": "this computer has no Windows Hello", "NotConfiguredForUser": "Windows Hello is not set up "
+                "for this account (Settings, Accounts, Sign-in options: a PIN is enough)", "DisabledByPolicy": "a policy turns "
+                "Windows Hello off here", "DeviceBusy": "Windows Hello is busy: try again shortly"}
+
+
+def _ask_hello(message: str) -> bool:
+    """Windows Hello's prompt, in a process of its own; the agent's words go to it on stdin. Only its "Verified", with exit
+    code 0, approves. Where nobody could be asked, that is said (SecretError) and is no denial."""
+    try:
+        done = subprocess.run([sys.executable, "-I", "-m", "clouddiskexplorer_mcp.hello"], capture_output=True,
+                              input=json.dumps({"message": message, "seconds": APPROVAL_SECONDS}).encode(),
+                              timeout=APPROVAL_SECONDS + 15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        return False
+    except OSError:
+        raise SecretError("Windows Hello's prompt could not be started") from None
+    answer = done.stdout.decode("ascii", "replace").strip()
+    if answer in HELLO_CANNOT:
+        raise SecretError(f"nobody could be asked to approve: {HELLO_CANNOT[answer]}")
+    if answer == "failed" or not answer:
+        raise SecretError("Windows Hello's prompt could not be shown: this needs Windows 11, with someone signed in at its screen")
+    return done.returncode == 0 and answer == "Verified"
+
+
+POLKIT_ACTION = "io.github.atomicgarybusey.clouddiskexplorer-mcp.use-secret"
+# The text is fixed here and the agent's words are values put into it: polkit expands no $(name) inside a value.
+POLKIT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="{action}">
+    <description>Let an AI agent use a 1Password secret through Cloud Disk Explorer MCP</description>
+    <message>An AI agent asks to $(operation), using the 1Password secret $(secret). Its stated purpose (its own words, not verified): $(purpose). Give your password only if you expected this.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.owner">unix-user:{uid}</annotate>
+  </action>
+</policyconfig>
+"""
+POLKIT_SETUP = ("run `clouddiskexplorer-mcp polkit-policy` as the account that runs this server; an administrator puts what it "
+                f"prints in /usr/share/polkit-1/actions/{POLKIT_ACTION}.policy")
+
+
+def _password_asked() -> bool:
+    """Whether this account has a password to ask for. Without one, GNOME's prompt is a button, which a program can click."""
+    service = "org.freedesktop.Accounts"
+    busctl = ["/usr/bin/busctl", "--system", "--timeout=10"]
+    try:
+        found = subprocess.run([*busctl, "call", service, "/org/freedesktop/Accounts", service, "FindUserById", "x",
+                                str(os.getuid())], capture_output=True, text=True, timeout=15)
+        path = re.fullmatch(r'o "(/org/freedesktop/Accounts/User[0-9]+)"', found.stdout.strip())
+        if found.returncode or path is None:
+            return False
+        mode = subprocess.run([*busctl, "get-property", service, path[1], f"{service}.User", "PasswordMode"],
+                              capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return mode.returncode == 0 and mode.stdout.strip() == "i 0"
+
+
+def _ask_polkit(details: dict[str, str]) -> bool:
+    """polkit's prompt, which takes this account's password. Asked first without leave to prompt: only "a password is needed"
+    goes on, so a rule or a remembered answer that approves with nobody asked is refused."""
+    if not _password_asked():
+        raise SecretError("nobody can be asked to approve: whether this account has a password could not be read from the "
+                          "system's accounts service, or it has none")
+    try:
+        start = Path("/proc/self/stat").read_text().rpartition(")")[2].split()[19]  # field 22: this process, not a later one
+        ask = ["/usr/bin/pkcheck", "--action-id", POLKIT_ACTION, "--process", f"{os.getpid()},{start},{os.getuid()}"]
+        for name, value in details.items():
+            ask += ["--detail", name, value]
+        needed = subprocess.run(ask, capture_output=True, text=True, timeout=15).returncode
+        if needed == 0:
+            raise SecretError("refused: polkit approves this here with nobody asked (a rule of this computer's, or the server runs "
+                              "as root)")
+        if needed != 2:
+            raise SecretError(f"nobody could be asked to approve: this needs polkit, its policy file, and someone signed in at "
+                              f"this computer's desktop. For the file, {POLKIT_SETUP}")
+        done = subprocess.run([*ask, "--allow-user-interaction"], capture_output=True, text=True, timeout=APPROVAL_SECONDS)
+    except subprocess.TimeoutExpired:
+        return False  # pkcheck is ended, and polkit closes its prompt
+    except (OSError, IndexError):
+        raise SecretError("polkit's prompt could not be started") from None
+    if done.returncode == 2:
+        raise SecretError("nobody could be asked to approve: no desktop here can show polkit's prompt (a server started over SSH "
+                          "has none)")
+    return done.returncode == 0
+
+
+def policy_main(argv: list[str] | None = None) -> int:
+    """`polkit-policy`: print the policy file for the account that runs this."""
+    argparse.ArgumentParser(prog="clouddiskexplorer-mcp polkit-policy", description="Print the polkit policy file that lets this "
+                            "account's server ask for approval of a secret on a Linux desktop.").parse_args(argv)
+    if _ask_platform != "linux":
+        print("polkit-policy is for Linux only", file=sys.stderr)
+        return 1
+    print(POLKIT_POLICY.format(action=POLKIT_ACTION, uid=os.getuid()), end="")
+    return 0
+
+
 def _op() -> str:
-    return str(Path(os.environ.get(OP_ENV, OP_DEFAULT)).expanduser())
+    given = os.environ.get(OP_ENV)
+    if _ask_platform == "win32" and not (given and Path(given).is_absolute()):  # no search: it looks in the current folder too
+        raise SecretError(f"{OP_ENV} must give the full path of 1Password's op.exe, or of a script that runs it")
+    return str(Path(given or OP_DEFAULT).expanduser())
 
 
 def read(ref: str) -> bytes:
@@ -145,7 +269,6 @@ def redact_all(value, secret: str):
 def store_main(argv: list[str]) -> int:
     """Read a secret at a hidden prompt (or a file's bytes, base64, for a BEK or LUKS key file) and save it in
     the Agents vault. The value goes to op-agents on its stdin, in an item template, never on a command line."""
-    import argparse
     import base64
 
     parser = argparse.ArgumentParser(prog="clouddiskexplorer-mcp store-secret", description=store_main.__doc__)

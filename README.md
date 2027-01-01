@@ -11,7 +11,7 @@ It reads evidence and never changes it. A few tools write or change state, each 
 |---|---|---|
 | `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_export_find`, `cdexp_carve` | files and provenance logs in a new folder (`cdexp_carve`: PhotoRec's carved files and cdexp's manifest; its copy of the disk or volume is in cdexp's cache while it runs) | only inside `CDEXP_MCP_EXPORT_ROOT`, a folder a person sets that is private to this account; unset, export is refused |
 | `cdexp_case_note`, `cdexp_bookmark` | a line in the open case's examination record, marked as an agent's | only where a person sets `CDEXP_MCP_CASE_WRITE=1`; off by default |
-| `cdexp_open_secret_disk`, `cdexp_unlock` | a disk opened, or a volume unlocked, with a secret from 1Password | `CDEXP_MCP_SECRET_PREFIX`, and a person's approval of each use in a macOS dialog |
+| `cdexp_open_secret_disk`, `cdexp_unlock` | a disk opened, or a volume unlocked, with a secret from 1Password | `CDEXP_MCP_SECRET_PREFIX`, and a person's approval of each use, in the system's own prompt |
 | `cdexp_clear_jobs` | forgets finished jobs in cdexp's GUI | refused while any job runs or has unread rows, unless asked with `even_unread` |
 | `cdexp_cancel_job` | stops a running job | the job's own results are kept as far as it got |
 | `cdexp_close_inner` | closes a disk opened inside another | only a transient disk this server lists, never a saved one |
@@ -264,19 +264,23 @@ SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration
    The value goes to `op-agents` on its standard input, in an item template, never on a command line. Both print
    the reference to give the agent, for example `op://VAULT/cdexp-disk1/password`.
 2. The agent calls `cdexp_open_secret_disk` or `cdexp_unlock` with that reference and a purpose.
-3. The server shows a dialog on the Mac with the operation, the reference and the agent's stated purpose.
-   - **Deny** is the default button.
+3. The server shows the system's own prompt with the operation, the reference and the agent's stated purpose.
+   - On macOS, a dialog, where **Deny** is the default button.
+   - On Windows 11, Windows Hello: the person gives their PIN, finger or face. `CDEXP_MCP_OP` must be set to a full path.
+   - On a Linux desktop, polkit: the person gives their account's password. An administrator first installs the policy
+     file that `clouddiskexplorer-mcp polkit-policy`, run as the server's account, prints. An account with no password,
+     and a server started over SSH, are refused.
    - If nobody answers within two minutes, that counts as a Deny.
    - After a Deny, no new dialog appears for 30 seconds, so prompts cannot be repeated to wear a person down.
-   - The model cannot see or answer the dialog, and no MCP client setting or hook can answer it either.
-4. Only after **Approve** does the server read the secret with `op-agents read`. It passes the secret to cdexp in a
+   - The model cannot see or answer the prompt, and no MCP client setting or hook can answer it either.
+4. Only after the approval does the server read the secret with `op-agents read`. It passes the secret to cdexp in a
    request body over the local, token-protected API. The secret is never on a command line, and the server
    removes it again from anything cdexp answers.
 5. cdexp holds the secret in memory only. The disk is transient (`cdexp_close_inner` closes it), an unlock is not
    saved, and after cdexp restarts both need a new approval.
 
 References outside `CDEXP_MCP_SECRET_PREFIX` are refused before any dialog, so an agent cannot reach other
-secrets in the vault. This needs macOS with someone logged in.
+secrets in the vault. Someone must be signed in at the computer's own screen.
 
 ## Security model
 
