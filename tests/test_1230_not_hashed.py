@@ -71,3 +71,11 @@ async def test_files_over_max_size_are_counted_in_a_real_job(call, damaged, zero
     where, _ = damaged
     out = await call("cdexp_run_analysis", kind="hashset", options={"sets": [zeros], "under": "/lower", "max_size": 1}, wait_seconds=60, **where)
     assert out["not_hashed"]["over_max_size"] >= 1 and "over_max_size" in out["not_hashed_note"]
+
+
+def test_the_largest_of_two_notes_is_taken():
+    """The engineering review of 2027-01-01: a later note's 0 hid an earlier one's 7."""
+    for counts in ((7, 0), (0, 7), (3, 7)):
+        notes = [f"{n} file(s) not read, so not hashed and looked up in no set, as said" for n in counts]
+        assert srv._hashset_not_hashed({"notes": notes}) == {"not_read": 7}
+    assert srv._hashset_not_hashed({"not_read": 0, "notes": ["3 file(s) not read, so not hashed and looked up in no set, as said"]}) == {}  # cdexp's own field is the one believed

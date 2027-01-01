@@ -45,16 +45,17 @@ def find_cdexp() -> str:
     return found
 
 
-def exits_on_stdin_eof(executable: str, ending: Callable[[], bool] = lambda: False) -> bool:
+def exits_on_stdin_eof(executable: str, ending: Callable[[], bool] = lambda: False,
+                       env: dict[str, str] | None = None) -> bool:
     """Whether this cdexp has `gui --exit-on-stdin-eof` (cdexp ff519d1 and later). CdexpStartError where it gave no
     whole answer, which says nothing of it: taken for an older cdexp, the gui would outlive this process. Given up once
-    `ending` says that this server ends."""
+    `ending` says that this server ends. env: the settings that the gui will have, so that it is asked of the same cdexp."""
     # Into a file, not a pipe: behind a wrapper script the timeout ends the wrapper alone, and reading a pipe to its
     # end then waits, without a limit, for the program behind it (subprocess.run does so on Windows).
     with tempfile.TemporaryFile() as answer:
         try:
             proc = subprocess.Popen([executable, "gui", "--help"], stdin=subprocess.DEVNULL, stdout=answer,
-                                    stderr=subprocess.DEVNULL)
+                                    stderr=subprocess.DEVNULL, env=env)
         except OSError as exc:
             raise _cannot_run(executable, exc) from None
         deadline = time.monotonic() + STARTUP_SECONDS
@@ -141,7 +142,7 @@ class CdexpServer:
                                       f"of this one. A person can name another folder for it in {STATE_ENV}") from None
         executable = self._executable or find_cdexp()
         if self._watches_parent is None:
-            self._watches_parent = exits_on_stdin_eof(executable, lambda: self.closing)
+            self._watches_parent = exits_on_stdin_eof(executable, lambda: self.closing, self._env)
         # With --exit-on-stdin-eof, cdexp's stdin is a pipe whose write end only this process holds and never
         # writes to: when this process ends, however it ends (SIGKILL included), the pipe closes and cdexp
         # stops and cleans up. Older cdexp has no such option; signals and the lifespan then stop it.

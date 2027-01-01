@@ -155,7 +155,7 @@ Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
                      "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl", "compressed-end", "metacopy",
-                     "mac-hidden", "mac-dataless"]
+                     "mac-hidden", "mac-dataless", "encrypted"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
 # Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
 # named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400). On ext and XFS
@@ -1388,14 +1388,14 @@ async def _skipped_info(disk: str) -> dict[str, Any] | None:
     return info if _layout_skipped(info) else None
 
 
-# cdexp 32b1b0c5 (export-known-bad): known_bad of an export's job, up to 100 "PATH: SETS" of copies whose SHA-256 is that of a file that a
+# cdexp 12eaf59a (export-known-bad): known_bad of an export's job, up to 100 "PATH: SETS" of copies whose SHA-256 is that of a file that a
 # finished hashset job on the volume matched. cdexp's manifest and this server's logs say it at each copy (notes), so a job gives a few.
 KNOWN_BAD_LISTED = 100
 KNOWN_BAD_COPIES_ROOM = 2000
 KNOWN_BAD_COPIES_NOTE = ("known_bad_copies: files of this export with the contents of a file that cdexp's hashset matched to a known-bad "
                          "hash set, the first ones with the sets. The copies are in the export folder now: say so to the person first, and that they "
                          "must not open or run them. notes in cdexp-manifest.csv and in the provenance logs says it at each such copy")
-# cdexp 86b03c72 (export-known-bad-compared, asked for here): how much of the volume was looked up, so that no match is not read as "good".
+# cdexp daaea3e7 (export-known-bad-compared, asked for here): how much of the volume was looked up, so that no match is not read as "good".
 _NO_MATCH = "; an export with no known_bad_copies is then no sign that the copies are harmless"
 KNOWN_BAD_COMPARED = {
     "no": ("no file of this volume is on record as looked up in a known-bad hash set (a new index clears that record, and so can a restart "
@@ -6124,7 +6124,7 @@ def _hashset_not_hashed(summary: Any) -> dict[str, int]:
              if type(n := fields.get("never_read" if key == "unread_sectors" else key)) is int and n >= 0}
     notes = summary.get("notes") if isinstance(summary, dict) else None
     notes = [n for n in notes if isinstance(n, str)] if isinstance(notes, list) else []
-    told = {key: int(m[1]) for key, said in _HASHSET_NOT_HASHED.items() for n in notes if (m := said.match(n))}
+    told = {key: max((int(m[1]) for n in notes if (m := said.match(n))), default=0) for key, said in _HASHSET_NOT_HASHED.items()}
     return {key: n for key in _HASHSET_NOT_HASHED if (n := given.get(key, told.get(key)))}
 
 
@@ -8775,6 +8775,7 @@ FIND_METACOPY_FEATURE = "overlay-metacopy"  # cdexp f63f9ac7: files that overlay
 # cdexp ec4fbf1e: the NTFS-compressed files whose contents every cdexp before 9f449d0f gave wrong, with no warning (their last 64 KiB part
 # still compressed): what an examiner needs to know which earlier hashes to make again.
 FIND_COMPRESSED_FEATURE = "find-compressed-end"
+FIND_ENCRYPTED_FEATURE = "fscrypt-said"  # cdexp 287aff21: EFS on NTFS and ReFS, fscrypt on ext4 and F2FS
 FIND_WITH_ANYWHERE = ("truncated-times",)
 FIND_WITH_CUT = ("not every entry is answered for: more than 5000 match, or cdexp stopped looking into the entries before the last one (note "
                  "says how many were not looked at): narrow the pattern or add under, kind or exclude")
@@ -8789,6 +8790,8 @@ async def _find_with(disk: str, volume: str, with_: list[str]) -> str | None:
         await _require(MAC_FLAGS_FEATURE, "fcd706b8")
     if "metacopy" in with_:
         await _require(FIND_METACOPY_FEATURE, "f63f9ac7")
+    if "encrypted" in with_:
+        await _require(FIND_ENCRYPTED_FEATURE, "287aff21")
     if "compressed-end" in with_:
         await _require(FIND_COMPRESSED_FEATURE, "ec4fbf1e")
     if "mixed-utc-offsets" in with_:
@@ -9519,7 +9522,7 @@ async def cdexp_find(
     with_: Annotated[list[FindFilter] | None, Field(description=(
         "Only entries that have all of these (on NTFS where not said; refused where cdexp does not look for one; as `cdexp find --with`): "
         "ea (extended attributes; also ext and XFS, cdexp bde8fb83+, and Btrfs, F2FS and EROFS, 437ec63b+, where SELinux gives nearly every file one), user-ea (not NTFS: one "
-        "named user.*, which programs and people add), acl (not NTFS: an ACL, rights the mode does not show), metacopy (cdexp f63f9ac7+, not NTFS: a file of a container's upper layer that overlayfs marks as metadata only: its contents are in a lower layer, and one with no block here is refused when read); those four give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
+        "named user.*, which programs and people add), acl (not NTFS: an ACL, rights the mode does not show), encrypted (cdexp 287aff21+: files and folders that the file system itself encrypts, EFS on NTFS and ReFS, fscrypt on ext4 and F2FS), metacopy (cdexp f63f9ac7+, not NTFS: a file of a container's upper layer that overlayfs marks as metadata only: its contents are in a lower layer, and one with no block here is refused when read); those four give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
         "NTFS marker), object-id, dir-data (a directory with a $DATA stream), recalled (deduplicated, "
         "written since), mac-hidden and mac-dataless (APFS and HFS+, cdexp fcd706b8+: files that macOS's Finder does not show; and files and folders whose contents only a cloud service has), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
         "name), truncated-times (any file system: created, modified and accessed at whole seconds or milliseconds but "
@@ -9977,6 +9980,8 @@ async def cdexp_read_file(
         out.update(never, never_read_note=NEVER_READ_NOTE)
     if wrong := _data_errors(told):
         out.update(wrong, data_errors_note=DATA_ERRORS_NOTE)
+    if sealed := _encrypted(told):
+        out.update(sealed, encrypted_note=ENCRYPTED_NOTE)
     if passed := _damage_passed(told):
         out.update(passed, **_damage_notes([passed]))
     file_end = None
@@ -10114,6 +10119,20 @@ def _data_errors(told: dict[str, str]) -> dict[str, Any]:
         return {}
     match = DATA_ERRORS_COUNT.match(unquote(value)) if isinstance(value, str) else None
     return {"data_errors": {"bytes": int(match[1]) if match else None}}
+
+
+# cdexp 60b42151 (encrypted-said, asked for here): a file that its file system encrypts (EFS, fscrypt) is read as it is stored. Until then its
+# hash, and no match in it, came with no word of that. The header is about the stream asked for.
+ENCRYPTED_FEATURE = "encrypted-said"
+ENCRYPTED_NOTE = ("encrypted (efs: Windows' file encryption; fscrypt: that of Linux and Android; null: not known which): the file system encrypts "
+                  "this file, and what was read is the stored, encrypted bytes. So its hash is not the hash of what its user saw, and matches no "
+                  "known file or copy; no match in it, or no known type, says nothing of its contents. Say that the contents could not be read")
+
+
+def _encrypted(told: dict[str, str]) -> dict[str, Any]:
+    """{"encrypted": "efs" or "fscrypt"} from a download's headers; {} where cdexp sent none; null for another word."""
+    value = {str(k).casefold(): v for k, v in told.items()}.get("x-cdexp-encrypted")
+    return {} if value is None else {"encrypted": value if value in ("efs", "fscrypt") else None}
 
 
 # cdexp 9c84d85d (damage-passed): a Btrfs file read through tree blocks damaged in every copy, or an NTFS file whose MFT record
@@ -11851,6 +11870,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
             result["never_read_note"] = NEVER_READ_NOTE
         if any("data_errors" in item for item in items):
             result["data_errors_note"] = DATA_ERRORS_NOTE
+        if any("encrypted" in item for item in items):
+            result["encrypted_note"] = ENCRYPTED_NOTE
         result.update(_damage_notes(items))
         if any("data_is" in item for item in items):
             result["data_is_note"] = HASHED_NOTHING_NOTE
@@ -11962,7 +11983,7 @@ async def cdexp_read_files(
                 item["truncated_by"] = "max_bytes_each"
             if kinds:
                 item.update(_download_kind(told, short=True, link_cut=link_cut))
-            item.update({**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told)})
+            item.update({**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_encrypted(told), **_damage_passed(told)})
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
             item.update(_cut_fields(cut, note=False))
             # Cut to its share rather than left out: the start is what a batch is for.
@@ -12147,7 +12168,7 @@ async def cdexp_file_types(
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
             entry.update(linked)
             entry.update(_cut_fields(cut, note=False))
-            entry.update({**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told)})  # a deleted file's type can be a later file's, as its bytes can
+            entry.update({**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_encrypted(told), **_damage_passed(told)})  # a deleted file's type can be a later file's, as its bytes can
         except CdexpApiError as exc:
             entry = {**given, "error": await _item_error(exc, disk, volume, item.path, links)}
         except ToolError as exc:
@@ -12780,6 +12801,8 @@ async def cdexp_search_file(
         result.update(never, never_read_note=NEVER_READ_NOTE)
     if wrong := _data_errors(told):
         result.update(wrong, data_errors_note=DATA_ERRORS_NOTE)
+    if sealed := _encrypted(told):
+        result.update(sealed, encrypted_note=ENCRYPTED_NOTE)
     await _damage_later(told, scanned, disk, volume, body)
     if passed := _damage_passed(told):
         result.update(passed, **_damage_notes([passed]))
@@ -14166,6 +14189,8 @@ async def cdexp_search_files(
             notes.append(NEVER_READ_NOTE)
         if any("data_errors" in f for f in marked):
             notes.append(DATA_ERRORS_NOTE)
+        if any("encrypted" in f for f in marked):
+            notes.append(ENCRYPTED_NOTE)
         notes.extend(_damage_notes(marked).values())
         out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
                "incomplete": incomplete, "offset": offset, "files_scanned": scanned_files,
@@ -14279,7 +14304,7 @@ async def cdexp_search_files(
                 # A first file cut at max_seconds (flow_by) is kept, and the loop's own time check stops the run before
                 # the next file; after the last one the selection is done (stopped None), the file's stopped says it.
                 await _damage_later(told, read, disk, volume, body)
-                marks = {**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told)}
+                marks = {**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_encrypted(told), **_damage_passed(told)}
                 if not (matches or why) and (doubts := _unsure_marks(marks)):  # no match in what was read is not none in the file
                     unsure_files += 1
                     for mark in doubts:
@@ -14605,6 +14630,7 @@ async def cdexp_hash_files(
     seconds = await _declared(SECOND_FAT_FEATURE)
     nevers = await _declared(NEVER_READ_FEATURE)
     wrongs = await _declared(DATA_ERRORS_FEATURE)
+    sealeds = await _declared(ENCRYPTED_FEATURE)
     passes = (dict.fromkeys(DAMAGE_NOTES if await _declared(BTRFS_CONTENTS_FEATURE) else ["damage_passed"], True)
               if await _declared(DAMAGE_PASSED_FEATURE) else {})
     # The longest marks a file can have; until 2026-12-24 they were not in the placeholder, only the notes were.
@@ -14612,6 +14638,7 @@ async def cdexp_hash_files(
              **(_second_fat({"x-cdexp-second-fat": f"{'9' * 15} {'9' * 15}"}) if seconds else {}),
              **(_never_read({"x-cdexp-never-read": f"up to {'9' * 15} of "}) if nevers else {}),
              **(_data_errors({"x-cdexp-data-errors": f"{'9' * 15} of "}) if wrongs else {}),
+             **(_encrypted({"x-cdexp-encrypted": "fscrypt"}) if sealeds else {}),
              **passes}
     for path in paths:
         # Stop before reading a file whose result would not fit, so nothing is hashed and then dropped.
@@ -14623,6 +14650,7 @@ async def cdexp_hash_files(
                             **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {}),
                             **({"never_read_note": NEVER_READ_NOTE} if nevers else {}),
                             **({"data_errors_note": DATA_ERRORS_NOTE} if wrongs else {}),
+                            **({"encrypted_note": ENCRYPTED_NOTE} if sealeds else {}),
                             "kind_note": NO_FILE_NOTE,
                             "data_is_note": HASHED_NOTHING_NOTE,  # its data may be nothing but zeros (acf_4edf5a97)
                             **_damage_notes([passes])}) \
@@ -14674,7 +14702,7 @@ async def cdexp_hash_files(
             await _damage_later(told, size, disk, volume, body)
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
                                     "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
-                                    **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told),
+                                    **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_encrypted(told), **_damage_passed(told),
                                     **({"data_is": "only_zeros" if size else "empty"} if zeros else {}),
                                     **({"kind": "other"} if entry.get("kind") == "other" and not size else {})}
             if crc32:
@@ -15533,7 +15561,7 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
                                                    "(cdexp_volume_info): evidence of its time zone then")
     found = data.get("found", [])
     doubt = await _unread_doubt(disk, volume, "timezone", found)  # /etc/localtime, or the hives, may not have been read
-    if not found and not data.get("volume_recorded_offsets") and not doubt.get("not_read"):
+    if not _system_in_folder(data) and not found and not data.get("volume_recorded_offsets") and not doubt.get("not_read"):
         data["none_found_note"] = ("no zone setting on this volume: removable media seldom keep one. Other evidence: "
                                    "exFAT entries' utc_offsets (cdexp_find utc_offset), a disc's recorded offsets "
                                    "(cdexp_volume_info), the same file on a disk whose zone is known (equal hashes, "
@@ -16029,7 +16057,123 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_
 PROGRAM_COMMANDS = ("uninstall_command", "display_icon")
 PROGRAM_COMMANDS_NOTE = ("each program's uninstall_command and display_icon were left out so that more programs fit this "
                          "page: they are its Uninstall key's UninstallString and DisplayIcon (cdexp_registry on the "
-                         "program's key, under the SOFTWARE hive)")
+                         "program's key, in the file that its hive names, or in the SOFTWARE hive where it names none)")
+# 2027-01-01: before cdexp's feature system-user-programs the list was the SOFTWARE hive's Uninstall keys alone, and nothing said so. programs_not_read comes with
+# the accounts' own.
+PROGRAMS_ALL_ACCOUNTS_NOTE = ("programs_all_accounts_note: programs are those installed for all accounts. This cdexp does not read the ones "
+                              "installed for one account alone (browsers, chat and editor programs often are), so a program that is not here can "
+                              "still be installed: each account's are under Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall in its "
+                              "NTUSER.DAT (cdexp_registry). Microsoft Store packages have no such key")
+RAN_NOT_INSTALLED_NOTE = ("ran_not_installed_note: summary.ran_not_installed compares with the programs installed for all accounts. This cdexp does "
+                          "not read the ones installed for one account alone, so a program named there can be installed for the account that ran "
+                          "it: look under Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall in that account's NTUSER.DAT (cdexp_registry) "
+                          "before a report says that it was not installed")
+# cdexp's system-user-programs.
+PROGRAMS_NOT_WHOLE_NOTE = ("programs_not_whole_note: the programs installed for some accounts alone are not all in programs. programs_not_read names "
+                           "accounts whose NTUSER.DAT could not be read, or not in full, programs_hives_not_read such files, and "
+                           "programs_accounts_left_out true says that there are more accounts than were read. So a program that is not here can "
+                           "still be installed for one of them")
+RAN_NOT_INSTALLED_PART_NOTE = ("ran_not_installed_note: the programs installed for some accounts alone could not all be read (the summary's "
+                               "programs_not_read names the accounts, and programs_accounts_left_out true says that there are more than were "
+                               "read), so a program in summary.ran_not_installed can be installed for one of them")
+PROGRAMS_FOR_ALL_NOTE = ("programs_for_all_note: the list of the programs installed for all accounts is not complete: that part of the SOFTWARE hive is "
+                         "damaged, could not be read, or has more entries than are read. So a program that is not in it can be installed, and one "
+                         "named in a launched job's summary.ran_not_installed too. Say so in the report")
+RAN_BY_ACCOUNT_NOTE = ("ran_installed_by_account_note: the programs in summary.ran_installed_by_account ran and match only an Uninstall key in an "
+                       "account's own NTUSER.DAT. That account, and any program that ran as it, can write such a key, so it is no proof of an "
+                       "installation. Report them beside ran_not_installed, with the key")
+RAN_FLAGS = {"not_installed_unsure": "ran_not_installed", "ran_installed_by_account": "ran_installed_by_account"}  # flag: the summary's list
+RAN_FLAG_NOTES = {
+    "not_installed_unsure": ("not_installed_unsure: this launched job names programs that ran with no Uninstall entry (summary.ran_not_installed), "
+                             "and the installed programs were not all read: those of one account alone, or (the job's programs_for_all_note) "
+                             "those for all accounts. So each of them can be installed: look in the NTUSER.DAT of the account that ran it, and in "
+                             "the SOFTWARE hive, before a report says that it was not installed"),
+    "ran_installed_by_account": RAN_BY_ACCOUNT_NOTE.replace("_note:", ":", 1)}
+ACCOUNTS_NAMED = 50  # of a list of accounts or their hives; the rest is counted
+
+
+def _named_cut(part: dict[str, Any], *keys: str) -> None:
+    for key in keys:
+        if isinstance(part.get(key), list) and len(part[key]) > ACCOUNTS_NAMED:
+            part[key], part[f"{key}_total"] = part[key][:ACCOUNTS_NAMED], len(part[key])
+
+
+# cdexp 6c9ce059 (feature program-system-component): usual for a part of another program, and a way to hide one. Counted before the list is cut.
+PROGRAMS_UNLISTED_NOTE = ("programs_unlisted counts the programs that Windows leaves out of its own list of apps (system_component true). That is usual "
+                          "for a part of another program, and a program can also set it so that its user does not see it. By itself it shows neither")
+
+
+def _unlisted_programs(data: dict[str, Any]) -> None:
+    if count := sum(isinstance(p, dict) and p.get("system_component") is True for f in data.get("found") or [] if isinstance(f, dict)
+                    for p in (f.get("programs") if isinstance(f.get("programs"), list) else [])):
+        data |= {"programs_unlisted": count, "programs_unlisted_note": PROGRAMS_UNLISTED_NOTE}
+
+
+# cdexp 062b9348 (feature store-packages): the packages of the Microsoft Store that each account has registered. Before, a cdexp's list of programs
+# had none of them, and only one of its own notes said so.
+WINDOWS_STORE_BUILD = 9200  # Windows 8, the first with such packages
+STORE_NOT_LISTED_NOTE = ("store_not_listed_note: this cdexp does not list apps of the Microsoft Store, which have no Uninstall key (cdexp 062b9348+ "
+                         "does). So an app that is not in programs can still be installed: look for its folder in /Program Files/WindowsApps, and in "
+                         "each account's AppData/Local/Packages")
+STORE_NOT_WHOLE_NOTE = ("store_not_whole_note: store_packages is not complete. store_packages_not_read names accounts whose UsrClass.dat could not be "
+                        "read, or not in full, and store_packages_accounts_left_out true says that there are more accounts than were read. So an "
+                        "app that is not here can still be installed for one of them")
+STORE_RAN_NOTE = ("store_ran_note: an app of the Microsoft Store has no Uninstall key, so one that is installed is in summary.ran_not_installed too. "
+                  "Before you call a program not installed, see its row: paths under WindowsApps, and store_package where the row has it (cdexp "
+                  "955398bf+), which says for which accounts it is registered")
+STORE_KEPT = 10  # of store_packages, before any other list is cut for the page
+
+
+def _store_packages(data: dict[str, Any], budget: int) -> None:
+    """Say what store_packages leaves out, and where the page is too small, cut it before the lists that name fewer parts of Windows."""
+    for f in data.get("found") or []:
+        if not isinstance(f, dict):
+            continue
+        if isinstance(f.get("store_packages"), list):
+            if f.get("store_packages_not_read") is None or f["store_packages_not_read"] or f.get("store_packages_accounts_left_out") is True:
+                _named_cut(f, "store_packages_not_read")
+                data["store_not_whole_note"] = STORE_NOT_WHOLE_NOTE
+        elif isinstance(f.get("programs"), list) and re.fullmatch(r"[0-9]{4,6}", str(f.get("build"))) and int(f["build"]) >= WINDOWS_STORE_BUILD:
+            data["store_not_listed_note"] = STORE_NOT_LISTED_NOTE
+    for f in data.get("found") or []:
+        while isinstance(f, dict) and isinstance(kept := f.get("store_packages"), list) and len(kept) > STORE_KEPT and _size(data) > budget:
+            f.setdefault("store_packages_total", len(kept))
+            f["store_packages"] = kept[:max(STORE_KEPT, len(kept) // 2)]
+
+
+def _store_apps_ran(analysis: Any, summary: Any) -> dict[str, str]:
+    named = summary.get("ran_not_installed") if analysis == "launched" and isinstance(summary, dict) else None
+    return {"store_ran_note": STORE_RAN_NOTE} if isinstance(named, list) and named else {}
+
+
+def _one_account_programs(data: dict[str, Any]) -> None:
+    """What the findings' programs leave out of those installed for one account alone: all of them (an older cdexp, which does not say
+    it), or some accounts'."""
+    for f in data.get("found") or []:
+        if isinstance(f, dict) and f.get("programs_for_all_not_whole") is True:  # also on a finding with error, which has no programs
+            data["programs_for_all_note"] = PROGRAMS_FOR_ALL_NOTE
+        if not isinstance(f, dict) or not isinstance(f.get("programs"), list):
+            continue
+        if "programs_not_read" not in f:
+            data["programs_all_accounts_note"] = PROGRAMS_ALL_ACCOUNTS_NOTE
+        elif f["programs_not_read"] is None or f["programs_not_read"] or f.get("programs_hives_not_read") or f.get("programs_accounts_left_out") is True:
+            _named_cut(f, "programs_not_read", "programs_hives_not_read")
+            data["programs_not_whole_note"] = PROGRAMS_NOT_WHOLE_NOTE
+
+
+def _ran_not_installed(analysis: Any, summary: Any) -> dict[str, str]:
+    if analysis != "launched" or not isinstance(summary, dict):
+        return {}
+    named, own = summary.get("ran_not_installed"), summary.get("ran_installed_by_account")
+    out = {"ran_installed_by_account_note": RAN_BY_ACCOUNT_NOTE} if isinstance(own, list) and own else {}
+    if summary.get("programs_for_all_not_whole") is True:  # also where no Uninstall key could be read, and nothing was compared
+        out["programs_for_all_note"] = PROGRAMS_FOR_ALL_NOTE
+    if isinstance(named, list) and named:
+        if "programs_not_read" not in summary:
+            out["ran_not_installed_note"] = RAN_NOT_INSTALLED_NOTE
+        elif summary["programs_not_read"] is None or summary["programs_not_read"] or summary.get("programs_accounts_left_out") is True:
+            out["ran_not_installed_note"] = RAN_NOT_INSTALLED_PART_NOTE
+    return out
 
 
 def _lighter_programs(data: dict[str, Any], budget: int) -> None:
@@ -16307,9 +16451,24 @@ async def cdexp_accounts(
     found = out.get("found") or []
     if any(f.get("system") == "linux" and f.get("error") for f in found):
         out["note"] = LINUX_UNREAD_NOTE
-    elif not found and not out.get("not_read"):
+    elif not _system_in_folder(out) and not found and not out.get("not_read"):
         out["note"] = NO_ACCOUNTS_NOTE if LINUX_ACCOUNTS_FEATURE in (await _features() or []) else NO_SAM_NOTE
     return out
+
+
+# cdexp 6c9ce059 (feature systems-in-folders): a view that found nothing says that a Linux or macOS is in a folder of the volume, as in the zip
+# of a collection. Its words name the folder, which is evidence. Our own notes of nothing found would say otherwise, so they give way to it.
+SYSTEM_IN_FOLDER_NOTE = ("system_in_folder: the files of a system are in that folder and not at the root of the volume, and this tool did not read "
+                         "them. So an empty found is not their absence: read the same files below that folder (cdexp_ls, cdexp_read_file)")
+
+
+def _system_in_folder(data: dict[str, Any]) -> bool:
+    """Scrub and cut cdexp's words for a system that is in a folder, and say what to do; whether there are any."""
+    said = data.pop("system_in_folder", None)
+    if data.get("found") or not isinstance(said, str) or not said:
+        return False
+    data |= {"system_in_folder": _scrub(said)[:1000], "system_in_folder_note": SYSTEM_IN_FOLDER_NOTE}
+    return True
 
 
 LINUX_ACCOUNTS_FEATURE = "linux-accounts"
@@ -16327,7 +16486,7 @@ LINUX_UNREAD_NOTE = ("cdexp could not read this volume's Linux account files (th
 
 # cdexp 24864031 and bc22161e (linux-system, round r1212's item 4c): a Linux finding's lists, halved to fit a page as
 # the others' are.
-SYSTEM_LISTS = ("programs", "profiles", "os_installs", "kernels", "boots", "install_clues")
+SYSTEM_LISTS = ("programs", "store_packages", "profiles", "os_installs", "kernels", "boots", "install_clues")
 BOOTS_SHOWN, BOOTS_EDGE = 20, 5
 BOOTS_NOTE = ("boots: the first {first} and the last {last} of {total}, in cdexp's order; rest_calls reads the others, "
               "and they are in the kernel logs (cdexp_read_file of /var/log/kern.log, syslog or messages, or text-logs)")
@@ -16371,7 +16530,7 @@ SYSTEM_TRIMMED = tuple(k for k in SYSTEM_LISTS if k != "boots")
 
 # Hunt 3, item 2: a list cut to fit the page is read on with section and offset, as cdexp_accounts' are. programs_* are
 # programs_against's lists.
-SystemSection = Literal["programs", "profiles", "os_installs", "kernels", "boots", "install_clues", "programs_added",
+SystemSection = Literal["programs", "store_packages", "profiles", "os_installs", "kernels", "boots", "install_clues", "programs_added",
                         "programs_removed", "programs_changed", "programs_duplicates"]
 SYSTEM_REST_ROOM = 3000  # a rest_calls of every list
 
@@ -16390,7 +16549,8 @@ async def cdexp_system(
     e1d0b27+): product name, version and build, service pack or display version, edition, registered owner and
     organization, system root, install date (InstallDate; InstallTime on Windows 10+), the control set in use and
     the last shutdown time, and the installed programs (Uninstall keys with a DisplayName: name, version,
-    publisher, install_date as the installer wrote it, install location, the key's last write, wow64), and
+    publisher, install_date as the installer wrote it, install location, the key's last write, wow64; user and hive
+    for one installed for that account alone), and
     (cdexp 2644023+) last_logon: the last user to log on (LogonUI, whose key time dates it; on XP Winlogon's
     DefaultUserName, which can be set by hand, its key time not the logon; cdexp 879340b+ gives its sid from the
     ProfileList entry of that profile folder, none when two match, and sam_user as DOMAIN\\user; cdexp 24ad4e0+
@@ -16413,7 +16573,10 @@ async def cdexp_system(
     def before_trim(whole: dict[str, Any]) -> None:
         _edge_boots(whole)
         _windows_11(whole)
+        _one_account_programs(whole)
+        _unlisted_programs(whole)
         _lighter_programs(whole, PAGE_BUDGET - 2000)
+        _store_packages(whole, PAGE_BUDGET - 2000)
 
     data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_TRIMMED, since="e1d0b27",
                                    within=PROGRAM_TIMES, oversized={"linux": SYSTEM_LINUX_OVERSIZED},
@@ -16446,7 +16609,7 @@ async def cdexp_system(
             await asyncio.to_thread(_trim_lists, data, (*SYSTEM_TRIMMED, "clock_times"), PAGE_BUDGET - SYSTEM_REST_ROOM,
                                     {"linux": SYSTEM_LINUX_OVERSIZED})
             data |= _system_rest(data, disk, volume)
-    elif not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
+    elif not _system_in_folder(data) and not data.get("found"):  # round r1203, item 16: a Linux root gave found [] with no pointer
         try:
             fs_type = str(await _fs_type(disk, volume) or "")
             # A root on ZFS counts where it holds a Linux package database (the owner's backlog pick, 2026-12-11):
@@ -16608,7 +16771,8 @@ AGAINST_ROOM = PAGE_BUDGET // 4
 PROGRAMS_AGAINST_NOTE = ("programs_against compares this installation's programs with the same hive in {label} (a "
                          "shadow copy, oldest first): added are installed since the copy was made, removed were "
                          "uninstalled since (gone from the Uninstall keys), changed lists the fields that differ; "
-                         "report each with its key time")
+                         "report each with its key time. not_compared, where it is given, names accounts' files that were not "
+                         "read on one side, or not in full: what changed there is not known")
 
 
 async def _system_against(disk: str, volume: str, data: dict[str, Any]) -> None:
@@ -16633,6 +16797,7 @@ async def _system_against(disk: str, volume: str, data: dict[str, Any]) -> None:
             items = cut.get(key)
             if isinstance(items, list) and len(items) > PROGRAMS_AGAINST_SHOWN:
                 cut[key], cut[key + "_total"] = items[:PROGRAMS_AGAINST_SHOWN], len(items)
+        _named_cut(cut, "not_compared")
         mine["programs_against"] = _scrub_cells(cut)
         shown = True
     if shown:
@@ -16682,6 +16847,11 @@ async def _system_section(disk: str, volume: str, section: str, offset: int) -> 
             against = finding.get("programs_against")
             if isinstance(against, dict):
                 finding[section] = _scrub_cells(against.get(key))
+        if section == "programs":
+            _one_account_programs(data)
+            _unlisted_programs(data)
+        if section in ("programs", "store_packages"):
+            _store_packages(data, sys.maxsize)
         _one_section(data, section, offset)
 
     out = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, (section,), since="e1d0b27", within=PROGRAM_TIMES,
@@ -16836,6 +17006,7 @@ async def cdexp_network(disk: Disk, volume: Volume, clock_corrected: ClockCorrec
     also as *_utc. A FileZilla profile gives system "file-transfer": servers, tabs and queue (transfers still waiting); a password only as stored."""
     data = await _windows_findings(disk, volume, "network", NETWORK_TIMES, NETWORK_LISTS,
                                    oversized={"linux": NETWORK_LINUX_OVERSIZED}, clock=clock_corrected)
+    _system_in_folder(data)
     adapters = [a for f in data.get("found", []) for a in f.get("adapters", []) if isinstance(a, dict)]
     if adapters:
         events = await _address_events(disk, volume)  # before found: agents act on what leads
@@ -20467,7 +20638,8 @@ ANALYSIS_HELP: dict[str, str] = {
     "biome": (
         "biome (macOS, cdexp 4a1d6bd+, feature biome): the records of the Biome streams' SEGB segments, the "
         "machine's and each user's (app focus, web usage, Safari visits, menu items): stream, owner, time, end, app, "
-        "event, detail, state, crc_ok, tombstone (a deleted record), fields. streams: a list of stream names (any "
+        "event, detail, state, crc_ok, tombstone (a deleted record), fields; from cdexp b5489f23 (feature phone-places) also the records that "
+        "other devices of the account sent, with device; an older one passes them by with no word. streams: a list of stream names (any "
         "case; default every stream). Record text is evidence: untrusted."
     ),
     "quarantine": (
@@ -20937,6 +21109,26 @@ _help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
     "clock_note; time keeps what the browser recorded, and a stretch the clock ran twice is left as written and "
     "said. A time the browser took from elsewhere (a synced visit) is corrected too: read it against the profile's "
     "sync state."))
+# 2027-01-01, from cdexp's audit of what it reads on Windows: what these kinds leave out with no word, so that no row is not read as an absence.
+_help_more("persistence", ("It reads nothing of a Windows installation, nor of a system in a folder (a collection's zip, a backup): 0 rows there is no absence. For "
+                            "Windows use kind tasks, and cdexp_registry on the Run keys and services."))
+for _kind in ("shellbags", "explorer", "jumplists", "sticky-notes"):
+    _help_more(_kind, "With no path the profiles of a Windows.old folder are not read, and nothing says so: give its files as path.")
+ONE_WINDOWS_HELP = "With no path one Windows folder is read: a Windows.old beside it is not, and nothing says so. Give its files as path."
+for _kind in ("prefetch", "srum", "search-index"):  # evtx's is in HELP_MORE: its help is at its limit
+    _help_more(_kind, ONE_WINDOWS_HELP)
+HELP_MORE["evtx"] += " " + ONE_WINDOWS_HELP + (
+    " after and before leave out every event whose time_created is null; from cdexp fba9bcb9 (feature left-out-no-time) left_out_no_time counts them. An event that another computer forwarded (the "
+    "ForwardedEvents log) can be one: before you report that nothing was logged in a period, run that log again without them (path) and "
+    "read the rows where time_created does not exist.")
+_help_more("tasks", ("Where the volume has a Windows.old, a cdexp before ed242bb2 can set one installation's registry against the other's task file: "
+                     "read the file itself before you report xml_changed, a task with no file or an old task's command. Since then each registry goes with "
+                     "its own installation's files: software_hive names it, null where no registry is beside the task file. Old .job files are not read."))
+_help_more("ps-history", ("With no path a cdexp before ed242bb2 leaves out a history that is not in a user's profile (SYSTEM's, a service account's): "
+                          "find ConsoleHost_history.txt with cdexp_find and give what is missing as path. Since then every profile is read; user is "
+                          "null for a copy elsewhere: whose it is is not known."))
+_help_more("crypto-inventory", ("A cdexp before ed242bb2 looks for SSH keys in Linux's places only: on macOS and Windows no SSH row is no absence there, so look "
+                                "in each user's .ssh folder."))
 _help_more("persistence", (  # cdexp bfaef56f, 583a1473
     "On a Linux root (feature persistence-setuid, cdexp 95f8e4cb+ declares it), rows of kind setuid file, setgid file "
     "and setuid and setgid file: unusual ones first and counted (/usr/local is not the distribution's). On ext and XFS (cdexp 371367a5, "
@@ -20995,7 +21187,11 @@ _help_more("zipscan", (
     "counts them. A range over 256 MiB is cut there, the job's first progress line says so, and summary.next_offset "
     "is where to scan from next: a finished job gives that call as scan_on. The next scan starts 136 KiB before the "
     "cut, so a record lying across it is whole there: records in that overlap come in both jobs, so drop the repeats "
-    "by offset (and record) when joining them."))
+    "by offset (and record) when joining them. "
+    "With zipscan-offset-base (cdexp 1c71aa54+): offset_base (file or disk) says what offset, data_offset and central_offset are counted "
+    "from. A scan of the volume's bytes (offset alone) also gives volume_offset, volume_data_offset and volume_central_offset, counted from "
+    "the volume's start: use those with the volume given, and the others with volume empty. They are null in the other scans. In a scan that "
+    "was cut, summary.next_offset is the disk's too, and next_volume_offset the volume's."))
 _help_more("prefetch", (
     "With prefetch-only-here (cdexp aa3445d+): executable_path (the program's full path, from the files it loaded; "
     "null with a note when not there), and loaded_only_here (up to 20 files this run loaded that no other prefetch "
@@ -21261,14 +21457,24 @@ _help_more("diff", (  # cdexp 63080341 (round r1225's ask)
     "the job's rows twice: where category exists false, then category not \"Windows upkeep\" (a not test alone drops "
     "every row with no category). From then on diff's noise takes in Windows XP's Internet Explorer cache too; "
     "cdexp_find's does not, since saved web pages there are often evidence."))
+_help_more("browser-history", (
+    "From cdexp b5489f23 (feature phone-places) Android's browsers are read, user then is \"Android user N\" (\"mobile\" on iOS), and other_places "
+    "counts databases that were not read; an older one answers \"none found\" for Android, which is no absence there."))
 _help_more("launched", (  # cdexp 221bf915 (r1220 HC r1 item 5)
     "From cdexp 221bf915 each row's folders counts the folders its program's name was seen in; a row joining "
     "programs of one name from more than one folder is named in a note and summary.joined_folders (counts summed; "
     "per_path splits them)."))
+_help_more("launched", (
+    "From cdexp 955398bf (feature launched-store-package) store_package names the Microsoft Store package that a program's folder is of, and the "
+    "accounts it is registered for; such a program has no Uninstall key and is in summary.ran_not_installed too."))
 _help_more("launched", (  # cdexp c79320b4 (round r1224's XP asks)
     "uninstall_entry is the program's Uninstall entry (summary.ran_not_installed names programs that ran with none), and uninstall_match how "
     "it was found; from cdexp c79320b4 an entry with no InstallLocation (most on Windows XP) is matched by the folder of a "
-    "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference."))
+    "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference. "
+    "With system-user-programs the programs installed for one account alone are read too, and uninstall_entry then has \"(for NAME alone)\". "
+    "summary.ran_installed_by_account (cdexp ed242bb2+) names those that ran and match only an account's own key, which that account can write; "
+    "summary.programs_not_read names the accounts whose programs could not be read, and programs_for_all_not_whole true says that the list for "
+    "all accounts is not complete."))
 _help_more("browser-history", (  # cdexp 7620a9b7 (round r1225's ask)
     "With browser-url-kind (cdexp 7620a9b7+) url_kind says what a row's URL points at: web, ftp, file (on this computer), "
     "file share (another computer's, named in host), mail (an Outlook item), program (a browser's own page), host record "
@@ -26999,7 +27205,7 @@ LIMIT_NOT_KEPT_NOTE = ("partial_rows: INCOMPLETE. The comparison did not end: wh
                        "file that it does not list may have changed all the same, so report nothing as unchanged or absent. A higher "
                        "fetch_limit would end the same way: run it without one (with hash, confirm_cost is then asked for), or without hash")
 STOPPED_NOTES = {PATTERN_TIMEOUT: PATTERN_NOTE, FETCH_LIMIT: FETCH_LIMIT_NOTE, LIMIT_NOT_KEPT: LIMIT_NOT_KEPT_NOTE}  # by error_code, and the summary's key of that name
-NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
+NO_ROWS_TOP = ("no_rows", "no_rows_note", "persistence_reads_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
 PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
 # cdexp 4ba7956a (feature source-reads): a job's source_reads.changed. Only the job's message said it: its results and cdexp_flagged did not.
 SOURCE_CHANGED_TOP = ("source_changed", "source_changed_note")
@@ -28460,8 +28666,8 @@ async def _paths_missing(job: dict[str, Any], links_only: bool = False) -> dict[
 NO_ROWS_READ = ("left out", "empty")  # nothing failed to be read, though it gave no row
 NO_ROWS_PLAIN = ("not found", "empty")
 NO_ROWS_NOTES = {
-    "not read": ("no_rows: what this analysis reads is there, and it could not be read, or only in part: 0 rows is no "
-                 "absence here, so do not report it as nothing found. The summary's notes (cdexp_job_results) say what "
+    "not read": ("no_rows: this analysis did not read what was to be looked at here, or only part of it: 0 rows is no "
+                 "absence, so do not report it as nothing found. The summary's notes (cdexp_job_results) say what "
                  "was not read"),
     # norows.Looked: passed (records read) or aside (not read); a grep's files over its size limit were not searched
     "left out": ("no_rows: there is something here that this job left out, as outside what its options asked for or over "
@@ -28486,6 +28692,21 @@ def _no_rows(summary: Any, total: Any) -> dict[str, Any]:
     """no_rows and its note, for what leads a job's status and results where its 0 rows are not "nothing there"."""
     value = _no_rows_value(summary, total)
     return {"no_rows": value, "no_rows_note": NO_ROWS_NOTES[value]} if value in NO_ROWS_NOTES else {}
+
+
+# 2027-01-01, told by cdexp's session: kind persistence on a Windows volume answered that none was found, and it reads nothing of Windows. A cdexp
+# that says "not read" has no_rows' own note.
+PERSISTENCE_READS_NOTE = ("persistence_reads_note: kind persistence reads what starts by itself on macOS and Linux only, and only of a system at the "
+                          "volume's root, not of one in a folder (a collection's zip, a copy or a backup: read its files themselves). If this volume "
+                          "holds a Windows installation, its 0 rows say nothing of what starts there: never report that none was found. For Windows use kind tasks "
+                          "(scheduled tasks), and cdexp_registry on the Run and RunOnce keys of the SOFTWARE hive and of each account's NTUSER.DAT "
+                          "and on the SYSTEM hive's services")
+
+
+def _persistence_reads(analysis: Any, summary: Any, total: Any) -> dict[str, str]:
+    if analysis != "persistence" or total != 0 or isinstance(total, bool) or not isinstance(summary, dict) or summary.get("system") == "linux":
+        return {}
+    return {} if _no_rows_value(summary, total) == "not read" else {"persistence_reads_note": PERSISTENCE_READS_NOTE}
 
 
 def _no_rows_kept(job_id: str, summary: Any, total: Any) -> dict[str, Any]:
@@ -28716,7 +28937,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_left_out_no_time(analysis, page.get("summary")), **await _left_out_not_counted(str(job.get("id")), analysis), **_said_counts(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_store_apps_ran(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -28734,6 +28955,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
     out = {**await _journal_no_rows(job.get("disk"), job.get("volume"), page.get("total")),
            **_no_rows_kept(str(job.get("id")), page.get("summary"), page.get("total")),
+           **_persistence_reads(analysis, page.get("summary"), page.get("total")),
            **_prefetch_name(job, page.get("total")), **out}
     if partial:  # cdexp 2f07dd5: first, before every other note
         out = {"partial_rows": job["partial_rows"], "partial_note": _partial_note(job), **out}
@@ -29513,12 +29735,15 @@ def _count(value: Any) -> int | None:
 
 
 def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
-    """log_damaged, journal_lost, _kind_flags, then event_records_lost and chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
+    """log_damaged, journal_lost, left_out_no_time, _kind_flags, then event_records_lost and chunks_not_decoded (round r1112, item 6) for a job of any kind whose notes say so."""
     undecoded, events = _decode_failures(summary), _events_lost(summary)
     damage = _log_damage(analysis, summary)
     lost = _journal_lost(analysis, summary).get("journal_lost")
+    timeless = _left_out_no_time(analysis, summary).get("left_out_no_time")
     return ([{"flag": "log_damaged", **damage["log_damage"]}] if damage else []) + (
-        [{"flag": "journal_lost", "lost": lost}] if lost else []) + _kind_flags(analysis, summary) + (
+        [{"flag": "journal_lost", "lost": lost}] if lost else []) + (
+        [{"flag": "left_out_no_time", "count": timeless}] if timeless else []) + [
+            {"flag": name, "count": value} for name, value in _said_counts(analysis, summary).items() if not name.endswith("_note")] + _kind_flags(analysis, summary) + (
         [{"flag": "event_records_lost", **events}] if events else []) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
 
 
@@ -29553,6 +29778,9 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
         return [{"flag": "deleted_again", "count": again["deleted_again_paths"]}]
     if gaps := _audit_gaps(analysis, summary):
         return [{"flag": "audit_log_gaps", **gaps["audit_log_gaps"]}]
+    if said := _ran_not_installed(analysis, summary):  # counts only, never a program's name
+        unsure = {"ran_not_installed_note"} if "programs_for_all_note" in said and isinstance(summary.get("ran_not_installed"), list) and summary["ran_not_installed"] else set()
+        return [{"flag": flag, "count": len(summary[key])} for flag, key in RAN_FLAGS.items() if f"{key}_note" in {*said, *unsure}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
         return [{"flag": "known_bad", "count": summary["known_bad"]}]
     return []
@@ -30102,7 +30330,10 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
-                  "audit_log_gaps", "audit_log_gaps_note")
+                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "store_ran_note", "ran_installed_by_account_note", "programs_for_all_note",
+                  "left_out_no_time", "left_out_no_time_note", "left_out_not_counted_note", "other_devices", "other_devices_note", "other_places", "other_places_note",
+                  "header_times_other", "header_times_other_note", "elsewhere_count", "elsewhere_count_note", "installations_count",
+                  "installations_count_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -32737,7 +32968,8 @@ async def cdexp_job_results(
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
     failures = {**await _journal_no_rows(*(_runs.get(str(job_id)) or (None, None))[:2], total),
-                **_no_rows(page.get("summary"), total), **_source_changed(job_id, page.get("summary")), **failures,
+                **_no_rows(page.get("summary"), total), **_persistence_reads(page.get("analysis"), page.get("summary"), total),
+                **_source_changed(job_id, page.get("summary")), **failures,
                 **_errors_unexpected(page.get("summary"))}
     if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
@@ -33248,6 +33480,11 @@ async def cdexp_job_results(
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
     extra.update(_log_damage(page.get("analysis"), summary))
     extra.update(_audit_gaps(page.get("analysis"), summary))
+    extra.update(_left_out_no_time(page.get("analysis"), summary))
+    extra.update(await _left_out_not_counted(job_id, page.get("analysis")))
+    extra.update(_said_counts(page.get("analysis"), summary))
+    extra.update(_ran_not_installed(page.get("analysis"), summary))
+    extra.update(_store_apps_ran(page.get("analysis"), summary))
     extra.update(_journal_lost(page.get("analysis"), page.get("summary")))
     if not offset and not scan:
         extra.update(await _save_all(page.get("analysis"), total))
@@ -33646,6 +33883,88 @@ def _wipe_renames(analysis: Any, summary: Any) -> dict[str, Any]:
     return {"wipe_renames": count, "wipe_renames_note": WIPE_RENAMES_NOTE} if count else {}
 
 
+# cdexp fba9bcb9 (feature left-out-no-time, asked for here): a job with a time filter left rows out because their time in UTC is not known.
+LEFT_OUT_NO_TIME_KINDS = ("evtx", "browser-history", "text-logs", "journal")
+LEFT_OUT_NO_TIME_NOTE = (
+    "left_out_no_time counts the records that fit this job's other options but have no time known in UTC, so its time filter (after and before, "
+    "or since and until) left them out of the rows. Each can be from the time asked for, so do not report that nothing else happened then. Run "
+    "the same analysis without the time filter to read them")
+FLAG_NOTES.update(left_out_no_time=LEFT_OUT_NO_TIME_NOTE)
+
+
+def _left_out_no_time(analysis: Any, summary: Any) -> dict[str, Any]:
+    count = _count(summary.get("left_out_no_time")) if analysis in LEFT_OUT_NO_TIME_KINDS and isinstance(summary, dict) else None
+    return {"left_out_no_time": count, "left_out_no_time_note": LEFT_OUT_NO_TIME_NOTE} if count else {}
+
+
+LEFT_OUT_NOT_COUNTED_NOTE = (
+    "this job has a time filter, and this cdexp does not say how many records it left out because they have no time known in UTC (cdexp fba9bcb9+ "
+    "counts them). Each can be from the time asked for. Before you report that nothing, or nothing else, happened then, run the same analysis "
+    "without the time filter and look for rows without a time")
+
+
+async def _left_out_not_counted(job_id: str, analysis: Any) -> dict[str, str]:
+    """With a cdexp known to lack left-out-no-time, a note on a job of these kinds that a time filter was given to."""
+    options = _job_options.get(job_id) or {}
+    if analysis not in LEFT_OUT_NO_TIME_KINDS or not any(options.get(k) for k in ("after", "before", "since", "until")):
+        return {}
+    try:
+        features = await _features()
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    return {"left_out_not_counted_note": LEFT_OUT_NOT_COUNTED_NOTE} if features and "left-out-no-time" not in features else {}
+
+
+# cdexp b5489f23 (feature phone-places) and 09d54204 (evtx-header-time), each in a note of the job's too: what the rows alone do not tell. By
+# (kind, the summary's count); the field, its _note and the flag have the count's name.
+SAID_COUNTS = {
+    ("biome", "other_devices"): (
+        "other_devices counts the records of this job that another device of the same account made, and this one received. What they tell was done "
+        "on that device and not on this one, so do not report it as use of this one. cdexp_job_results with where "
+        + json.dumps({"device": {"exists": True}}) + " reads them: device identifies the other device"),
+    ("browser-history", "other_places"): (
+        "other_places counts SQLite databases named History or History.db at places that are no known browser's. This job did not read them, so do "
+        "not report that there was no other browsing. Find them (cdexp_find with pattern History and History.db), and run browser-history with path "
+        "for each. One can also belong to a program that is no browser"),
+    ("evtx", "header_times_other"): (
+        "header_times_other counts the records that this job read whose header has another time (header_time) than the event (time_created), where "
+        "Windows writes the same one in both. One of the two can have been changed, or the record came from another computer or program. The record "
+        "does not tell which is right, and this is no proof of a change: report both times, and look for other evidence. cdexp_job_results with where "
+        + json.dumps({"header_time": {"exists": True}}) + " reads those among the rows"),
+}
+# cdexp 6c9ce059 (feature elsewhere): the kinds that count the files of their own that are not at the usual place. lnk has had its own
+# count and offer since 98b38d4 (_lnk_elsewhere).
+ELSEWHERE_KINDS = ("evtx", "prefetch", "srum", "search-index", "jumplists", "shellbags", "explorer", "sticky-notes", "google-drive", "clock-changes")
+NOT_USUAL_PLACE_NOTE = ("elsewhere_count: so many files of this kind are on the volume and not at the usual place (an older installation in Windows.old, "
+                  "another Windows folder, or a copy). This job did not read them, and its notes say where they are. Before you report that "
+                  "something is absent, run the kind again with path for each (clock-changes takes no path: run evtx on those logs), and keep what "
+                  "they tell apart from this installation's")
+SAID_COUNTS.update({(kind, "elsewhere"): NOT_USUAL_PLACE_NOTE for kind in ELSEWHERE_KINDS})
+# The same cdexp names the installations whose records a job's rows are of, where there are more than one. Their folders are evidence: counted here.
+INSTALLATION_NOTES = {
+    "execution": "installations_count: the rows are of so many Windows installations, or copies of one (summary.installations has their folders), and "
+                 "the artifact of a row says which. Do not report a run of an older installation or a copy as one of the installation in use",
+    "launched": "installations_count: the runs of so many Windows installations, or copies of one, are added together in these rows "
+                "(summary.installations has their folders), so a run count or a first time can be of an older one. Run execution before you report "
+                "one: it has a row for each, and the artifact says which installation",
+}
+FLAG_NOTES.update({"elsewhere_count" if name == "elsewhere" else name: note for (_, name), note in SAID_COUNTS.items()})
+FLAG_NOTES["installations_count"] = ("installations_count: this job's rows are of more than one Windows installation, or copies of one, and launched adds "
+                                     "their runs together. Say of which installation a run is: the artifact of an execution row tells")
+
+
+def _said_counts(analysis: Any, summary: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for (kind, name), note in SAID_COUNTS.items():
+        if kind == analysis and isinstance(summary, dict) and (count := _count(summary.get(name))):
+            shown = "elsewhere_count" if name == "elsewhere" else name  # elsewhere_note is ELSEWHERE_NOTE's, of the files that rows name
+            out |= {shown: count, f"{shown}_note": note}
+    folders = summary.get("installations") if isinstance(summary, dict) else None
+    if (note := INSTALLATION_NOTES.get(str(analysis))) and isinstance(folders, list) and len(folders) > 1:
+        out |= {"installations_count": len(folders), "installations_count_note": note}
+    return out
+
+
 # cdexp 01f5b480: a linuxaudit job's rows can be filtered, its summary counts every gap of the files it read.
 AUDIT_GAPS_NOTE = (
     "audit_log_gaps: the Linux audit log that this job read is not complete. missing_numbers counts the serial numbers that are not in it, in so "
@@ -33654,6 +33973,7 @@ AUDIT_GAPS_NOTE = (
     "kernel can drop records, a rule can leave events out and old logs are deleted in rotation: it is no sign by itself that someone removed "
     "them. Say in the report that the log was not whole")
 FLAG_NOTES.update(audit_log_gaps=AUDIT_GAPS_NOTE)
+FLAG_NOTES.update(RAN_FLAG_NOTES)
 
 
 def _audit_gaps(analysis: Any, summary: Any) -> dict[str, Any]:

@@ -45,8 +45,9 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
   cdexp older than `9e298b74` (0.1.1 is newer) could hang on its first request.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its release
-  [0.1.1](https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.1) or later; cdexp 0.1.0 is too old. This server's release 0.1.0
-  was tested with it. A feature added here since can need cdexp's main: the "cdexp versions" table below says which feature needs which
+  [0.1.2](https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.2) or later, which has every commit that the table below
+  named when it came out. 0.1.1 works too, and this server's release 0.1.0 was tested with it, but some of its answers are wrong or silent
+  ([docs/stable-builds.md](docs/stable-builds.md) names them); cdexp 0.1.0 is too old. A feature added here since can need cdexp's main: the "cdexp versions" table below says which feature needs which
   commit. Set `CDEXP_MCP_CDEXP` to its path (`.venv/bin/cdexp` in its checkout, `.venv\Scripts\cdexp.exe` on
   Windows), or put it on `PATH`.
 - For secrets only: macOS with someone logged in (each use is approved in an `osascript` dialog), and
@@ -606,8 +607,8 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | Both of these on Btrfs; on F2FS and EROFS | `dc225829` (feature `btrfs-xattrs`); `3d2ee523` (feature `f2fs-erofs-xattrs`) |
 | `cdexp_find` `with_` `user-ea` and `acl`, and `ea` on ext and XFS | `bde8fb83` (feature `find-xattrs`; refused without it) |
 | `cdexp_find` `with_` `metacopy` | `f63f9ac7` (feature `overlay-metacopy`; refused without it) |
-| `known_bad_copies` of `cdexp_export`: copies that match a known-bad hash set | `32b1b0c5` (feature `export-known-bad`) |
-| `known_bad_compared` of `cdexp_export`: how much of the volume was looked up in a known-bad hash set | `86b03c72` (feature `export-known-bad-compared`) |
+| `known_bad_copies` of `cdexp_export`: copies that match a known-bad hash set | `12eaf59a` (feature `export-known-bad`) |
+| `known_bad_compared` of `cdexp_export`: how much of the volume was looked up in a known-bad hash set | `daaea3e7` (feature `export-known-bad-compared`) |
 | `unix_owner` of a file on APFS and HFS+ | `8a802180` (feature `mac-owner`) |
 | What macOS keeps in `._NAME` files: `xattrs` in `cdexp_stat`, rows of the analysis `quarantine`, and the offer of it | `e7405f72` (feature `appledouble`; not offered without it) |
 | `mac_flags` of a file on APFS and HFS+; `cdexp_find` `with_` `mac-hidden`, `mac-dataless`; `dataless` of an empty folder in `cdexp_ls` | `fcd706b8` (feature `mac-flags`; the filters are refused without it) |
@@ -641,6 +642,20 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | Matches with a known-bad set stay after cdexp stops, and are made by `cdexp hashset` too | `5661af9f` (feature `known-bad-kept`), `dbe82f7d` |
 | `cdexp_carve` refuses before it makes a folder where the carve could not run, gives `copied_first_bytes`, and asks for `confirm_cost` where over 4 GiB of a disk that is not local is copied first | `b3608435` (feature `carve-plan`) |
 | Files of EROFS images made with dedupe; a note where the whole index of a compressed file is zeros, whose bytes and hash are not the file's | `070655e3`, `ed132f08` (no feature; an older one refuses the first, and gives the second with no note) |
+| Windows programs installed for one account alone, in `cdexp_system` and kind `launched`, with the accounts that could not be read | `7dccb17c` (feature `system-user-programs`; with an older one they are missing, and `ran_not_installed` can name them: this server's next build says so) |
+| Windows answers that were wrong or silent: `persistence` says that it reads nothing of Windows, `tasks` keeps a Windows.old apart, `ps-history` reads every profile, `crypto-inventory` finds SSH keys on Windows and macOS, a forwarded event in `evtx` has its time | `ed242bb2` (no feature; with an older one this server's next build warns in a `persistence` job of 0 rows, and in the help of the others) |
+| EROFS images made with both `ztailpacking` and `fragments`: the ends of their files are read right | `f79d186e` (no feature; an older one can give wrong bytes there with no note: index such a volume again after the update) |
+| `left_out_no_time` on an `evtx`, `browser-history`, `text-logs` or `journal` job and in `cdexp_flagged`: the rows that a time filter left out because their time is not known | `fba9bcb9` (feature `left-out-no-time`, after 0.1.2; an older one leaves them out with no count) |
+| `cdexp_find` `with_` `encrypted`: files and folders that the file system itself encrypts (EFS, fscrypt); and the note "encrypted (fscrypt)" on an entry of ext4 or F2FS | `287aff21` (feature `fscrypt-said`, after 0.1.2; the filter is refused without it, and an older one says nothing of fscrypt on ext4) |
+| The browsers of Android in `browser-history`, the `TCC.db` of iOS in `tcc`, the records of other devices in `biome`, with the counts `other_places` and `other_devices` | `b5489f23` (feature `phone-places`, after 0.1.2; an older one answers "none found" for Android's browsers) |
+| `header_times_other` of an `evtx` job, and `header_time` of its rows | `09d54204` (feature `evtx-header-time`, after 0.1.2) |
+| `system_in_folder` in `cdexp_accounts`, `cdexp_network`, `cdexp_system` and `cdexp_timezone`: a Linux or macOS whose files are in a folder, as in a collection's zip, and were not read | `6c9ce059` (feature `systems-in-folders`, after 0.1.2; an older one gives an empty `found` with no word of it) |
+| `elsewhere_count` on ten Windows kinds (files of the kind in `Windows.old`, another Windows folder or a copy, not read), and `installations_count` on `execution` and `launched` | `6c9ce059` (feature `elsewhere`, after 0.1.2) |
+| `programs_unlisted` in `cdexp_system`, and `system_component`, `parent_key` and `release_type` of a program | `6c9ce059` (feature `program-system-component`, after 0.1.2) |
+| `encrypted` (`efs` or `fscrypt`) on a file that is read, hashed, typed or searched as it is stored, encrypted | `60b42151` (feature `encrypted-said`, after 0.1.2; an older one gives such bytes and hashes with no word of it) |
+| `store_packages` in `cdexp_system`, a list of its own with `section`: the Microsoft Store apps of each account | `062b9348` (feature `store-packages`, after 0.1.2; with an older one a note says that they are not listed) |
+| `store_package` of a `launched` row | `955398bf` (feature `launched-store-package`, after 0.1.2) |
+| A file of NTFS that was deleted together with its folder is listed in that folder, and not under `/$Orphan` | `21f81ead` (after 0.1.2, no feature: an index that has deleted files is made again once; a path in an earlier report can differ, the ref does not) |
 
 ## Changes that break older callers
 

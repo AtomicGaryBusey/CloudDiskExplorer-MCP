@@ -2,7 +2,7 @@
 middle of a raw download, sending nothing for up to about 400 s; cdexp 722dce2 (disk-source-waiting) says so in GET
 /api/disks/{disk}'s source_waiting. The time limits of the range tools must hold during such a wait, a stop then says
 that the source was waiting, and no pace is kept from a read that waited STALL_SECONDS for one chunk. The waits here
-are real but short: the stall constants are patched down."""
+are by a virtual clock (virtualclock.py), so that a pause of the computer cannot fail them."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import time
 import pytest
 
 import clouddiskexplorer_mcp.server as srv
+import virtualclock
 from test_tools import _search_bytes, _selection
 
 REAL_PROBE_PACE = srv._probe_pace  # conftest stubs it per test
@@ -21,7 +22,8 @@ LONG = 30.0  # a stall no test waits out
 
 
 @pytest.fixture(autouse=True)
-def quick(monkeypatch):
+async def quick(monkeypatch):
+    virtualclock.install(monkeypatch, (srv, "_stall_clock"))
     monkeypatch.setattr(srv, "STALL_SECONDS", 0.15)
     monkeypatch.setattr(srv, "STALL_SLICE", 0.02)
     monkeypatch.setattr(srv, "STALL_POLL_SECONDS", 0.1)
@@ -456,7 +458,7 @@ async def test_a_probe_cut_short_while_the_source_waits_keeps_no_pace(monkeypatc
     probed = await REAL_PROBE_PACE("d", "", 0, len(DISK))
     assert probed is not None and probed[1] == 64
     # Not cut short: no poll is made.
-    _stalling(monkeypatch, DISK, 16, {})
+    _stalling(monkeypatch, DISK, 16, {1: 0.01})  # a pace needs some time
     polls = _route(monkeypatch)
     assert (await REAL_PROBE_PACE("d", "", 0, len(DISK)))[1] == len(DISK) and not polls
 

@@ -56,6 +56,7 @@ NEWER_NAMES.update({
     ("clock-changes", "set_clock_read"): "b9cc069f",
     ("clock-changes", "most_fast_seconds"): "b9cc069f",
 })
+NEWER_NAMES.update({("launched", name): "ed242bb2" for name in ("ran_installed_by_account", "programs_not_read", "programs_for_all_not_whole")})
 NEWER_FEATURES.update({
     ("clock-changes", "clock-after-correction"): "b9cc069f",
     ("clock-changes", "clock-estimate-bounds"): "b9cc069f",
@@ -76,6 +77,10 @@ NEWER_FEATURES.update({(kind, kind): commit for kind, commit in NEWER_KIND.items
 NEWER_FEATURES["check-image", "check-image-dmg"] = "3d2d9295"
 NEWER_FEATURES.update({("mail", "mail-maildir"): "31a4aab6", ("mail", "mail-eml"): "b3ac96c2", ("mail", "mail-eudora"): "94825e7d"})
 NEWER_NAMES["mail", "file_ref"] = "15aa334d"
+NEWER_FEATURES.update({(kind, "phone-places"): "b5489f23" for kind in ("biome", "browser-history")})
+NEWER_NAMES["browser-history", "other_places"] = NEWER_NAMES["biome", "device"] = "b5489f23"
+NEWER_FEATURES["launched", "launched-store-package"] = NEWER_NAMES["launched", "store_package"] = "955398bf"
+NEWER_FEATURES["evtx", "left-out-no-time"] = NEWER_NAMES["evtx", "left_out_no_time"] = "fba9bcb9"
 NEWER_FEATURES["persistence", "persistence-capabilities"] = "371367a5"
 NEWER_FEATURES["journal", "journal-overwritten-before-delete"] = "3f0d3183"
 NEWER_FEATURES["fat-orphans", "fat-orphans-volume-geometry"] = "5655b4e0"

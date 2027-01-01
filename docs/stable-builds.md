@@ -84,6 +84,73 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20270101b: 6bff932 (named 2027-01-01, 08:56 PST, tag object a9367651f7eb0e44af7411996da5e52d207a9e19)
+
+cdexp: `stable-20270101b` (8e817651, tag object cd8068f2c61222cde7e74a4aa17e7329e9d2f4af), which is cdexp's release 0.1.2 (`v0.1.2`).
+
+New since 20270101:
+
+- **Windows programs installed for one account alone** are in `cdexp_system` and `launched`, with the accounts whose lists could not be read. cdexp_flagged says where a program that ran is installed for one account alone, and where "not installed" is not sure.
+- **What an analysis leaves out on Windows is said:** a `persistence` job of 0 rows is no absence there, nor for a system in a folder; the help of `evtx`, `tasks`, `ps-history` and `crypto-inventory` says what an older cdexp misses.
+- **Right ends of files** on EROFS volumes made with both `ztailpacking` and `fragments` (cdexp f79d186e). Index such a volume again.
+- A hashset job whose two notes differ on how many files it did not hash gives the larger count.
+- Seven test files no longer fail from a short pause of the computer.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 13,199 passed, 0 failed, 90 skipped (four parts at once) | 7:21, the longest part |
+| Windows 11 x64 | 1 | 13,161 passed, 0 failed, 128 skipped (an Azure machine, build 26200.10251, standard user) | 28:57 |
+| Windows 11 ARM64 (RTX) | 2 | 13,190 passed, 0 failed, 99 skipped (ended 09:14, after the build was named); at most 1,617 local ports in TIME_WAIT | 27:21 |
+| Linux ARM64 (ZGX) | 2 | 13,190 passed, 0 failed, 99 skipped | 21:20 |
+| Linux x64 (a cloud machine, from ZGX) | | 13,189 passed, 0 failed, 100 skipped (after the build was named) | 24:12 |
+
+cdexp's own whole runs of 8e817651, as its session reported them: macOS 11,081 passed, 0 failed; Windows 11 x64 11,095 passed, 0 failed, 174 skipped; Linux ARM64 11,117 passed, 0 failed. Windows 11 ARM64 11,100 passed, 0 failed, 161 skipped. Linux x64 11,114 passed, 0 failed.
+
+Known in it:
+
+- cdexp's own known faults are in its record.
+- Most kinds leave a Windows.old out, with no word from cdexp.
+- Secrets need macOS: the approval prompts for Windows and Linux, and KeePass, are not in it.
+
+Rollback: 20270101.
+
+Deployed: this Mac, 2027-01-01 08:56 (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). Linux ARM64 (ZGX), 2027-01-01 08:57 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, cdexp doctor 23 ok, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64, 2027-01-01 09:15 PST: both tags verified, cdexp doctor 21 ok, 2 missing, 0 warnings, 3 not for this platform; an index, one hash and check-volume as before.
+
+### mcp-stable-20270101: f843002 (named 2027-01-01, 04:58 PST, tag object 7993a087ceeb528742abd6afe992f5f608264626)
+
+cdexp: `stable-20270101` (a45bdc3a, tag object 134934a862a9cd1f6648975731b4dd1ca05d084b).
+
+New since 20261231b:
+
+- **The link of a disk opened from a secret is no longer in files.** Earlier builds wrote its host and path (not its signature) to cdexp's cache, the export logs and the manifest; a carve from an image inside such a disk wrote the whole link, with its signature, to the manifest. Files written before stay as they are. The README's "cdexp versions" has the details.
+- **Kind `linuxaudit`:** the events of the Linux audit log: sign-ins, commands, account changes and refusals. A `logins` job on a volume with such a log points at it, and cdexp_flagged says where the log is not whole.
+- **Registry hives:** older changes in a hive's logs no longer put old contents back. A reading says where the logs hold newer changes than it shows, or older ones, and `without_logs` reads the hive alone.
+- **No file is called free of known-bad marks where cdexp could not read its marks.** The marks outlast a restart of cdexp.
+- **Connections to cdexp are kept,** each for one cdexp address only. On Windows ARM64 a whole test run had at most 1,584 ports in TIME_WAIT (sampled once a minute, 28 samples), 3,941 with 20261231b and 14,952 before that.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 13,101 passed, 0 failed, 90 skipped (four parts at once) | 8:27, the longest part |
+| Windows 11 x64 | 1 | 13,063 passed, 0 failed, 128 skipped (an Azure machine, build 26200.10251, standard user) | 28:21 |
+| Windows 11 ARM64 (RTX) | 2 | 13,092 passed, 0 failed, 99 skipped | 27:39 |
+| Linux ARM64 (ZGX) | 2 | 13,092 passed, 0 failed, 99 skipped | 21:54 |
+| Linux x64 (a cloud machine, from ZGX) | | 13,091 passed, 0 failed, 100 skipped, with cdexp dd536e8e; not run with a45bdc3a | 29:26 |
+
+cdexp's own whole runs of a45bdc3a, as its session reported them: macOS 11,020 passed, 0 failed (its 32 RAR tests apart); Linux ARM64 11,056 passed, 0 failed, 152 skipped; Linux x64 11,053 passed, 0 failed, 155 skipped; Windows 11 x64 11,035 passed, 0 failed, 173 skipped (150.1 minutes). Windows 11 ARM64: running.
+
+Known in it:
+
+- cdexp's own known faults are in its record.
+- Kind `linuxaudit`: a damaged or made-up line in an audit log can show some typed text in `comm`. cdexp's session says that no record a Linux kernel writes does so. Fixed in cdexp 221568d5, after this build.
+- Windows programs installed for one account alone are not in `system`'s programs, and can be named in `launched`'s ran_not_installed, with no word about it. A later cdexp reads them (feature system-user-programs), and this server says so from the next build on.
+- Windows, each with no word from cdexp a45bdc3a: kind `persistence` reads nothing of it and answers 0 rows; `tasks` can set the registry of a Windows.old against today's task files; `ps-history` reads users' profiles only; `crypto-inventory` looks for SSH keys in Linux's places; a forwarded event in `evtx` has no time, so a time filter misses it; most kinds leave a Windows.old out. cdexp fixes the first five in its next version.
+- Also in cdexp a45bdc3a with no word of it, each fixed in ed242bb2 (its session's commits say so; not tried again here): on an EROFS volume made with both `ztailpacking` and `fragments`, the ends of some files can be wrong bytes, so their hashes and exports too; `evtx` can leave out older records in a chunk's free space (78 more were found in the logs of one Windows 10 image); `journal` passes by records after zeros inside a page.
+- Secrets need macOS: the approval prompts for Windows and Linux, and KeePass, are not in it.
+
+Rollback: 20261231b, which writes a secret disk's link to files.
+
+Deployed: this Mac, 2027-01-01 04:59 (cdexp_server_info: both commits, the tag, not dirty). Linux ARM64 (ZGX), 2027-01-01 about 05:01 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64 (RTX), 2027-01-01 06:32 PST: tags verified, the index and a file hash as before, cdexp doctor 21 ok.
+
 ### mcp-stable-20261231b: 6a7b484 (named 2026-12-31, 20:57 PST, tag object 2b456561aae04293bfa125aa9416069649e3f88c)
 
 cdexp: `stable-20261231b` (0e294f17, tag object 72c85239260524eed9d425d4aa1d831671734fa2).

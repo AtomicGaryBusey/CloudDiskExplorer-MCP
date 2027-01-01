@@ -17,6 +17,7 @@ from test_round26 import _features
 from test_unread_slack import _ls, unread
 
 import clouddiskexplorer_mcp.server as srv
+import virtualclock
 from clouddiskexplorer_mcp.client import CdexpApiError, waiting_seen
 
 WAITING = "a read of the source failed (HTTP 503); waiting 30 s, try 2 of 4"
@@ -498,6 +499,7 @@ def _types_route(monkeypatch, hang_offsets: set[int]):
 
 
 async def test_file_types_raw_items_are_bounded_and_the_rest_left_for_later(monkeypatch):
+    virtualclock.install(monkeypatch, (srv, "_stall_clock"))
     info = _disk_route(monkeypatch, after=3)
 
     async def get(*segments, params=None):
@@ -509,7 +511,7 @@ async def test_file_types_raw_items_are_bounded_and_the_rest_left_for_later(monk
              srv.TypeItem(offset="200")]
     began = time.monotonic()
     out = await srv.cdexp_file_types(disk="d", volume="1", items=items, max_seconds=0.3)
-    assert time.monotonic() - began < 3
+    assert time.monotonic() - began < 0.35  # by the virtual clock: max_seconds, and nothing more
     first, cut, path = out["items"]
     assert first["type"] == "pdf" and path["type"] == "png"  # a path item after the time is still read
     assert cut["error"].startswith(srv.RAW_TYPE_TIMEOUT.format(seconds=0.3)[:60])
