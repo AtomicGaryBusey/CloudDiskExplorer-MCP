@@ -45,7 +45,7 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
   cdexp older than `9e298b74` (0.1.1 is newer) could hang on its first request.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its release
-  [0.1.1](https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.1) or later; cdexp 0.1.0 is too old. This server's release 0.1.0
+  [0.1.2](https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.2) or later; cdexp 0.1.0 is too old. This server's release 0.1.1
   was tested with it. A feature added here since can need cdexp's main: the "cdexp versions" table below says which feature needs which
   commit. Set `CDEXP_MCP_CDEXP` to its path (`.venv/bin/cdexp` in its checkout, `.venv\Scripts\cdexp.exe` on
   Windows), or put it on `PATH`.
