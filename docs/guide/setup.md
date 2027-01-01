@@ -11,13 +11,11 @@ Make sure that you have these items:
 - On Windows 11 ARM64: the ARM64 version of Python 3.13 from [the Python downloads for Windows](https://www.python.org/downloads/windows/). The commands on this page can use an x64 version of Python if it is the only one on the computer.
 - A client for the Model Context Protocol (MCP). We did tests with Claude Code only. The server uses MCP through standard input and output, thus other clients can possibly operate with it.
 
-## 1. Select a named pair
+## 1. Select a version
 
-A named pair is one version of the server and one version of `cdexp` that passed our tests together. The [record of named pairs](../stable-builds.md) shows them all. The newest pair is at the top.
+The newest release of the server is 0.1.1. Its tag is `v0.1.1`. Use it with `cdexp` at the tag `stable-20270101b`, which is `cdexp` 0.1.2. The commands on this page use these two tags. The [releases page](https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP/releases) shows what is new in each release, and its known limits.
 
-Each pair has two tags. The tag of the server starts with `mcp-stable-`. The tag of `cdexp` starts with `stable-`. Each tag ends with a date.
-
-In the commands on this page, replace `mcp-stable-YYYYMMDD` and `stable-YYYYMMDD` with the two tags of one pair.
+Between releases, there are named pairs. A named pair is one version of the server and one version of `cdexp` that passed our tests together. The [record of named pairs](../stable-builds.md) shows them all. The newest pair is at the top. To use a named pair, replace the two tags in the commands with the two tags of that pair.
 
 ## 2. Download the two programs
 
@@ -46,8 +44,8 @@ One key signs the two tags.
 4. Examine the two tags with the copy:
 
    ```sh
-   git -C mcp-stable -c gpg.ssh.allowedSignersFile="$PWD/cdexp-allowed-signers" tag -v mcp-stable-YYYYMMDD
-   git -C cdexp-stable -c gpg.ssh.allowedSignersFile="$PWD/cdexp-allowed-signers" tag -v stable-YYYYMMDD
+   git -C mcp-stable -c gpg.ssh.allowedSignersFile="$PWD/cdexp-allowed-signers" tag -v v0.1.1
+   git -C cdexp-stable -c gpg.ssh.allowedSignersFile="$PWD/cdexp-allowed-signers" tag -v stable-20270101b
    ```
 
 5. Make sure that each command shows `Good "git" signature for cdexp-release`.
@@ -58,7 +56,7 @@ One key signs the two tags.
 On macOS and Linux, use these commands:
 
 ```sh
-git -C cdexp-stable checkout stable-YYYYMMDD
+git -C cdexp-stable checkout stable-20270101b
 cd cdexp-stable
 python3.13 -m venv .venv
 .venv/bin/pip install --only-binary :all: --require-hashes -r requirements.lock
@@ -66,7 +64,7 @@ python3.13 -m venv .venv
 .venv/bin/cdexp doctor
 cd ..
 
-git -C mcp-stable checkout mcp-stable-YYYYMMDD
+git -C mcp-stable checkout v0.1.1
 cd mcp-stable
 uv sync --frozen --no-dev
 cd ..
@@ -119,12 +117,12 @@ On macOS, the privacy settings can prevent access to files in the Desktop, Docum
 
 ## Install a new version
 
-1. Select the new named pair.
+1. Select the new release or the new named pair.
 2. In the two folders, run `git fetch --tags origin`.
 3. Examine the two signatures with the copy of the list of signers. Refer to step 3 of this page.
 4. Close all sessions that use the server. Windows cannot replace a program that is in operation.
 5. Do step 4 of this page again with the new tags. Do not make the `.venv` folder again.
 6. Start a new session.
-7. Tell the agent to use `cdexp_server_info`. Make sure that it shows the new tag of the server.
+7. Tell the agent to use `cdexp_server_info`. Make sure that it shows the new version or the new tag of the server. For a release, the tag is empty.
 
-To install the version before it again, use the same procedure with the two tags of that pair.
+To install the version before it again, use the same procedure with the two tags of that version.
