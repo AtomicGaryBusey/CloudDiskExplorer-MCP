@@ -23933,7 +23933,7 @@ async def _file_record(disk: str, volume: str, job_id: str, row: dict[str, str],
     return {
         "record": "file", "job": job_id, "exported_at": row.get("extracted_at"),
         "file_name": source_path.rsplit("/", 1)[-1],
-        "source": {"image": row.get("source"), "disk": disk, "volume": row.get("volume") or volume,
+        "source": {"image": _secret_placeholder(disk) or row.get("source"), "disk": disk, "volume": row.get("volume") or volume,
                    "path": source_path, "ref": row.get("ref") or None, "deleted": row.get("deleted") == "1"},
         "destination": row.get("output"),
         "bytes": int(row["size"]) if (row.get("size") or "").isdigit() else row.get("size"),
@@ -24100,7 +24100,7 @@ def _not_exported(row: dict[str, str]) -> bool:
 
 def _not_exported_record(disk: str, volume: str, job_id: str, row: dict[str, str]) -> dict[str, Any]:
     return {"record": "not_exported", "job": job_id, "at": row.get("extracted_at"),
-            "source": {"image": row.get("source"), "disk": disk, "volume": row.get("volume") or volume,
+            "source": {"image": _secret_placeholder(disk) or row.get("source"), "disk": disk, "volume": row.get("volume") or volume,
                        "path": row.get("path", ""), "ref": row.get("ref") or None, "deleted": row.get("deleted") == "1"},
             "reason": row.get("notes"),
             "manifest_times": {k: row.get(k) for k in ("btime", "mtime", "ctime", "atime")}}
