@@ -124,3 +124,40 @@ def test_the_program_is_looked_for_in_its_own_places_only(files, monkeypatch):
     monkeypatch.setenv("PATH", str(files[2]) + os.pathsep + os.environ["PATH"])
     with pytest.raises(keepass.KeePassError, match=keepass.CLI_ENV):
         keepass.command(REF)
+
+
+# -- the real keepassxc-cli, where it is installed ------------------------------------------------------------------------------
+
+REAL = next((place for place in keepass.CLI_PLACES if os.access(place, os.X_OK)), None)
+MADE_UP = {"cdexp-plain": "made-up 1", "cdexp-spaces": "  two  spaces ", "cdexp-letters": "pässwörd-日本",
+           "cdexp-url": "https://acct.blob.core.windows.net/c/d.vhd?sv=1&sig=MADEUP%3D", "cdexp-dash": "-k"}
+
+
+@pytest.mark.skipif(REAL is None, reason="keepassxc-cli is not installed")
+def test_the_real_program_gives_each_value_exactly(tmp_path, monkeypatch):
+    db, key = tmp_path / "s.kdbx", tmp_path / "s.keyx"
+
+    def cli(*args, given=""):
+        done = subprocess.run([REAL, *args], input=given.encode(), capture_output=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+    cli("db-create", "-q", "--set-key-file", str(key), "-t", "100", str(db))
+    key.chmod(0o600)
+    opened = ("-q", "--no-password", "-k", str(key))
+    cli("mkdir", *opened, str(db), "cases")
+    for entry, value in MADE_UP.items():
+        cli("add", *opened, "-p", "--url", "https://example.com/u", str(db), f"cases/{entry}", given=f"{value}\n{value}\n")
+    for name, value in ((keepass.DB_ENV, db), (keepass.KEY_ENV, key), (vault.PREFIX_ENV, "keepass://cases/cdexp-")):
+        monkeypatch.setenv(name, str(value))
+    monkeypatch.delenv(keepass.CLI_ENV, raising=False)
+    for entry, value in MADE_UP.items():
+        assert vault.read(vault.check_ref(f"keepass://cases/{entry}/password")) == value.encode()
+    assert vault.read("keepass://cases/cdexp-plain/url") == b"https://example.com/u"
+    for ref in ("keepass://cases/cdexp-none/password", "keepass://cases/cdexp-plain/none", "keepass://cases/cdexp-plain/username"):
+        with pytest.raises(vault.SecretError, match="did not give"):
+            vault.read(ref)
+    other = tmp_path / "other.keyx"
+    cli("db-create", "-q", "--set-key-file", str(other), "-t", "100", str(tmp_path / "other.kdbx"))
+    other.chmod(0o600)
+    monkeypatch.setenv(keepass.KEY_ENV, str(other))
+    with pytest.raises(vault.SecretError, match="did not give"):
+        vault.read("keepass://cases/cdexp-plain/password")
