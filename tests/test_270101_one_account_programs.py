@@ -82,7 +82,7 @@ def test_launched_tells_an_accounts_own_key_from_an_installation(fields, keys):
 def test_an_accounts_own_key_is_never_called_an_installation():
     assert "no proof" in srv.RAN_BY_ACCOUNT_NOTE and "can write" in srv.RAN_BY_ACCOUNT_NOTE
     help_ = srv.ANALYSIS_HELP["launched"]
-    assert "ran_installed_by_account" in help_ and "system-user-programs" in help_
+    assert "only an account's own key, which that account can write" in help_ and "system-user-programs" in help_
 
 
 def test_the_notes_say_where_such_a_program_is_and_what_a_gap_does_not_show():

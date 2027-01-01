@@ -21005,6 +21005,19 @@ _help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
     "clock_note; time keeps what the browser recorded, and a stretch the clock ran twice is left as written and "
     "said. A time the browser took from elsewhere (a synced visit) is corrected too: read it against the profile's "
     "sync state."))
+# 2027-01-01, from cdexp's audit of what it reads on Windows: what these kinds leave out with no word, so that no row is not read as an absence.
+_help_more("persistence", "It reads nothing of a Windows installation: 0 rows there is no absence (kind tasks, and cdexp_registry on the Run keys and services, do).")
+for _kind in ("shellbags", "explorer", "jumplists", "sticky-notes"):
+    _help_more(_kind, "With no path the profiles of a Windows.old folder are not read, and nothing says so: give its files as path.")
+ONE_WINDOWS_HELP = "With no path one Windows folder is read: a Windows.old beside it is not, and nothing says so. Give its files as path."
+for _kind in ("prefetch", "srum", "search-index"):  # evtx's is in HELP_MORE: its help is at its limit
+    _help_more(_kind, ONE_WINDOWS_HELP)
+HELP_MORE["evtx"] += " " + ONE_WINDOWS_HELP
+_help_more("tasks", ("Where the volume has a Windows.old, a row can set one installation's registry against the other's task file. Read the file itself "
+                     "before you report xml_changed, a task with no file or an old task's command. Old .job files are not read."))
+_help_more("ps-history", ("With no path it can leave out a history that is not in a user's profile (SYSTEM's, a service account's): find "
+                          "ConsoleHost_history.txt with cdexp_find and give what is missing as path."))
+_help_more("crypto-inventory", "SSH keys are looked for in Linux's places: on macOS and Windows no SSH row is no absence, so look in each user's .ssh folder.")
 _help_more("persistence", (  # cdexp bfaef56f, 583a1473
     "On a Linux root (feature persistence-setuid, cdexp 95f8e4cb+ declares it), rows of kind setuid file, setgid file "
     "and setuid and setgid file: unusual ones first and counted (/usr/local is not the distribution's). On ext and XFS (cdexp 371367a5, "
@@ -21342,8 +21355,8 @@ _help_more("launched", (  # cdexp c79320b4 (round r1224's XP asks)
     "it was found; from cdexp c79320b4 an entry with no InstallLocation (most on Windows XP) is matched by the folder of a "
     "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference. "
     "With system-user-programs the programs installed for one account alone are read too, and uninstall_entry then has \"(for NAME alone)\". "
-    "summary.ran_installed_by_account names those that ran and match only an account's own key, which that account can write; "
-    "summary.programs_not_read names accounts whose programs could not be read."))
+    "The summary names apart those that ran and match only an account's own key, which that account can write, and the accounts whose "
+    "programs could not be read."))
 _help_more("browser-history", (  # cdexp 7620a9b7 (round r1225's ask)
     "With browser-url-kind (cdexp 7620a9b7+) url_kind says what a row's URL points at: web, ftp, file (on this computer), "
     "file share (another computer's, named in host), mail (an Outlook item), program (a browser's own page), host record "
@@ -27074,7 +27087,7 @@ LIMIT_NOT_KEPT_NOTE = ("partial_rows: INCOMPLETE. The comparison did not end: wh
                        "file that it does not list may have changed all the same, so report nothing as unchanged or absent. A higher "
                        "fetch_limit would end the same way: run it without one (with hash, confirm_cost is then asked for), or without hash")
 STOPPED_NOTES = {PATTERN_TIMEOUT: PATTERN_NOTE, FETCH_LIMIT: FETCH_LIMIT_NOTE, LIMIT_NOT_KEPT: LIMIT_NOT_KEPT_NOTE}  # by error_code, and the summary's key of that name
-NO_ROWS_TOP = ("no_rows", "no_rows_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
+NO_ROWS_TOP = ("no_rows", "no_rows_note", "persistence_reads_note")  # why a job gave 0 rows, where 0 rows is not "nothing there" (_no_rows)
 PARTIAL_TOP = ("partial_rows", "partial_note", *NO_ROWS_TOP)  # said first
 # cdexp 4ba7956a (feature source-reads): a job's source_reads.changed. Only the job's message said it: its results and cdexp_flagged did not.
 SOURCE_CHANGED_TOP = ("source_changed", "source_changed_note")
@@ -28563,6 +28576,20 @@ def _no_rows(summary: Any, total: Any) -> dict[str, Any]:
     return {"no_rows": value, "no_rows_note": NO_ROWS_NOTES[value]} if value in NO_ROWS_NOTES else {}
 
 
+# 2027-01-01, told by cdexp's session: kind persistence on a Windows volume answered that none was found, and it reads nothing of Windows. A cdexp
+# that says "not read" has no_rows' own note.
+PERSISTENCE_READS_NOTE = ("persistence_reads_note: kind persistence reads what starts by itself on macOS and Linux only. If this volume holds a Windows "
+                          "installation, its 0 rows say nothing of what starts there: never report that none was found. For Windows use kind tasks "
+                          "(scheduled tasks), and cdexp_registry on the Run and RunOnce keys of the SOFTWARE hive and of each account's NTUSER.DAT "
+                          "and on the SYSTEM hive's services")
+
+
+def _persistence_reads(analysis: Any, summary: Any, total: Any) -> dict[str, str]:
+    if analysis != "persistence" or total != 0 or isinstance(total, bool) or not isinstance(summary, dict) or summary.get("system") == "linux":
+        return {}
+    return {} if _no_rows_value(summary, total) == "not read" else {"persistence_reads_note": PERSISTENCE_READS_NOTE}
+
+
 def _no_rows_kept(job_id: str, summary: Any, total: Any) -> dict[str, Any]:
     """_no_rows, the value kept for cdexp_flagged (_read_since)."""
     if (value := _no_rows_value(summary, total)) is not None:
@@ -28809,6 +28836,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_journal_summary_text(page.get("summary"), out))  # after every other note: cut to the room left
     out = {**await _journal_no_rows(job.get("disk"), job.get("volume"), page.get("total")),
            **_no_rows_kept(str(job.get("id")), page.get("summary"), page.get("total")),
+           **_persistence_reads(analysis, page.get("summary"), page.get("total")),
            **_prefetch_name(job, page.get("total")), **out}
     if partial:  # cdexp 2f07dd5: first, before every other note
         out = {"partial_rows": job["partial_rows"], "partial_note": _partial_note(job), **out}
@@ -32814,7 +32842,8 @@ async def cdexp_job_results(
     total = page.get("total", 0)
     failures = _read_failures(None, page.get("summary"))  # repeated runs (2026-11-03), item 4: first on every page
     failures = {**await _journal_no_rows(*(_runs.get(str(job_id)) or (None, None))[:2], total),
-                **_no_rows(page.get("summary"), total), **_source_changed(job_id, page.get("summary")), **failures,
+                **_no_rows(page.get("summary"), total), **_persistence_reads(page.get("analysis"), page.get("summary"), total),
+                **_source_changed(job_id, page.get("summary")), **failures,
                 **_errors_unexpected(page.get("summary"))}
     if isinstance(page.get("summary"), dict) and page["summary"].get("cancelled") is True \
             and await _declared(ANALYSIS_PARTIAL_FEATURE):  # cdexp 2f07dd5: a cancelled job's kept rows, said first
