@@ -3,7 +3,8 @@
 Run as a process of its own (vault.approve: python -I -m clouddiskexplorer_mcp.hello), so that a fault in these calls is a
 refusal and never the server's end. The request comes on stdin as JSON ({"message", "seconds"}); stdout gets one word of
 ANSWERS, or "timeout" or "failed". Only "Verified" approves. Another program of the same account can click an ordinary message
-box (measured on Windows ARM64, 2026-12-31): it cannot give the PIN, the finger or the face.
+box (measured on Windows ARM64, 2026-12-31): it cannot give the PIN, the finger or the face. But a face is recognised with no
+act of the person, who then has only to press OK (seen live there, the same day).
 
 Windows.Security.Credentials.UI.UserConsentVerifier, by ctypes: IIDs, method order and enum values as in Microsoft's pages and
 its windows-rs (read 2026-12-31). The window that the prompt belongs to is made here, as this process has none (Windows 11,
@@ -26,6 +27,7 @@ AVAILABILITY = (READY, *ANSWERS[1:5])
 _CLASS = "Windows.Security.Credentials.UI.UserConsentVerifier"
 _STATICS, _INTEROP = "af4f3f91-564c-4ddc-b8b5-973447627c65", "39e050c3-4e74-441a-8dc0-b81104df949c"
 _ASYNC_INFO = "00000036-0000-0000-c000-000000000046"
+CANCEL_SECONDS = 5  # for Windows to take its prompt away, once the time is up
 COMPLETED = 1  # AsyncStatus: Started, Completed, Canceled, Error
 
 
@@ -74,22 +76,25 @@ class _Windows:
         return made
 
     def wait(self, operation: Any, seconds: float) -> int | None:
-        """The operation's result; None where the time ran out (it is cancelled, and a later answer is not read)."""
+        """The operation's result; None where the time ran out. It is then cancelled, and its end is waited for before the
+        window goes: a prompt had stayed on the screen with nobody listening (RTX). A later answer is never read."""
         c, pointer = self.c, self.c.c_void_p
         info, status, message = pointer(), c.c_int(), self.w.MSG()
         self.call(operation, 0, c.byref(self.guid(_ASYNC_INFO)), c.byref(info), types=(pointer, pointer))
-        end = time.monotonic() + seconds
+        end, cancelled = time.monotonic() + seconds, False
         while True:
             while self.user32.PeekMessageW(c.byref(message), None, 0, 0, 1):
                 self.user32.TranslateMessage(c.byref(message))
                 self.user32.DispatchMessageW(c.byref(message))
             self.call(info, 7, c.byref(status), types=(pointer,))  # get_Status
-            if status.value:
+            if status.value or (cancelled and time.monotonic() >= end):
                 break
             if time.monotonic() >= end:
                 self.call(info, 9)  # Cancel
-                return None
+                end, cancelled = time.monotonic() + CANCEL_SECONDS, True
             time.sleep(0.03)
+        if cancelled:
+            return None
         if status.value != COMPLETED:
             return -1
         result = c.c_int(-1)
@@ -123,9 +128,10 @@ class _Windows:
         create = self.user32.CreateWindowExW
         create.restype = w.HWND
         create.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[c.c_int] * 4, w.HWND, pointer, pointer, pointer]
-        # Topmost; a title bar, visible. In it the whole text, as Microsoft's pages do not say how much of it Windows Hello shows
+        # Topmost; a title bar, visible, WS_CLIPCHILDREN: without that, the window paints over its text once Windows Hello
+        # disables it (RTX: a blank window). In it the whole text, as Microsoft's pages do not say how much of it Windows Hello shows
         # (a child, visible, SS_NOPREFIX: "&" is shown as it is).
-        window = create(8, "Static", "Cloud Disk Explorer MCP: use a secret?", 0x10C80000, 20, 20, 860, 620, None, None, None, None)
+        window = create(8, "Static", "Cloud Disk Explorer MCP: use a secret?", 0x12C80000, 20, 20, 860, 620, None, None, None, None)
         if not window:
             return "failed"
         try:

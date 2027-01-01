@@ -161,10 +161,41 @@ def test_hellos_window_holds_the_whole_text_and_is_always_closed(result, said):
     made = _window(user32, result)
     assert made.ask("the text", 5) == said
     created = [args for name, args in user32.calls if name == "CreateWindowExW"]
+    assert created[0][3] & 0x02000000  # WS_CLIPCHILDREN: the text stays when Windows Hello disables the window
     assert created[1][2] == "the text" and created[1][3] & 0x2080 == 0x2080 and created[1][8] == 101  # inside the first
     measured, = (args for name, args in user32.calls if name == "DrawTextW")
     assert measured[1] == "the text" and measured[4] & 0x2410 == 0x2410
     assert made.asked == [hello._INTEROP, "the text", 101] and ("DestroyWindow", (101,)) in user32.calls
+
+
+@pytest.mark.parametrize("statuses, result, gives, cancels, slept", [
+    ([0, 0, 1], 0, 0, 0, 2), ([0, 1], 6, 6, 0, 1), ([0, 2], 0, -1, 0, 1), ([3], 0, -1, 0, 0),
+    ([0] * 10 + [0, 0, 2], 0, None, 1, 12),  # the time ran out: cancelled, and waited for until the prompt is gone
+    ([0] * 10 + [0, 1], 0, None, 1, 11),     # OK pressed as it was being cancelled: not read
+    ([0] * 99, 0, None, 1, 15)])             # it never ends: not waited for beyond CANCEL_SECONDS
+def test_a_prompt_whose_time_ran_out_is_gone_before_its_window(monkeypatch, statuses, result, gives, cancels, slept):
+    import ctypes
+    from ctypes import wintypes
+    clock, left, slots, pumped = [0.0], list(statuses), [], []
+    monkeypatch.setattr(hello.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(hello.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + 1))
+    made = hello._Windows.__new__(hello._Windows)
+    made.c, made.w, made.guid = ctypes, wintypes, lambda iid: ctypes.c_int()
+
+    class User32:
+        def PeekMessageW(self, *args):
+            pumped.append(1)
+            return 0
+    made.user32 = User32()
+
+    def call(of, slot, *args, types=()):
+        slots.append(slot)
+        if slot in (7, 8):
+            args[0]._obj.value = left.pop(0) if slot == 7 else result
+    made.call = call
+    assert made.wait("operation", 10) == gives
+    assert slots.count(9) == cancels and clock[0] == slept and len(pumped) == slots.count(7)
+    assert slots.count(8) == (gives not in (None, -1))
 
 
 @pytest.mark.parametrize("more, said", [({"high": 561}, "TooLong"), ({"wide": 817}, "TooLong"), ({"high": 0}, "TooLong"),
