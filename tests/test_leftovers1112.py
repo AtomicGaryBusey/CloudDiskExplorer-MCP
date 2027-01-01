@@ -377,3 +377,9 @@ async def test_one_of_the_two_marks_is_not_the_not_applied_note(call, monkeypatc
     _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
     _registry(monkeypatch, [], None, {"format": "new", "applied": 0, "out_of_sequence": False, "notes": [note]})
     assert "not_applied_note" not in await call("cdexp_registry", **ARGS)
+
+
+def test_the_notes_on_log_entries_speak_only_of_those_that_were_compared():
+    """cdexp compares one unbroken run of a log's entries with the hive, not each of them."""
+    assert "the entries that were compared with the hive" in srv.REG_OLDER_NOTE and "not each of them" in srv.REG_OLDER_NOTE
+    assert "other entries were left out" in srv.REG_NEWER_NOTE
