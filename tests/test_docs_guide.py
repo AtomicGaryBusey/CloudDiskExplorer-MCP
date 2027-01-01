@@ -58,3 +58,16 @@ def test_the_keys_fingerprint_is_the_release_keys():
     key = (ROOT / "release" / "release-key.pub").read_text().split()[1]
     print_ = base64.b64encode(hashlib.sha256(base64.b64decode(key)).digest()).decode().rstrip("=")
     assert f"`SHA256:{print_}`" in _text("setup.md")
+
+
+def test_the_install_page_names_the_newest_release_and_the_cdexp_it_was_tested_with():
+    """Asked for by the documentation site (2027-01-01): commands to copy as they are. A new version number without this page fails here."""
+    version = re.search(r'^version = "([0-9.]+)"$', (ROOT / "pyproject.toml").read_text(encoding="utf-8"), re.M)[1]
+    page = _text("setup.md")
+    assert f"The newest release of the server is {version}. Its tag is `v{version}`." in page
+    record = (ROOT / "docs" / "stable-builds.md").read_text(encoding="utf-8")
+    section = next(s for s in re.split(r"^### ", record, flags=re.M) if f"Public release {version} (`v{version}`" in s)
+    cdexp = re.search(r"^cdexp: `(stable-[0-9a-z]+)`", section, re.M)[1]
+    commands = "\n".join(re.findall(r"```sh\n(.*?)```", page, re.S))
+    assert re.findall(r"(?:tag -v|checkout) (\S+)", commands) == [f"v{version}", cdexp, cdexp, f"v{version}"]
+    assert f"`cdexp` at the tag `{cdexp}`" in page and "YYYYMMDD" not in page

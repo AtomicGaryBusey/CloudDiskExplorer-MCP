@@ -46,7 +46,7 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its release
   [0.1.2](https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.2) or later, which has every commit that the table below
-  named when it came out. 0.1.1 works too, and this server's release 0.1.0 was tested with it, but some of its answers are wrong or silent
+  named when it came out; this server's release 0.1.1 was tested with it. 0.1.1 works too, and this server's release 0.1.0 was tested with it, but some of its answers are wrong or silent
   ([docs/stable-builds.md](docs/stable-builds.md) names them); cdexp 0.1.0 is too old. A feature added here since can need cdexp's main: the "cdexp versions" table below says which feature needs which
   commit. Set `CDEXP_MCP_CDEXP` to its path (`.venv/bin/cdexp` in its checkout, `.venv\Scripts\cdexp.exe` on
   Windows), or put it on `PATH`.
@@ -656,6 +656,8 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `store_packages` in `cdexp_system`, a list of its own with `section`: the Microsoft Store apps of each account | `062b9348` (feature `store-packages`, after 0.1.2; with an older one a note says that they are not listed) |
 | `store_package` of a `launched` row | `955398bf` (feature `launched-store-package`, after 0.1.2) |
 | A file of NTFS that was deleted together with its folder is listed in that folder, and not under `/$Orphan` | `21f81ead` (after 0.1.2, no feature: an index that has deleted files is made again once; a path in an earlier report can differ, the ref does not) |
+| Analysis `persistence` on Windows: Run keys, Winlogon, Startup folders, services, drivers, WMI subscriptions, accounts' COM classes, open commands and Group Policy scripts, and what of them was not read (`persistence_not_whole`) | `4cd64861` (after 0.1.2, feature `persistence-windows`) |
+| kind `ai-agents` (the AI agents and AI apps that a volume has or had, for which account, and where each keeps its sessions, prompts, settings and instructions; by names and places, no file is opened; a triage line on every system) | `102ab2b7` (after 0.1.2, feature `ai-agents`) |
 
 ## Changes that break older callers
 

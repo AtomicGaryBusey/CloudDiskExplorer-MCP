@@ -12,6 +12,8 @@ import clouddiskexplorer_mcp.server as srv
 @pytest.mark.parametrize("kind, summary, total, said", [
     ("persistence", {}, 0, True), ("persistence", {"no_rows": "not found"}, 0, True), ("persistence", {"no_rows": "empty"}, 0, True),
     ("persistence", {"no_rows": "not read"}, 0, False),  # no_rows has its own note
+    *(("persistence", {"system": s}, 0, False) for s in ("windows", "windows and linux", "linux and macos", "windows and linux and macos")),
+    ("persistence", {"system": "macos"}, 0, True),
     ("persistence", {"system": "linux"}, 0, False), ("persistence", {}, 3, False), ("persistence", {}, None, False), ("persistence", {}, False, False),
     ("persistence", None, 0, False), ("tasks", {}, 0, False)])
 async def test_no_row_of_persistence_is_no_absence_on_windows(call, monkeypatch, kind, summary, total, said):
@@ -58,6 +60,9 @@ async def test_a_real_persistence_job_on_windows(call):
     await call("cdexp_index_volume", disk="winsys", volume=volume, wait_seconds=60)
     out = await call("cdexp_run_analysis", disk="winsys", volume=volume, kind="persistence", wait_seconds=60)
     job = out.get("job", out)
+    if srv.PERSISTENCE_WINDOWS_FEATURE in (await srv._features() or []):
+        assert job["status"] == "done" and "persistence_reads_note" not in json.dumps(out)
+        return
     assert job["status"] == "done" and job["result"]["rows"] == 0, out
     page = await call("cdexp_job_results", job_id=job["id"])
     for answer in (out, page):

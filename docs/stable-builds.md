@@ -112,6 +112,8 @@ Known in it:
 - Most kinds leave a Windows.old out, with no word from cdexp.
 - Secrets need macOS: the approval prompts for Windows and Linux, and KeePass, are not in it.
 
+Public release 0.1.1 (`v0.1.1`, 2027-01-01, the owner's decision): this build and one commit with the version number, b38a08bc514d0445c528d963b8118217227f9657. That commit's whole suite on macOS with cdexp 0.1.2: 13,199 passed, 0 failed, 90 skipped; not run on the other systems.
+
 Rollback: 20270101.
 
 Deployed: this Mac, 2027-01-01 08:56 (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). Linux ARM64 (ZGX), 2027-01-01 08:57 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, cdexp doctor 23 ok, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64, 2027-01-01 09:15 PST: both tags verified, cdexp doctor 21 ok, 2 missing, 0 warnings, 3 not for this platform; an index, one hash and check-volume as before.
