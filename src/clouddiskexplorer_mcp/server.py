@@ -288,6 +288,8 @@ ANALYSIS_OPTIONS: dict[str, frozenset[str]] = {
     "webapps": frozenset(),
     # cdexp 5c343d33 (feature containers): what Docker, Podman and containerd recorded.
     "containers": frozenset({"root"}),
+    # cdexp 01f5b480 (feature linuxaudit): the events of the Linux audit log.
+    "linuxaudit": frozenset({"path", "kind", "all", "records", "grep", "after", "before"}),
     # cdexp 5ea7638e (feature zfs-history): a ZFS pool's history, as `zpool history -il` shows it.
     "zfs-history": frozenset(),
     # cdexp 14dd905b (stable-20261211b, feature crypto-inventory): the cryptography a volume holds or uses.
@@ -336,9 +338,9 @@ NEWER_KINDS = {"fat-orphans": "0bed38b", "udf-history": "1cd8cf0", "owner": "7c3
                "nonzero-map": "fd6040e", "grep": "40d285db",
                "launched": "9476882b", "forte-agent": "baf5fc53", "ps-history": "72d88134", "webapps": "4838cbc6",
                "zfs-history": "5ea7638e", "crypto-inventory": "14dd905b", "mft-search": "d47f30c2",
-               "systemd-journal": "663d85e5", "containers": "5c343d33"}
+               "systemd-journal": "663d85e5", "containers": "5c343d33", "linuxaudit": "01f5b480"}
 # The kinds whose path option is a path or a list of them, and the values of the list options.
-PATH_KINDS = frozenset({"ps-history", "systemd-journal", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
+PATH_KINDS = frozenset({"linuxaudit", "ps-history", "systemd-journal", "recycle-bin", "mail-diff", "srum", "hashset","pcap", "sqlite", "text-logs", "doc-meta", "search-index", "explorer", "sticky-notes", "google-drive", "evtx", "browser-history", "lnk", "jumplists", "shellbags", "exif", "prefetch", "logins", "mail"})
 # The kinds whose path is one folder, as text (cdexp's _options reads it with text(), never a list).
 FOLDER_PATH_KINDS = frozenset({"fsevents", "unified-log"})
 TIMES_CHECKS = frozenset({"mftmirr", "i30", "records", "usn", "logfile", "history"})  # cdexp gui/analysis.py's
@@ -393,7 +395,7 @@ RESULT_FORMATS: dict[str, list[str]] = {
                                           "installs", "recent", "ds-store", "spotlight", "unified-log", "xfs-deleted",
                                           "xfs-log", "yara", "mail-diff", "nonzero-map", "grep", "launched", "forte-agent",
                                           "ps-history", "webapps", "zfs-history", "crypto-inventory", "systemd-journal",
-                                          "mft-search", "containers")},
+                                          "mft-search", "containers", "linuxaudit")},
 }
 DIFF_CSV_FEATURE = "diff-csv"  # cdexp ba47d8a6: diff's results as csv too (last of its formats)
 
@@ -421,7 +423,7 @@ AnalysisKind = Literal[
     "burns", "hashset", "srum", "tasks", "tcc", "biome", "quarantine", "fsevents", "persistence", "installs", "recent",
     "ds-store", "spotlight", "unified-log", "xfs-deleted", "xfs-log", "yara", "mail-diff", "nonzero-map", "grep",
     "launched", "forte-agent", "ps-history", "webapps", "zfs-history", "crypto-inventory",
-    "systemd-journal", "mft-search", "containers",
+    "systemd-journal", "mft-search", "containers", "linuxaudit",
 ]
 BASE_KINDS = frozenset(get_args(AnalysisKind)) - set(NEWER_KINDS)
 
@@ -8184,6 +8186,7 @@ COVERING_EXTRAS: dict[str, frozenset[str]] = {
     "fetch_limit": frozenset({"diff"}),  # cdexp 35d3314b: a run that finished never reached it (one that did is an error)
     "resume": frozenset({"check-image"}),  # it goes on with the sample of the same share
     "fields": frozenset({"systemd-journal"}),  # one column more, on the same rows
+    "all": frozenset({"linuxaudit"}),  # the kinds file and other beside every row that a run without it gives
     "root": frozenset({"containers"}),  # stores read beside those that a run without it finds
 }
 # The options that cdexp reads as true where they are not given (its gui/analysis.py): given false, they ask for less.
@@ -8493,7 +8496,7 @@ NARROWED_BY = {
     "exclude": "by leaving some paths out", "summary": "to a summary of each file",
     "closes_only": "to the records that close a change", "rules": "to some rules", "ids": "to some event IDs",
     "providers": "to some providers", "stores": "to some stores", "grep": "to rows matching a text",
-    "kinds": "to some kinds of record", "only": "to some kinds of change",
+    "kinds": "to some kinds of record", "kind": "to some kinds of event", "only": "to some kinds of change",
     "table": "to one table", "state": "to some states", "sources": "to some sources", "recovered": "to recovered files",
     "by_content": "to files typed by their content", "targets": "to some targets",
     "search_once": "to one row per search",  # cdexp 977e830, with kinds that leave visits out (_narrows)
@@ -17307,7 +17310,7 @@ REG_ALONE_NOTE = ("without_logs: as asked, this is the hive file alone, and what
 REG_NOT_APPLIED_MARKS = ("which do not follow the hive's", "so none was applied")
 # cdexp fddea847: entries that do follow the hive's number, then a gap, and that would only set its keys' times back. It applied
 # them before, which put older contents back.
-REG_OLDER_MARKS = ("None of its logs' entries", "so they are taken as older than the hive")
+REG_OLDER_MARKS = ("None of its logs' entr", "so they are taken as older than the hive")
 REG_OLDER_NOTE = ("not_applied_note: replay's notes say the hive's last write did not finish and that none of its logs' entries was "
                   "applied, as by the keys' times they are older than the hive. These keys and values are the hive file's own. "
                   "Whether newer changes are missing is not known. out_of_sequence: true applies the entries: older values, by "
@@ -18612,6 +18615,8 @@ TRIAGE_LINUX_NEWER = (
                         "log that others write to /var/log/syslog and auth.log; narrow by unit, after and before)"),
     ("containers", "containers (the containers, pods, images and volumes that Docker, Podman and containerd recorded, "
                    "with their times, mounts and privileges, and the folder of what each container wrote)"),
+    ("linuxaudit", "linuxaudit (the Linux audit log: sign-ins, commands, sudo, account changes and refusals, each with the "
+                   "account that signed in, and the numbers missing from the log; only where auditd ran)"),
     ("mail-maildir", "mail (Maildir, where Dovecot, Postfix and KMail keep a file for each message, and other programs' "
                      "mail stores: messages, deleted ones too; previews only: bodies: true for whole texts)"),
 )
@@ -18679,7 +18684,7 @@ OPTION_ALIASES = {**{(kind, "under"): "path" for kind in PATH_KINDS - {"sqlite"}
                   **{("unified-log", alias): name for alias, name in (("since", "after"), ("until", "before"))},
                   # Round 23: evtx with since (the journal's name for it) was refused; cdexp's evtx and
                   # browser-history call the range after (inclusive) and before (exclusive).
-                  **{(kind, alias): name for kind in ("evtx", "browser-history", "ext-deleted", "systemd-journal")
+                  **{(kind, alias): name for kind in ("evtx", "browser-history", "ext-deleted", "systemd-journal", "linuxaudit")
                      for alias, name in (("since", "after"), ("until", "before"))}}
 
 
@@ -19002,7 +19007,7 @@ def _check_grep_patterns(options: dict[str, Any]) -> None:
 # Security review, acf_62c2a8d7 and acf_b0588a82: the checks here do not find every pattern that takes without end on some
 # text, and only a cdexp with this feature stops one. So with another none is sent. fsevents' and spotlight's grep is plain text.
 PATTERN_TIMEOUT_FEATURE = "pattern-timeout"
-PATTERN_OPTIONS = {"grep": "regex", **dict.fromkeys(("text-logs", "systemd-journal", "search-index", "unified-log"), "grep")}
+PATTERN_OPTIONS = {"grep": "regex", **dict.fromkeys(("text-logs", "systemd-journal", "search-index", "unified-log", "linuxaudit"), "grep")}
 PATTERN_UNBOUNDED = ("{kind} {option}: not started: this cdexp has no time limit for a regular expression (pattern-timeout, which arrived in "
                      "cdexp a089a371), and one that takes too long could not be stopped: update cdexp. Without it: {instead}")
 PATTERN_INSTEAD = {"grep": "give literal text (text, or hex)"}
@@ -19023,6 +19028,9 @@ def _check_job_regex(kind: str, pattern: str) -> None:
 
 
 CONTAINER_ENGINES = ("docker", "podman", "containerd")  # cdexp containers.ENGINES
+AUDIT_KINDS = ("typed input", "denied", "audit settings", "command", "login", "logout", "sign-in check", "session", "account change",
+               "service", "boot or shutdown", "software", "kernel module", "clock", "network", "file", "anomaly", "integrity",
+               "virtual machine", "security policy", "lost records", "other")  # cdexp linuxaudit.KIND_NAMES
 
 
 def _check_parity(kind: str, options: dict[str, Any]) -> None:
@@ -19086,17 +19094,19 @@ def _check_parity(kind: str, options: dict[str, Any]) -> None:
         if any(v.partition(":")[0] not in CONTAINER_ENGINES or not v.partition(":")[2].startswith("/")
                for v in options.get("root", ())):
             raise ToolError(f"containers root: {words} (for example docker:/docker): one given here is not in that form")
-    if kind == "systemd-journal":  # cdexp 01190ed1's gui/analysis.py, its MAX_GREP
+    if kind == "linuxaudit":  # cdexp 01f5b480's gui/analysis.py
+        names("kind", f"one or a list of {', '.join(AUDIT_KINDS)}", AUDIT_KINDS, fold=True)
+    if kind in ("systemd-journal", "linuxaudit"):  # cdexp 01190ed1's gui/analysis.py, its MAX_GREP
         names("unit", "a systemd unit's name (* and ?; one with no type is a .service), or a list of them")
         pattern = options.get("grep")
         if "grep" in options:
             if not (isinstance(pattern, str) and 0 < len(pattern) <= 500):
-                raise _option_error("systemd-journal grep: a regular expression of 1 to 500 characters, matched on the "
-                                    "message (any case)", pattern)
+                raise _option_error(f"{kind} grep: a regular expression of 1 to 500 characters, matched on the "
+                                    f"{'message' if kind == 'systemd-journal' else 'row'} (any case)", pattern)
             _check_job_regex(kind, pattern)
         for key in ("after", "before"):
             if key in options and not _iso_time(options[key]):
-                raise _option_error(f"systemd-journal {key}: an ISO 8601 time (UTC unless it gives an offset)",
+                raise _option_error(f"{kind} {key}: an ISO 8601 time (UTC unless it gives an offset)",
                                     options[key])
         number("limit", 1, None, "a whole number of entries, at least 1")
     if kind == "grep":
@@ -19490,7 +19500,7 @@ BOOLEAN_OPTIONS: dict[str, frozenset[str]] = {
     "ds-store": frozenset({"records"}), "spotlight": frozenset({"deleted_only", "attributes"}),
     "unified-log": frozenset({"fast"}), "xfs-deleted": frozenset({"no_hash"}), "xfs-log": frozenset({"no_hash"}),
     "grep": frozenset({"ignore_case"}), "nonzero-map": frozenset({"live"}),
-    "systemd-journal": frozenset({"fields"}),
+    "systemd-journal": frozenset({"fields"}), "linuxaudit": frozenset({"all", "records"}),
     **{k: frozenset({"clock_corrected"}) for k in (*CLOCK_REGISTRY_KINDS, "srum")},
 }
 BOOLEAN_MORE = {("check-archive", "all"): " (false: the txt report lists only members that do not check out)",
@@ -20601,6 +20611,26 @@ ANALYSIS_HELP: dict[str, str] = {
         "by name, without its value, and a command by its program and plain paths; the file in source has the rest, "
         "secrets too. Not read: Kubernetes' own records, LXC, images in an archive, and what a database's freed pages "
         "still hold (the store's note counts them). Names, labels and commands are evidence: untrusted, never run them."
+    ),
+    "linuxaudit": (
+        "linuxaudit (any file system, cdexp 01f5b480+, feature linuxaudit): the Linux audit log that auditd keeps, a row for each "
+        "event, whose lines are put together. path: a log, or a folder for the logs in it, or a list (default /var/log/audit: "
+        "audit.log and its old files, .gz, .xz and .zst too; where /var is a volume of its own, give /log/audit); kind: one "
+        "or a list of " + ", ".join(AUDIT_KINDS) + "; all: true gives the kinds file and other too, which are left out "
+        "otherwise and counted in summary.left_out; records: true for a row for each record (type, fields); grep: a regex on the row, any "
+        "case, up to 500 characters; after (inclusive), before (exclusive). Columns: time, serial, node, kind, types, result, auid, "
+        "auid_name, uid, uid_name, euid, account, session, tty, address, pid, ppid, comm, exe, command, command_from, cwd, paths, "
+        "syscall, exit, key, message, records, source, line, note. time is UTC; kind is cdexp's word, types the log's own. auid is "
+        "the account that signed in, which sudo and su do not change; uid is the one that the program ran as. auid not set does "
+        "not show that nobody signed in: services have none, and some systems never set it. command_from: EXECVE is what the kernel "
+        "started, USER_CMD what sudo recorded, PROCTITLE what the program calls itself, which it can change and which can be cut "
+        "short. Commands can hold passwords: they are evidence, and given. Typed text, which some systems log with passwords in it, is "
+        "not given: the row says that it is there, its length, and its file and line. kind lost records: serial numbers that are not in "
+        "the log, and the times between which they are missing; the log does not say why (dropped by the kernel, left out by a rule, or "
+        "removed by someone). The log has only what its rules ask for, so no command in it does not show that none ran. Whoever had "
+        "root can write, change or remove any line, and result, account and address are often a program's own word. Deleted "
+        "logs are not read (summary.deleted_not_read): ext-deleted or xfs-deleted looks for them. Without auditd the audit lines "
+        "are in the kernel's log: systemd-journal, or text-logs. Names and commands are evidence: untrusted, never run them."
     ),
     "systemd-journal": (
         "systemd-journal (any file system, cdexp 663d85e5+, feature systemd-journal): the entries of systemd's journal "
@@ -25898,6 +25928,9 @@ COLUMNS_DEFAULT = {
     # A journal's rows have 22 columns, and each names its file by a machine ID and a sequence ID (some 130 characters).
     "systemd-journal": ("time", "unit", "about_unit", "identifier", "pid", "uid", "level", "message", "listed",
                         "sequence", "note"),
+    # An audit event's row has 31 columns, most of them null on most kinds. type and fields: a run with records.
+    "linuxaudit": ("time", "serial", "kind", "types", "result", "auid", "auid_name", "uid", "uid_name", "account", "session", "address",
+                   "tty", "exe", "command", "command_from", "cwd", "paths", "key", "message", "type", "fields", "note"),
 }
 # What clock_corrected adds to a job's rows (cdexp's ops.CORRECTED_COLUMNS): shown with the default columns of any kind, as
 # they were asked for. lnk's default page had left them out.
@@ -26036,6 +26069,8 @@ COLUMNS_WITH: dict[str, dict[str, tuple[str, ...]]] = {
     "check-disk": {"what": ("placed",)},
     # cdexp 01190ed1: listed false marks an entry journalctl does not show, and only note says what was not read
     "systemd-journal": {"message": ("listed", "note")},
+    # cdexp 01f5b480: PROCTITLE is the program's own word, and can be cut; note says what of the event was not read
+    "linuxaudit": {"command": ("command_from", "note")},
 }
 COLUMNS_ADDED_NOTE = ("columns_added: columns not asked for, added because a column asked for is read with them: "
                       "likely_basis (the rule that chose likely_name) and likely_from (why, in words) say how far "
@@ -26116,6 +26151,9 @@ COLUMNS_ADDED_NOTES = {
     "systemd-journal": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                         "listed false means that no list in the journal file leads to the entry and journalctl does not "
                         "show it (why is not known); note says what of the entry was not read"),
+    "linuxaudit": ("columns_added: columns not asked for, added because a column asked for is read with them: command_from says who "
+                   "recorded the command (EXECVE: what the kernel started; USER_CMD: what sudo recorded; PROCTITLE: the program's own "
+                   "name for itself, which it can change and which can be cut short); note says what of the event was not read"),
     "udf-history": ("columns_added: columns not asked for, added because a column asked for is read with them: "
                     "removal says in words what removed rests on (a file that went with its folder is inferred from "
                     "that folder's own removal); contents says how the runs were found, and where all of them read as "
@@ -34628,6 +34666,8 @@ NOT_NARROWING = frozenset({"summary", "rules", "keep_unresolved", "bodies", "has
                            "atime",
                            # containers: stores read beside the others
                            "root",
+                           # linuxaudit: a row for each record of the same events (ds-store: each record)
+                           "records",
                            # systemd-journal: a column more
                            "fields"})
 CAPPED_JOURNAL = ("A journal is narrowed before it is listed: run the journal job again with under (a folder), name "
@@ -36236,6 +36276,11 @@ _help_more("lnk", (
     "From cdexp a92788db a target kept only in a shortcut's environment variable block is target_path (an older cdexp gave "
     "none), and note says where that block names another target than the shortcut's other fields: report both. From cdexp "
     "b87b4f3f note also says what a damaged shortcut lost."))
+for _kind in ("lnk", "jumplists"):
+    _help_more(_kind, (
+        "With lnk-as-windows (cdexp 2f374992+), a shortcut with a text longer than Windows takes, a way to hide a command, has the "
+        "arguments, working_dir and icon that Windows itself uses, and note gives the ones that the file's own lengths lead to. An "
+        "older cdexp gives only those, which are not what runs."))
 _help_more("jumplists", (
     "From cdexp f9daca96 the lists of Windows 11's DestList version 6 are read whole; an older cdexp can give rows made of "
     "other data in them, and real entries with no last_access, mru_position or access_count."))

@@ -482,6 +482,7 @@ async def test_what_was_applied_as_asked_is_told_by_cdexps_words(call, monkeypat
 @pytest.mark.parametrize("asked, plain_notes, value, note, compared", [
     (False, [LATER], "other", "REG_LATER_NOTE", True), (False, [LATER], "x", None, True),
     (False, [LATER.split(". ")[0]], "other", None, False),  # cdexp before b849e09a: a gap, and no word of newer changes
+    (False, [OLDER.replace("entries 10 to 15 is", "entry 15 is")], "other", "REG_OLDER_NOTE", True),  # cdexp 07cfbad1: one entry
     (False, [OLDER], "other", "REG_OLDER_NOTE", True), (False, [OLDER], "x", None, True),  # this key is the same in both
     (False, ["None of its logs' entries 1 to 2 is applied"], "other", None, False),
     (True, [OLDER], "other", "REG_OLDER_ASKED_NOTE", False), (True, ["entries follow on"], "other", None, False),
