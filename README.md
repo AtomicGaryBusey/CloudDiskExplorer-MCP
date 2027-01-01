@@ -274,7 +274,8 @@ SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration
      and a server started over SSH, are refused.
    - If nobody answers within two minutes, that counts as a Deny.
    - After a Deny, no new dialog appears for 30 seconds, so prompts cannot be repeated to wear a person down.
-   - The model cannot see or answer the prompt, and no MCP client setting or hook can answer it either.
+   - The model cannot see or answer the prompt, and no MCP client setting or hook can answer it either. It guards against
+     the agent, not against a hostile program of the same account, which could show a false prompt or run `op-agents` itself.
 4. Only after the approval does the server read the secret with `op-agents read`. It passes the secret to cdexp in a
    request body over the local, token-protected API. The secret is never on a command line, and the server
    removes it again from anything cdexp answers.

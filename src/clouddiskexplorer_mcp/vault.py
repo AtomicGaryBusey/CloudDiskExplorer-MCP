@@ -75,10 +75,24 @@ def check_ref(ref: str) -> str:
     return ref
 
 
+_NO_INK = "\u115f\u1160\u2800\u3164\uffa0"  # Hangul fillers and the empty Braille pattern: letters and a symbol to Unicode
+
+
+def _quoted(purpose: str, limit: int = 600) -> str:
+    """The agent's purpose in quotation marks that it cannot close itself."""
+    return "\u201c" + _shown(purpose.replace("\u201c", '"').replace("\u201d", '"'), limit) + "\u201d"
+
+
 def _shown(text: str, limit: int = 600) -> str:
-    """Agent text for the dialog: control and format characters escaped, and cut short."""
-    text = "".join(c.encode("unicode_escape").decode("ascii") if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")
-                   else c for c in text)
+    """Agent text for the dialog: what draws nothing, moves the text or draws over its neighbours is escaped, and it is cut short
+    (ZGX's review: spaces but the plain one, letters with no ink, a third mark on one letter, lone surrogates)."""
+    out, marks = [], 0
+    for c in text:
+        kind = unicodedata.category(c)
+        marks = marks + 1 if kind in ("Mn", "Me") else 0
+        hidden = kind in ("Cc", "Cf", "Cs", "Zl", "Zp") or kind == "Zs" and c != " " or c in _NO_INK or marks > 2
+        out.append(c.encode("unicode_escape").decode("ascii") if hidden else c)
+    text = "".join(out)
     return text if len(text) <= limit else text[:limit] + "…"
 
 
@@ -109,7 +123,7 @@ def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
     keeper = "KeePass" if refs[0].startswith(keepass.START) else "1Password"  # one prefix, so one keeper
     named = (f"the {keeper} secret" if len(refs) == 1 else f"these {len(refs)} {keeper} secrets, tried in order")
     message = (f"An AI agent asks to {_shown(operation, 300)}, using {named}\n\n" + "\n".join(refs) + "\n\n"
-               f"Its stated purpose (its own words, not verified):\n{_shown(purpose)}\n\n"
+               f"Its stated purpose (its own words, not verified):\n{_quoted(purpose)}\n\n"
                "Approve only if you expected this. The agent never sees the secret.")
     if _ask_platform == "win32":
         approved = _ask_hello(message)
@@ -119,7 +133,7 @@ def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
         if len(", ".join(refs)) > POLKIT_REFS_MAX:
             raise SecretError(TOO_LONG)
         approved = _ask_polkit({"operation": _shown(operation, 300), "secret": ", ".join(refs),
-                                "purpose": _shown(purpose, 200)})
+                                "purpose": f"\n\n{_quoted(purpose, 200)}\n\n"})
     else:
         raise SecretError("secrets are refused on this system: a person approves each use, and this server can ask one on "
                           "macOS, Windows and Linux only")
@@ -167,14 +181,15 @@ TOO_LONG = ("not asked: the request is too long to be shown whole to the person 
             "or for one with a shorter name, or give a shorter purpose")
 POLKIT_REFS_MAX = 400
 POLKIT_ACTION = "io.github.atomicgarybusey.clouddiskexplorer-mcp.use-secret"
-# The text is fixed here and the agent's words are values put into it: polkit expands no $(name) inside a value.
+# The text is fixed here and the agent's words are values put into it: polkit expands no $(name) inside a value. The message is one
+# line with no entity: polkit's reader keeps only the last piece that its XML parser gives it (ZGX). Values can hold line ends.
 POLKIT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <action id="{action}">
     <description>Let an AI agent use a secret through Cloud Disk Explorer MCP</description>
-    <message>An AI agent asks to $(operation), using the secret $(secret). Its stated purpose (its own words, not verified): $(purpose). Give your password only if you expected this.</message>
+    <message>An AI agent asks to $(operation), using the secret $(secret). Its stated purpose (its own words, not verified):$(purpose)Give your password only if you expected this.</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
@@ -188,18 +203,22 @@ POLKIT_SETUP = ("run `clouddiskexplorer-mcp polkit-policy` as the account that r
                 f"prints in /usr/share/polkit-1/actions/{POLKIT_ACTION}.policy")
 
 
+# For busctl and pkcheck: DBUS_SYSTEM_BUS_ADDRESS would send them to another bus, where a false service could say yes.
+POLKIT_ENV = {"LC_ALL": "C.UTF-8"}
+
+
 def _password_asked() -> bool:
     """Whether this account has a password to ask for. Without one, GNOME's prompt is a button, which a program can click."""
     service = "org.freedesktop.Accounts"
     busctl = ["/usr/bin/busctl", "--system", "--timeout=10"]
     try:
         found = subprocess.run([*busctl, "call", service, "/org/freedesktop/Accounts", service, "FindUserById", "x",
-                                str(os.getuid())], capture_output=True, text=True, timeout=15)
+                                str(os.getuid())], capture_output=True, text=True, timeout=15, env=POLKIT_ENV)
         path = re.fullmatch(r'o "(/org/freedesktop/Accounts/User[0-9]+)"', found.stdout.strip())
         if found.returncode or path is None:
             return False
         mode = subprocess.run([*busctl, "get-property", service, path[1], f"{service}.User", "PasswordMode"],
-                              capture_output=True, text=True, timeout=15)
+                              capture_output=True, text=True, timeout=15, env=POLKIT_ENV)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return mode.returncode == 0 and mode.stdout.strip() == "i 0"
@@ -216,14 +235,15 @@ def _ask_polkit(details: dict[str, str]) -> bool:
         ask = ["/usr/bin/pkcheck", "--action-id", POLKIT_ACTION, "--process", f"{os.getpid()},{start},{os.getuid()}"]
         for name, value in details.items():
             ask += ["--detail", name, value]
-        needed = subprocess.run(ask, capture_output=True, text=True, timeout=15).returncode
+        needed = subprocess.run(ask, capture_output=True, text=True, timeout=15, env=POLKIT_ENV).returncode
         if needed == 0:
             raise SecretError("refused: polkit approves this here with nobody asked (a rule of this computer's, or the server runs "
                               "as root)")
         if needed != 2:
             raise SecretError(f"nobody could be asked to approve: this needs polkit, its policy file, and someone signed in at "
                               f"this computer's desktop. For the file, {POLKIT_SETUP}")
-        done = subprocess.run([*ask, "--allow-user-interaction"], capture_output=True, text=True, timeout=APPROVAL_SECONDS)
+        done = subprocess.run([*ask, "--allow-user-interaction"], capture_output=True, text=True, timeout=APPROVAL_SECONDS,
+                              env=POLKIT_ENV)
     except subprocess.TimeoutExpired:
         return False  # pkcheck is ended, and polkit closes its prompt
     except (OSError, IndexError):
@@ -231,6 +251,8 @@ def _ask_polkit(details: dict[str, str]) -> bool:
     if done.returncode == 2:
         raise SecretError("nobody could be asked to approve: no desktop here can show polkit's prompt (a server started over SSH "
                           "has none)")
+    if done.returncode in (126, 127):
+        raise SecretError("nobody could be asked to approve: polkit's prompt failed")
     return done.returncode == 0
 
 

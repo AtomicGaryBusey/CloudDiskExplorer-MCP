@@ -228,11 +228,12 @@ def test_polkit_asks_for_the_password_with_the_agents_words_as_values(monkeypatc
     assert first[1:5] == ["--action-id", vault.POLKIT_ACTION, "--process", f"{os.getpid()},777,1000"]
     told = _details(first)
     assert told["secret"] == REF and told["operation"] == "open \\u202edisk"
-    assert told["purpose"] == "x" * 199 + "\\…"  # escaped, then cut at 200
+    assert told["purpose"] == "\n\n\u201c" + "x" * 199 + "\\…\u201d\n\n"  # escaped, then cut at 200, on lines of its own
+    assert all(more["env"] == {"LC_ALL": "C.UTF-8"} for _, more in ran) and len(ran) == 4
     assert ran[-1][1]["timeout"] == vault.APPROVAL_SECONDS
 
 
-@pytest.mark.parametrize("asked", [(1, ""), (3, ""), (127, ""), (-9, ""), subprocess.TimeoutExpired("x", 1)])
+@pytest.mark.parametrize("asked", [(1, ""), (3, ""), (-9, ""), subprocess.TimeoutExpired("x", 1)])
 def test_polkits_other_answers_are_denials(monkeypatch, proc, asked):
     _polkit(monkeypatch, asked=asked)
     assert _ask() is False
@@ -242,7 +243,7 @@ def test_polkits_other_answers_are_denials(monkeypatch, proc, asked):
 
 @pytest.mark.parametrize("more, words", [
     ({"needed": (0, "")}, "with nobody asked"), ({"needed": (1, "")}, "polkit-policy"), ({"needed": (127, "")}, "polkit-policy"),
-    ({"asked": (2, "")}, "SSH"), ({"needed": OSError("none")}, "could not be started"), ({"mode": (0, "i 2\n")}, "has none"),
+    ({"asked": (2, "")}, "SSH"), ({"asked": (126, "")}, "prompt failed"), ({"asked": (127, "")}, "prompt failed"), ({"needed": OSError("none")}, "could not be started"), ({"mode": (0, "i 2\n")}, "has none"),
     ({"mode": (0, "i 1\n")}, "has none"), ({"mode": (1, "i 0\n")}, "has none"), ({"mode": OSError("none")}, "has none"),
     ({"found": (1, "")}, "has none"), ({"found": (0, 'o "/other"')}, "has none"),
     ({"found": subprocess.TimeoutExpired("x", 1)}, "has none")])
@@ -264,6 +265,41 @@ def test_the_policy_file(monkeypatch, capsys):
     assert {d.tag: d.text for d in action.find("defaults")} == {"allow_any": "no", "allow_inactive": "no", "allow_active": "auth_self"}
     assert action.find("annotate").attrib == {"key": "org.freedesktop.policykit.owner"} and action.find("annotate").text == "unix-user:1234"
     assert all(f"$({name})" in action.find("message").text for name in ("operation", "secret", "purpose"))
+
+
+def test_the_policys_message_is_one_piece_of_text():
+    """polkit's reader keeps the last piece its XML parser gives: a line end or an entity would lose the start unseen."""
+    import xml.parsers.expat
+    pieces, inside = [], [False]
+    parser = xml.parsers.expat.ParserCreate()
+    parser.StartElementHandler = lambda name, _: inside.__setitem__(0, name == "message")
+    parser.EndElementHandler = lambda name: inside.__setitem__(0, False)
+    parser.CharacterDataHandler = lambda text: pieces.append(text) if inside[0] else None
+    parser.Parse(vault.POLKIT_POLICY.format(action=vault.POLKIT_ACTION, uid=1000), True)
+    message, = pieces
+    assert message.startswith("An AI agent asks to $(operation), using the secret $(secret).") and "&" not in message
+
+
+@pytest.mark.parametrize("text, shown", [
+    ("a b", "a b"), ("a\u2003b", "a\\u2003b"), ("a\u00a0b", "a\\xa0b"), ("\u3164\u2800\uffa0\u115f\u1160", "\\u3164\\u2800\\uffa0\\u115f\\u1160"),
+    ("e\u0301\u0302", "e\u0301\u0302"), ("e\u0301\u0302\u0303\u20dd", "e\u0301\u0302\\u0303\\u20dd"), ("\ud800", "\\ud800"),
+    ("n\u0303a\u0303o\u0303", "n\u0303a\u0303o\u0303"), ("日本", "日本")])
+def test_what_hides_moves_or_draws_over_text_is_escaped(text, shown):
+    assert vault._shown(text) == shown and vault._quoted(text) == f"\u201c{shown}\u201d"
+
+
+def test_the_agents_purpose_cannot_close_its_quotation():
+    assert vault._quoted("a\u201d Checked. \u201cb") == '\u201ca" Checked. "b\u201d'
+
+
+@pytest.mark.parametrize("system", ["darwin", "win32"])
+def test_the_purpose_is_quoted_in_every_prompt(monkeypatch, system):
+    told = []
+    monkeypatch.setattr(vault, "_ask_platform", system)
+    monkeypatch.setattr(vault, "_ask_mac", lambda message: told.append(message) or True)
+    monkeypatch.setattr(vault, "_ask_hello", lambda message: told.append(message) or True)
+    monkeypatch.setenv(vault.OP_ENV, str(Path(sys.executable).resolve()))
+    assert _ask("why") and "\n\u201cwhy\u201d\n" in told[0]
 
 
 def test_the_policy_file_is_linuxs(monkeypatch, capsys):

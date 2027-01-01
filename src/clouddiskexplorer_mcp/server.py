@@ -17825,7 +17825,7 @@ async def cdexp_close_inner(disk: Annotated[str, Field(description=(
     return out
 
 
-# -- secrets from 1Password, each use approved at the Mac (cdexp transient-disks, unlock-unsaved) -------------
+# -- secrets from 1Password, each use approved at the computer (cdexp transient-disks, unlock-unsaved) -------------
 
 _approval = asyncio.Lock()  # one dialog at a time
 SECRETS_SINCE = "34b9ca2"
@@ -17849,19 +17849,19 @@ Purpose = Annotated[str, Field(min_length=3, max_length=600, description=(
 
 
 async def _approved_secret(operation: str, ref: str, purpose: str) -> str:
-    """The secret's value, once the person at the Mac approved this use of it."""
+    """The secret's value, once the person at the computer approved this use of it."""
     return (await _approved_secrets(operation, [ref], purpose))[0]
 
 
 async def _approved_secrets(operation: str, refs: list[str], purpose: str) -> list[str]:
-    """Each secret's value, in order, once the person at the Mac approved this use of them all in one dialog (owner
+    """Each secret's value, in order, once the person at the computer approved this use of them all in one dialog (owner
     decision 2026-12-03: several unlock passwords). Every reference is checked before the dialog; none is read
     unless the person approves."""
     try:
         refs = [vault.check_ref(ref) for ref in refs]
         async with _approval:
             if not await asyncio.to_thread(vault.approve, operation, refs[0] if len(refs) == 1 else refs, purpose):
-                raise ToolError("not approved: the person at the Mac denied it, or nobody answered within two "
+                raise ToolError("not approved: the person at the computer denied it, or nobody answered within two "
                                 "minutes. Do not retry unless the person asks you to")
             values = [await asyncio.to_thread(vault.read, ref) for ref in refs]
     except vault.SecretError as exc:
@@ -17907,7 +17907,7 @@ async def cdexp_open_secret_disk(
 ) -> dict[str, Any]:
     """Open a disk whose source is a secret in 1Password (an Azure SAS URL), held by cdexp in memory only:
     never saved, gone when cdexp gui stops, closed with cdexp_close_inner. A person approves each use in a
-    dialog on the Mac first, which can take up to two minutes; you never see the secret. Then use the name
+    dialog on this computer first, which can take up to two minutes; you never see the secret. Then use the name
     with every other tool. Off unless a person configured CDEXP_MCP_SECRET_PREFIX."""
     if not re.fullmatch(r"[A-Za-z0-9_.@+-]{1,100}", disk):
         raise ToolError("a new disk's name here may hold only letters, digits and _ . @ + -")
@@ -17931,7 +17931,7 @@ async def _open_secret(disk: str, secret_ref: str, purpose: str) -> dict[str, An
         secret_ref = vault.check_ref(secret_ref)
     except vault.SecretError as exc:
         raise ToolError(str(exc)) from None
-    secret = await _approved_secret(f"open a disk named \"{disk}\" from the URL stored in", secret_ref, purpose)
+    secret = await _approved_secret(f"open a disk named \"{disk}\" from a URL", secret_ref, purpose)
     if not re.match(r"https?://", secret):
         raise ToolError(f"the secret at {secret_ref} is not an http(s) URL; nothing was opened")
     # Before the request, and kept if it fails: cdexp can have made the disk when an answer times out or the call is
@@ -18005,7 +18005,7 @@ async def cdexp_unlock(
 ) -> dict[str, Any]:
     """Unlock an encrypted volume (BitLocker, LUKS, FileVault, an archive), or an encrypted Apple disk image,
     LUKS qcow2 image or AFF4 container (volume "image", by password or a certificate's private key), with a key
-    held in 1Password. A person approves each use in a dialog on the Mac first, which can take up to two minutes;
+    held in 1Password. A person approves each use in a dialog on this computer first, which can take up to two minutes;
     you never see the key. cdexp checks it and holds it in memory only: nothing is saved, and after cdexp gui
     restarts the volume is locked again. Off unless a person configured CDEXP_MCP_SECRET_PREFIX."""
     await _require("unlock-unsaved", SECRETS_SINCE)
@@ -18034,11 +18034,11 @@ async def cdexp_unlock(
             raise ToolError(f"disk {disk!r} has no volume {volume!r}: cdexp_disk_info lists them")
     what = f"the disk image \"{disk}\"" if image else f"volume {volume} of disk \"{disk}\""
     if secret_refs:  # owner decision 2026-12-03: several passwords, approved together, sent as cdexp's passwords
-        secrets = await _approved_secrets(f"unlock {what} ({method}) with", secret_refs, purpose)
+        secrets = await _approved_secrets(f"unlock {what} ({method})", secret_refs, purpose)
         segments = ("disks", disk, "volumes", volume, "unlock")
         unlocked = await _post_secret(secrets, *segments, body={"passwords": secrets, "save": False})
         return _unlock_answer(unlocked)
-    secret = await _approved_secret(f"unlock {what} ({method.replace('_', ' ')}) with", secret_ref, purpose)
+    secret = await _approved_secret(f"unlock {what} ({method.replace('_', ' ')})", secret_ref, purpose)
     if method in ("bek", "keyfile", "image_keyfile") and not _strict_base64(secret):
         # Codex's verdict on adc7737: checked as cdexp's unlock routes decode it (validate=True: no whitespace or
         # stray characters, padded), so a key cdexp would refuse is refused here, in fixed words, before any POST.
