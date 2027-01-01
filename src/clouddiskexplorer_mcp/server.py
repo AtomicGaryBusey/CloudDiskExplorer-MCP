@@ -6105,20 +6105,27 @@ def _disk_not_read(summary: Any) -> dict[str, Any]:
 HASHSET_NOT_HASHED_NOTE = ("not_hashed: files that hashset did not hash, so it compared them with no set. No match is no answer for these files, and the "
                            "summary's unmatched can count them. not_read: the read failed or cdexp refused it (their contents may not be "
                            "on this disk). cut_short: their archive ends inside them. unread_sectors: they lie partly on sectors that the "
-                           "image's acquisition could not read. The summary's notes name some of them; cdexp_hash_files gives the reason for "
+                           "image's acquisition could not read. over_max_size: larger than the option max_size, as asked: a run with a "
+                           "larger one hashes them. The summary's notes name some of the others; cdexp_hash_files gives the reason for "
                            "each. Say so in a report that rests on this")
 HASHSET_NOT_HASHED_TOP = ("not_hashed", "not_hashed_note")
 _HASHSET_NOT_HASHED = {
     "not_read": re.compile(r"([0-9]{1,15}) file\(s\) not read, so not hashed and looked up in no set, "),
     "cut_short": re.compile(r"([0-9]{1,15}) file\(s\) not hashed, so in no set: cut short, "),
-    "unread_sectors": re.compile(r"([0-9]{1,15}) file\(s\) not hashed, so in no set: they lie partly on sectors ")}
+    "unread_sectors": re.compile(r"([0-9]{1,15}) file\(s\) not hashed, so in no set: they lie partly on sectors "),
+    "over_max_size": re.compile(r"([0-9]{1,15}) file\(s\) not hashed, so in no set: each is over --max-size ")}
 
 
 def _hashset_not_hashed(summary: Any) -> dict[str, int]:
-    """{not_read, cut_short, unread_sectors} of a finished hashset's notes, those above 0; {} for none."""
+    """{not_read, cut_short, unread_sectors, over_max_size} of a finished hashset, those above 0; {} for none. From the summary's own
+    fields (cdexp b8714124), and where it has none, from its notes."""
+    fields = summary if isinstance(summary, dict) else {}
+    given = {key: n for key in _HASHSET_NOT_HASHED
+             if type(n := fields.get("never_read" if key == "unread_sectors" else key)) is int and n >= 0}
     notes = summary.get("notes") if isinstance(summary, dict) else None
     notes = [n for n in notes if isinstance(n, str)] if isinstance(notes, list) else []
-    return {key: int(m[1]) for key, said in _HASHSET_NOT_HASHED.items() for n in notes if (m := said.match(n)) and int(m[1])}
+    told = {key: int(m[1]) for key, said in _HASHSET_NOT_HASHED.items() for n in notes if (m := said.match(n))}
+    return {key: n for key in _HASHSET_NOT_HASHED if (n := given.get(key, told.get(key)))}
 
 
 # 2026-12-30: a grep or yara job with matches said only in its summary that it had not searched other files.

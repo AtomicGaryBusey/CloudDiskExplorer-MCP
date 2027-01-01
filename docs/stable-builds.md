@@ -103,7 +103,7 @@ New since 20261231:
 | Linux ARM64 (ZGX) | 2 | 13,006 passed, 0 failed, 101 skipped | 21:37 |
 | Linux x64 (a cloud machine, from ZGX) | | 13,006 passed, 0 failed, 101 skipped | 28:47 |
 
-cdexp's own whole runs of 0e294f17: passed on macOS, Linux ARM64, Windows 11 ARM64 and Windows 11 x64. Not run on Linux x64.
+cdexp's own whole runs of 0e294f17: passed on macOS, Linux ARM64, Windows 11 ARM64, Windows 11 x64 and Linux x64 (that one ended after the build was named).
 
 Known in it:
 
