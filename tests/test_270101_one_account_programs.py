@@ -53,7 +53,63 @@ async def test_launched_says_it_beside_what_ran_with_no_entry(call, monkeypatch,
     assert page.get("ran_not_installed_note") == note.get("ran_not_installed_note") and "ran_not_installed_note" in srv.ROW_COUNTS_TOP
 
 
+NEW = {"programs_not_read": [], "programs_hives_not_read": [], "programs_accounts_left_out": False}
+
+
+@pytest.mark.parametrize("section", [None, "programs"])
+@pytest.mark.parametrize("fields, said", [
+    ({}, False), ({"programs_not_read": ["eve"]}, True), ({"programs_hives_not_read": ["/old/NTUSER.DAT"]}, True),
+    ({"programs_accounts_left_out": True}, True), ({"programs_accounts_left_out": "yes", "programs_not_read": None}, False)])
+async def test_a_list_that_is_not_whole_says_so(call, monkeypatch, section, fields, said):
+    """cdexp's feature system-user-programs."""
+    _found(monkeypatch, {"product_name": "Windows 7", "programs": [PROGRAM], **NEW, **fields})
+    out = await call("cdexp_system", disk="pc", volume="0", **({"section": section} if section else {}))
+    assert out.get("programs_not_whole_note") == (srv.PROGRAMS_NOT_WHOLE_NOTE if said else None)
+    assert "programs_all_accounts_note" not in out
+
+
+@pytest.mark.parametrize("fields, keys", [
+    ({}, set()), ({"programs_not_read": ["eve"]}, {"ran_not_installed_note"}), ({"programs_accounts_left_out": True}, {"ran_not_installed_note"}),
+    ({"ran_installed_by_account": ["b.exe"]}, {"ran_installed_by_account_note"}), ({"ran_installed_by_account": []}, set()),
+    ({"ran_installed_by_account": "b.exe"}, set()),
+    ({"ran_installed_by_account": ["b.exe"], "programs_not_read": ["eve"]}, {"ran_not_installed_note", "ran_installed_by_account_note"})])
+def test_launched_tells_an_accounts_own_key_from_an_installation(fields, keys):
+    out = srv._ran_not_installed("launched", {"ran_not_installed": ["a.exe"], "programs_not_read": [], "programs_accounts_left_out": False, **fields})
+    assert set(out) == keys <= set(srv.ROW_COUNTS_TOP) and out.get("ran_not_installed_note") in (None, srv.RAN_NOT_INSTALLED_PART_NOTE)
+    assert srv._ran_not_installed("launched", {**fields, "programs_not_read": ["eve"], "ran_not_installed": []}).get("ran_not_installed_note") is None
+
+
+def test_an_accounts_own_key_is_never_called_an_installation():
+    assert "no proof" in srv.RAN_BY_ACCOUNT_NOTE and "can write" in srv.RAN_BY_ACCOUNT_NOTE
+    help_ = srv.ANALYSIS_HELP["launched"]
+    assert "ran_installed_by_account" in help_ and "system-user-programs" in help_
+
+
 def test_the_notes_say_where_such_a_program_is_and_what_a_gap_does_not_show():
     for note in (srv.PROGRAMS_ALL_ACCOUNTS_NOTE, srv.RAN_NOT_INSTALLED_NOTE):
         assert "NTUSER.DAT" in note and "installed for one account alone" in note
     assert "hive" in srv.PROGRAM_COMMANDS_NOTE and "SOFTWARE" in srv.PROGRAM_COMMANDS_NOTE
+
+
+async def test_a_long_list_of_accounts_is_cut_with_its_count(call, monkeypatch):
+    names = [f"user{i}" for i in range(70)]
+    _found(monkeypatch, {"product_name": "Windows 7", "programs": [PROGRAM], **NEW, "programs_not_read": names, "programs_hives_not_read": names[:50]})
+    finding = (await call("cdexp_system", disk="pc", volume="0"))["found"][0]
+    assert finding["programs_not_read"] == names[:50] and finding["programs_not_read_total"] == 70
+    assert finding["programs_hives_not_read"] == names[:50] and "programs_hives_not_read_total" not in finding
+
+
+async def test_what_was_not_compared_is_cut_too(call, monkeypatch):
+    from test_1223_system import _compared
+    _compared(monkeypatch, 1, programs=1)
+    get = srv.client.get
+
+    async def more(*segments, params=None):
+        out, headers = await get(*segments, params=params)
+        for finding in out.get("found", []) if (params or {}).get("against") else []:
+            finding["programs_against"]["not_compared"] = [{"hive": f"/u{i}", "why": "not read"} for i in range(60)]
+        return out, headers
+    monkeypatch.setattr(srv.client, "get", more)
+    out = await call("cdexp_system", disk="pc", volume="0")
+    against = out["found"][0]["programs_against"]
+    assert len(against["not_compared"]) == 50 and against["not_compared_total"] == 60 and "not_compared" in out["programs_against_note"]

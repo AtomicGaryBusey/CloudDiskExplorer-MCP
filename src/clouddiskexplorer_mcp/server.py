@@ -16033,7 +16033,7 @@ PROGRAM_COMMANDS = ("uninstall_command", "display_icon")
 PROGRAM_COMMANDS_NOTE = ("each program's uninstall_command and display_icon were left out so that more programs fit this "
                          "page: they are its Uninstall key's UninstallString and DisplayIcon (cdexp_registry on the "
                          "program's key, in the file that its hive names, or in the SOFTWARE hive where it names none)")
-# 2027-01-01: before cdexp c806b67f the list was the SOFTWARE hive's Uninstall keys alone, and nothing said so. programs_not_read comes with
+# 2027-01-01: before cdexp's feature system-user-programs the list was the SOFTWARE hive's Uninstall keys alone, and nothing said so. programs_not_read comes with
 # the accounts' own.
 PROGRAMS_ALL_ACCOUNTS_NOTE = ("programs_all_accounts_note: programs are those installed for all accounts. This cdexp does not read the ones "
                               "installed for one account alone (browsers, chat and editor programs often are), so a program that is not here can "
@@ -16043,19 +16043,50 @@ RAN_NOT_INSTALLED_NOTE = ("ran_not_installed_note: summary.ran_not_installed com
                           "not read the ones installed for one account alone, so a program named there can be installed for the account that ran "
                           "it: look under Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall in that account's NTUSER.DAT (cdexp_registry) "
                           "before a report says that it was not installed")
+# cdexp's system-user-programs.
+PROGRAMS_NOT_WHOLE_NOTE = ("programs_not_whole_note: the programs installed for some accounts alone are not all in programs. programs_not_read names "
+                           "accounts whose NTUSER.DAT could not be read, or not in full, programs_hives_not_read such files, and "
+                           "programs_accounts_left_out true says that there are more accounts than were read. So a program that is not here can "
+                           "still be installed for one of them")
+RAN_NOT_INSTALLED_PART_NOTE = ("ran_not_installed_note: the programs installed for some accounts alone could not all be read (the summary's "
+                               "programs_not_read names the accounts, and programs_accounts_left_out true says that there are more than were "
+                               "read), so a program in summary.ran_not_installed can be installed for one of them")
+RAN_BY_ACCOUNT_NOTE = ("ran_installed_by_account_note: the programs in summary.ran_installed_by_account ran and match only an Uninstall key in an "
+                       "account's own NTUSER.DAT. That account, and any program that ran as it, can write such a key, so it is no proof of an "
+                       "installation. Report them beside ran_not_installed, with the key")
+ACCOUNTS_NAMED = 50  # of a list of accounts or their hives; the rest is counted
+
+
+def _named_cut(part: dict[str, Any], *keys: str) -> None:
+    for key in keys:
+        if isinstance(part.get(key), list) and len(part[key]) > ACCOUNTS_NAMED:
+            part[key], part[f"{key}_total"] = part[key][:ACCOUNTS_NAMED], len(part[key])
 
 
 def _one_account_programs(data: dict[str, Any]) -> None:
-    """The note, where a finding's programs leave out those of one account and cdexp does not say it."""
-    if any(isinstance(f, dict) and isinstance(f.get("programs"), list) and "programs_not_read" not in f for f in data.get("found") or []):
-        data["programs_all_accounts_note"] = PROGRAMS_ALL_ACCOUNTS_NOTE
+    """What the findings' programs leave out of those installed for one account alone: all of them (an older cdexp, which does not say
+    it), or some accounts'."""
+    for f in data.get("found") or []:
+        if not isinstance(f, dict) or not isinstance(f.get("programs"), list):
+            continue
+        if "programs_not_read" not in f:
+            data["programs_all_accounts_note"] = PROGRAMS_ALL_ACCOUNTS_NOTE
+        elif f["programs_not_read"] or f.get("programs_hives_not_read") or f.get("programs_accounts_left_out") is True:
+            _named_cut(f, "programs_not_read", "programs_hives_not_read")
+            data["programs_not_whole_note"] = PROGRAMS_NOT_WHOLE_NOTE
 
 
 def _ran_not_installed(analysis: Any, summary: Any) -> dict[str, str]:
-    if analysis != "launched" or not isinstance(summary, dict) or "programs_not_read" in summary:
+    if analysis != "launched" or not isinstance(summary, dict):
         return {}
-    named = summary.get("ran_not_installed")
-    return {"ran_not_installed_note": RAN_NOT_INSTALLED_NOTE} if isinstance(named, list) and named else {}
+    named, own = summary.get("ran_not_installed"), summary.get("ran_installed_by_account")
+    out = {"ran_installed_by_account_note": RAN_BY_ACCOUNT_NOTE} if isinstance(own, list) and own else {}
+    if isinstance(named, list) and named:
+        if "programs_not_read" not in summary:
+            out["ran_not_installed_note"] = RAN_NOT_INSTALLED_NOTE
+        elif summary["programs_not_read"] or summary.get("programs_accounts_left_out") is True:
+            out["ran_not_installed_note"] = RAN_NOT_INSTALLED_PART_NOTE
+    return out
 
 
 def _lighter_programs(data: dict[str, Any], budget: int) -> None:
@@ -16416,7 +16447,8 @@ async def cdexp_system(
     e1d0b27+): product name, version and build, service pack or display version, edition, registered owner and
     organization, system root, install date (InstallDate; InstallTime on Windows 10+), the control set in use and
     the last shutdown time, and the installed programs (Uninstall keys with a DisplayName: name, version,
-    publisher, install_date as the installer wrote it, install location, the key's last write, wow64), and
+    publisher, install_date as the installer wrote it, install location, the key's last write, wow64; user and hive
+    for one installed for that account alone), and
     (cdexp 2644023+) last_logon: the last user to log on (LogonUI, whose key time dates it; on XP Winlogon's
     DefaultUserName, which can be set by hand, its key time not the logon; cdexp 879340b+ gives its sid from the
     ProfileList entry of that profile folder, none when two match, and sam_user as DOMAIN\\user; cdexp 24ad4e0+
@@ -16635,7 +16667,8 @@ AGAINST_ROOM = PAGE_BUDGET // 4
 PROGRAMS_AGAINST_NOTE = ("programs_against compares this installation's programs with the same hive in {label} (a "
                          "shadow copy, oldest first): added are installed since the copy was made, removed were "
                          "uninstalled since (gone from the Uninstall keys), changed lists the fields that differ; "
-                         "report each with its key time")
+                         "report each with its key time. not_compared, where it is given, names accounts' files that were not "
+                         "read on one side, or not in full: what changed there is not known")
 
 
 async def _system_against(disk: str, volume: str, data: dict[str, Any]) -> None:
@@ -16660,6 +16693,7 @@ async def _system_against(disk: str, volume: str, data: dict[str, Any]) -> None:
             items = cut.get(key)
             if isinstance(items, list) and len(items) > PROGRAMS_AGAINST_SHOWN:
                 cut[key], cut[key + "_total"] = items[:PROGRAMS_AGAINST_SHOWN], len(items)
+        _named_cut(cut, "not_compared")
         mine["programs_against"] = _scrub_cells(cut)
         shown = True
     if shown:
@@ -21300,7 +21334,10 @@ _help_more("launched", (  # cdexp 221bf915 (r1220 HC r1 item 5)
 _help_more("launched", (  # cdexp c79320b4 (round r1224's XP asks)
     "uninstall_entry is the program's Uninstall entry (summary.ran_not_installed names programs that ran with none), and uninstall_match how "
     "it was found; from cdexp c79320b4 an entry with no InstallLocation (most on Windows XP) is matched by the folder of a "
-    "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference."))
+    "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference. "
+    "With system-user-programs the programs installed for one account alone are read too, and uninstall_entry then has \"(for NAME alone)\". "
+    "summary.ran_installed_by_account names those that ran and match only an account's own key, which that account can write; "
+    "summary.programs_not_read names accounts whose programs could not be read."))
 _help_more("browser-history", (  # cdexp 7620a9b7 (round r1225's ask)
     "With browser-url-kind (cdexp 7620a9b7+) url_kind says what a row's URL points at: web, ftp, file (on this computer), "
     "file share (another computer's, named in host), mail (an Outlook item), program (a browser's own page), host record "
@@ -30134,7 +30171,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
-                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note")
+                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
