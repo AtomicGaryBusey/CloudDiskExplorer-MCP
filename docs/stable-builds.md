@@ -116,7 +116,7 @@ Known in it:
 
 Rollback: 20261231b, which writes a secret disk's link to files.
 
-Deployed: this Mac, 2027-01-01 04:59 (cdexp_server_info: both commits, the tag, not dirty). Linux ARM64 (ZGX), 2027-01-01 about 05:01 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64 and ARM64: not yet.
+Deployed: this Mac, 2027-01-01 04:59 (cdexp_server_info: both commits, the tag, not dirty). Linux ARM64 (ZGX), 2027-01-01 about 05:01 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64: not yet.
 
 ### mcp-stable-20261231b: 6a7b484 (named 2026-12-31, 20:57 PST, tag object 2b456561aae04293bfa125aa9416069649e3f88c)
 
