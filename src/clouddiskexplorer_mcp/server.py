@@ -16032,7 +16032,30 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_
 PROGRAM_COMMANDS = ("uninstall_command", "display_icon")
 PROGRAM_COMMANDS_NOTE = ("each program's uninstall_command and display_icon were left out so that more programs fit this "
                          "page: they are its Uninstall key's UninstallString and DisplayIcon (cdexp_registry on the "
-                         "program's key, under the SOFTWARE hive)")
+                         "program's key, in the file that its hive names, or in the SOFTWARE hive where it names none)")
+# 2027-01-01: before cdexp c806b67f the list was the SOFTWARE hive's Uninstall keys alone, and nothing said so. programs_not_read comes with
+# the accounts' own.
+PROGRAMS_ALL_ACCOUNTS_NOTE = ("programs_all_accounts_note: programs are those installed for all accounts. This cdexp does not read the ones "
+                              "installed for one account alone (browsers, chat and editor programs often are), so a program that is not here can "
+                              "still be installed: each account's are under Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall in its "
+                              "NTUSER.DAT (cdexp_registry). Microsoft Store packages have no such key")
+RAN_NOT_INSTALLED_NOTE = ("ran_not_installed_note: summary.ran_not_installed compares with the programs installed for all accounts. This cdexp does "
+                          "not read the ones installed for one account alone, so a program named there can be installed for the account that ran "
+                          "it: look under Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall in that account's NTUSER.DAT (cdexp_registry) "
+                          "before a report says that it was not installed")
+
+
+def _one_account_programs(data: dict[str, Any]) -> None:
+    """The note, where a finding's programs leave out those of one account and cdexp does not say it."""
+    if any(isinstance(f, dict) and isinstance(f.get("programs"), list) and "programs_not_read" not in f for f in data.get("found") or []):
+        data["programs_all_accounts_note"] = PROGRAMS_ALL_ACCOUNTS_NOTE
+
+
+def _ran_not_installed(analysis: Any, summary: Any) -> dict[str, str]:
+    if analysis != "launched" or not isinstance(summary, dict) or "programs_not_read" in summary:
+        return {}
+    named = summary.get("ran_not_installed")
+    return {"ran_not_installed_note": RAN_NOT_INSTALLED_NOTE} if isinstance(named, list) and named else {}
 
 
 def _lighter_programs(data: dict[str, Any], budget: int) -> None:
@@ -16416,6 +16439,7 @@ async def cdexp_system(
     def before_trim(whole: dict[str, Any]) -> None:
         _edge_boots(whole)
         _windows_11(whole)
+        _one_account_programs(whole)
         _lighter_programs(whole, PAGE_BUDGET - 2000)
 
     data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_TRIMMED, since="e1d0b27",
@@ -16685,6 +16709,8 @@ async def _system_section(disk: str, volume: str, section: str, offset: int) -> 
             against = finding.get("programs_against")
             if isinstance(against, dict):
                 finding[section] = _scrub_cells(against.get(key))
+        if section == "programs":
+            _one_account_programs(data)
         _one_section(data, section, offset)
 
     out = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, (section,), since="e1d0b27", within=PROGRAM_TIMES,
@@ -28722,7 +28748,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_ran_not_installed(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -30108,7 +30134,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
-                  "audit_log_gaps", "audit_log_gaps_note")
+                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -33254,6 +33280,7 @@ async def cdexp_job_results(
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
     extra.update(_log_damage(page.get("analysis"), summary))
     extra.update(_audit_gaps(page.get("analysis"), summary))
+    extra.update(_ran_not_installed(page.get("analysis"), summary))
     extra.update(_journal_lost(page.get("analysis"), page.get("summary")))
     if not offset and not scan:
         extra.update(await _save_all(page.get("analysis"), total))
