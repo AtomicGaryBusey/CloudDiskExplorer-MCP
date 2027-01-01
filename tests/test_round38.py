@@ -420,6 +420,43 @@ async def test_check_archive_takes_a_path_where_cdexp_has_it(call, monkeypatch):
 
 # -- cdexp 658b962: the registry's out-of-sequence logs -----------------------------------------------------------------------
 
+async def test_without_logs_is_passed_noted_and_refused_by_an_older_cdexp(call, monkeypatch):
+    asked: list = []
+    note = ("the hive's logs hold entries which do not follow the hive's sequence number, so none was applied")
+    replay = {"dirty": False, "format": None, "applied": 0, "out_of_sequence": False, "notes": [note]}
+    long = [{"name": "long", "type": "REG_SZ", "data": "x" * 30000}, {"name": "v", "type": "REG_SZ", "data": "x"}]
+    _registry(monkeypatch, long, asked, replay)
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE, srv.REG_ALONE_FEATURE])
+    args = {"disk": "ntfs", "volume": "0", "hive": "/NTUSER.DAT", "key": "Software/Microsoft/Internet Explorer/IntelliForms"}
+    out = await call("cdexp_registry", **args, without_logs=True, subkey_values=True)
+    assert [p.get("without_logs") for p in asked] == ["1", "1"]  # the key and its subkey's values, and no comparison
+    assert not any("out_of_sequence" in p for p in asked) and out["without_logs_note"] == srv.REG_ALONE_NOTE
+    assert not [k for k in out if k.startswith(("out_of_sequence", "not_applied"))]
+    ons = [v[k] for v in out["values"] + out["subkeys"][0]["values"] for k in ("read_call", "read_on") if k in v]
+    assert len(ons) >= 2 and all((on.get("arguments") or on)["without_logs"] is True for on in ons)  # the same reading goes on
+    stub = srv.client.get
+
+    async def two(*segments, params=None):
+        data, headers = await stub(*segments, params=params)
+        if segments[-1] == "registry" and data["subkeys"]:
+            data["subkeys"].append({"name": "Storage3", "written": None})
+        return data, headers
+    monkeypatch.setattr(srv.client, "get", two)
+    shared = (await call("cdexp_registry", **args, without_logs=True, subkey_values=True))["subkeys"]
+    assert [k["read_call"]["arguments"]["without_logs"] for k in shared] == [True, True]  # each read alone, the same way
+    monkeypatch.setattr(srv.client, "get", stub)
+    asked.clear()
+    plain = await call("cdexp_registry", **args)
+    assert "without_logs" not in asked[0] and "without_logs_note" not in plain
+    asked.clear()
+    with pytest.raises(ToolFailed, match="pass one of them"):
+        await call("cdexp_registry", **args, without_logs=True, out_of_sequence=True)
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    with pytest.raises(ToolFailed, match="no registry-without-logs support"):
+        await call("cdexp_registry", **args, without_logs=True)
+    assert not asked
+
+
 async def test_out_of_sequence_is_passed_noted_and_refused_by_an_older_cdexp(call, monkeypatch):
     asked: list = []
     replay = {"dirty": True, "format": "new", "applied": 3, "out_of_sequence": True, "notes": ["a gap"]}

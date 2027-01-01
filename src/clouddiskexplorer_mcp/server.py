@@ -17179,7 +17179,7 @@ def _text_room(text: str, room: int) -> str:
 
 
 def _registry_part(value: dict[str, Any], offset: int, room: int, call: dict[str, Any] | None, place: int,
-                   short: int = 0, unordered: bool = False) -> dict[str, Any]:
+                   short: int = 0, how: dict[str, bool] | None = None) -> dict[str, Any]:
     """The part of a value's data from byte `offset` that fits `room`, with how to read on: call, the arguments that
     read this value alone, or None for a subkey's value, whose key is evidence (read_on then: its place). short: the
     value shares the page, so at most that many characters of it (0: it does not). What is read from the data's start (utf16_text, a time)
@@ -17202,7 +17202,7 @@ def _registry_part(value: dict[str, Any], offset: int, room: int, call: dict[str
     form, body, total = found
     if offset > total:
         raise ToolError(f"value_data_offset {offset} is past the end of this value's data ({total} bytes)")
-    on = {"value_data_offset": total, **({"out_of_sequence": True} if unordered else {})}
+    on = {"value_data_offset": total, **(how or {})}
     out.update(data="", data_offset=offset, data_bytes=total, data_bytes_shown=total, next_data_offset=total,
                **({"read_call": {"tool": "cdexp_registry", "arguments": {**call, **on}}} if call is not None else
                   {"read_on": {"value_offset": place, "limit": 1, **on}}),
@@ -17237,7 +17237,7 @@ def _registry_part(value: dict[str, Any], offset: int, room: int, call: dict[str
 
 
 def _fit_values(shown: list[Any], values: list[Any], room: int, places: list[int],
-                call: Callable[[int], dict[str, Any]] | None, short: int, unordered: bool = False) -> list[Any]:
+                call: Callable[[int], dict[str, Any]] | None, short: int, how: dict[str, bool] | None = None) -> list[Any]:
     """The leading values that fit the page (shown: as cut for it; values: whole), one too large for it alone as its
     first part. places: each value's place in its key; call: _registry_part's for the value there."""
     out: list[Any] = []
@@ -17245,7 +17245,7 @@ def _fit_values(shown: list[Any], values: list[Any], room: int, places: list[int
     for value, whole, place in zip(_with_display(shown), values, places):
         size = _size(value)
         if size > room and isinstance(whole, dict):
-            value = _with_display(_registry_part(whole, 0, room, call(place) if call else None, place, short, unordered))
+            value = _with_display(_registry_part(whole, 0, room, call(place) if call else None, place, short, how))
             size = _size(value)
         if out and used + size > room:
             break
@@ -17296,6 +17296,10 @@ REG_NEWER_NOTE = ("out_of_sequence_note: cdexp applied transaction log entries t
                   "times). So keys and values here can be newer than the hive file's own bytes, and a program that reads the "
                   "file alone, or applies only the entries that follow it, can show older ones. Say in a report that this "
                   "reading includes the transaction logs")
+REG_ALONE_FEATURE = "registry-without-logs"
+REG_ALONE_NOTE = ("without_logs: as asked, this is the hive file alone, and what only its transaction logs hold is not here (replay's "
+                  "notes name the logs left out). Read the key without it for the reading with the logs, and say in a report which "
+                  "reading a finding comes from")
 # Round r1110c, item 8: replay said the logs' entries do not follow the hive's sequence and none was applied, and two
 # agents could not tell whether to read again with out_of_sequence. cdexp's note (registry._replay_new) is matched by
 # its fixed words, never echoed.
@@ -17411,7 +17415,7 @@ REG_CASE_FEATURE = "registry-case-duplicates"  # cdexp a826212: exact names firs
 
 async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: dict[str, Any],
                          names: set[str] | None, folded: Counter[str],
-                         base: list[str] | None = None, unordered: bool = False,
+                         base: list[str] | None = None, how: dict[str, bool] | None = None,
                          exact: bool = False, share: int = PAGE_BUDGET // 8,
                          alone: dict[str, Any] | None = None) -> dict[str, Any]:
     """A subkey with its values (only those named, ignoring case, when names are given), within an eighth of the
@@ -17430,7 +17434,7 @@ async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: di
     where = {"segments": json.dumps([*base, name], ensure_ascii=False)} if base is not None else {"key": path}
     try:
         data, _ = await client.get("disks", disk, "volumes", volume, "registry",
-                                   params={"hive": hive, **where, **({"out_of_sequence": "1"} if unordered else {})})
+                                   params={"hive": hive, **where, **dict.fromkeys(how or {}, "1")})
     except CdexpApiError as exc:
         if exc.code in FATAL or exc.code == SOURCE_WAITING:  # the second: every later subkey would be answered so
             raise
@@ -17446,7 +17450,7 @@ async def _subkey_values(disk: str, volume: str, hive: str, key: str, subkey: di
         fitted = values if alone is None else [
             v if _size(v) > share else _cut_registry_value(v, alone, chars) for v in values]
         shown = _fit_values(fitted, values, share, [i for i, _ in placed], None,
-                            chars if alone is not None or len(values) > 1 else 0, unordered)
+                            chars if alone is not None or len(values) > 1 else 0, how)
         if len(shown) == len(values):
             break
     out = {**subkey, "values_total": len(values), "values": shown}
@@ -17488,6 +17492,9 @@ async def cdexp_registry(
         "memory only: unverified, as they can be older than the hive's own keys. The plain reading (false) stays the "
         "default; compare the two where replay's notes name a gap. With cdexp's registry-newer-logs, entries shown to be "
         "newer than the hive are applied without it"))] = False,
+    without_logs: Annotated[bool, Field(description=(
+        "The hive file alone, with none of its transaction logs: compare with the plain reading to see what the logs changed "
+        "(cdexp's registry-without-logs). Not with out_of_sequence"))] = False,
 ) -> dict[str, Any]:
     """One registry key of a hive file on the volume: its last-write time, its subkeys (with theirs) and its
     values (name, type, data), with the hive's transaction logs replayed (`replay` says what was applied).
@@ -17516,6 +17523,12 @@ async def cdexp_registry(
         params = {"hive": hive, **({"key": key} if key.strip("\\/") else {})}
     # The key's names from the root, for its subkeys': as cdexp splits a key path, on \ and /.
     base = None if not named else list(segments) if segments is not None else [p for p in re.split(r"[\\/]", key) if p]
+    if out_of_sequence and without_logs:
+        raise ToolError("out_of_sequence applies more of the hive's logs and without_logs none: pass one of them")
+    how = {"out_of_sequence": True} if out_of_sequence else {"without_logs": True} if without_logs else {}
+    if without_logs:
+        await _require(REG_ALONE_FEATURE, "after stable-20261231b")  # an older cdexp ignores it and applies the logs
+        params["without_logs"] = "1"
     if out_of_sequence:
         # cdexp 5c385bd declares it: refused up front without (an older cdexp ignores it), the reply checked too.
         await _require(REG_UNORDERED_FEATURE, "658b962, declared in 5c385bd")
@@ -17539,7 +17552,7 @@ async def cdexp_registry(
         return {"disk": disk, "volume": volume, "hive": hive,
                 **({"segments": list(segments)} if segments is not None else {"key": key}),
                 **({"value_names": list(value_names)} if value_names is not None and not subkey_values else {}),
-                "value_offset": at, "limit": 1, **({"out_of_sequence": True} if out_of_sequence else {})}
+                "value_offset": at, "limit": 1, **how}
     stopped = None
     listed = subkeys[subkey_offset:subkey_offset + limit]
     if subkey_values:
@@ -17560,14 +17573,14 @@ async def cdexp_registry(
                 **({"segments": list(segments)} if segments is not None else {"key": key}),
                 "subkey_values": True, "subkey_offset": subkey_offset + at, "limit": 1,
                 **({"value_names": list(value_names)} if value_names is not None else {}),
-                **({"out_of_sequence": True} if out_of_sequence else {})}
+                **how}
         for at, subkey in enumerate(listed[:REG_SUBKEY_VALUES_MAX]):
             if read and time.monotonic() > deadline:  # at least one a call, so that every call makes progress
                 stopped = "max_seconds"
                 break
             try:
                 read.append(await _subkey_values(disk, volume, hive, key, subkey, names, folded, base,
-                                                 out_of_sequence, exact, share, alone(at)))
+                                                 how, exact, share, alone(at)))
             except CdexpApiError as exc:
                 if exc.code != SOURCE_WAITING or not read:  # none read: the call's error, with its note
                     raise
@@ -17611,7 +17624,9 @@ async def cdexp_registry(
         out["stopped"], out["note"] = stopped, REG_SUBKEY_NOTES[stopped]
         if stopped == SOURCE_WAITING:
             out.update(waited.fields())
-    if replay.get("out_of_sequence") is True:
+    if without_logs:
+        out["without_logs_note"] = REG_ALONE_NOTE
+    elif replay.get("out_of_sequence") is True:
         newer = not out_of_sequence or any(isinstance(n, str) and REG_NEWER_MARK in n for n in replay.get("notes") or [])
         out["out_of_sequence_note"] = REG_NEWER_NOTE if newer else REG_UNORDERED_NOTE
     elif not out_of_sequence and _logs_not_applied(replay):
