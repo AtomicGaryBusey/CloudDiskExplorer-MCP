@@ -619,6 +619,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `cdexp_registry` includes a running Windows 11's newest changes, where the hive's logs are shown to be newer than the hive | `01d3f49e` (feature `registry-newer-logs`) |
 | `without_logs` of `cdexp_registry`: the hive file alone | `d7a36bb2` (feature `registry-without-logs`; refused without it) |
 | `cdexp_registry` leaves out log entries that are older than the hive, and says so (an older one applies them, which can put older contents back) | `fddea847` |
+| `cdexp_registry` says where newer changes are in a hive's logs and not in the reading, and `out_of_sequence` shows them | `b849e09a` (an older one says only that entries were not applied) |
 | Connections to cdexp are kept and used again | `a1bc5abb` (feature `keep-alive`; an older one gets a new connection for each request) |
 | Matches with a known-bad set stay after cdexp stops, and are made by `cdexp hashset` too | `5661af9f` (feature `known-bad-kept`), `dbe82f7d` |
 | `cdexp_carve` refuses before it makes a folder where the carve could not run, gives `copied_first_bytes`, and asks for `confirm_cost` where over 4 GiB of a disk that is not local is copied first | `b3608435` (feature `carve-plan`) |

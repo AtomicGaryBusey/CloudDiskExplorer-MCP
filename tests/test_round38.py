@@ -462,7 +462,26 @@ OLDER = ("the hive's last write did not finish (sequence numbers 11 and 10). Non
          "they are taken as older than the hive. This is told from the keys' times")
 
 
+LATER = ("log entries 15 to 15 were not applied: entry 11 is missing or damaged. Changes newer than what is shown here are in entry 15: in a "
+         "test Windows 11 showed those, and not the changes of entry 10")
+
+
+@pytest.mark.parametrize("words, note", [
+    ("applied as asked: the changes of entry 10 follow the hive's secondary sequence number (10), but set the time", "REG_OLDER_ASKED_NOTE"),
+    ("applied as asked: the newer changes of entry 15, which do not follow the hive's secondary", "REG_LATER_ASKED_NOTE"),
+    ("They are applied, because they are newer than the hive: their newest key", "REG_NEWER_NOTE"),
+    ("applied out of sequence, as asked: the hive's secondary sequence number is", "REG_UNORDERED_NOTE")])
+async def test_what_was_applied_as_asked_is_told_by_cdexps_words(call, monkeypatch, words, note):
+    asked: list = []
+    _registry(monkeypatch, [], asked, {"dirty": True, "format": "new", "applied": 1, "out_of_sequence": True, "notes": [words]})
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    out = await call("cdexp_registry", disk="ntfs", volume="0", hive="/NTUSER.DAT", key="K", out_of_sequence=True)
+    assert out["out_of_sequence_note"] == getattr(srv, note) and len(asked) == 1
+
+
 @pytest.mark.parametrize("asked, plain_notes, value, note, compared", [
+    (False, [LATER], "other", "REG_LATER_NOTE", True), (False, [LATER], "x", None, True),
+    (False, [LATER.split(". ")[0]], "other", None, False),  # cdexp before b849e09a: a gap, and no word of newer changes
     (False, [OLDER], "other", "REG_OLDER_NOTE", True), (False, [OLDER], "x", None, True),  # this key is the same in both
     (False, ["None of its logs' entries 1 to 2 is applied"], "other", None, False),
     (True, [OLDER], "other", "REG_OLDER_ASKED_NOTE", False), (True, ["entries follow on"], "other", None, False),

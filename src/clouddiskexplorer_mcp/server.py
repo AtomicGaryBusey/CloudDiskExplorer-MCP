@@ -17315,6 +17315,17 @@ REG_OLDER_NOTE = ("not_applied_note: replay's notes say the hive's last write di
 REG_OLDER_ASKED_NOTE = ("out_of_sequence: as asked, the entries of the hive's logs were applied that the plain reading leaves out as "
                         "older than the hive (by the keys' times, which can be set by hand): what differs from the plain reading is "
                         "unverified, and probably older. Say in a report which reading a finding comes from")
+# cdexp b849e09a: entries that follow the hive's number are applied, and newer ones after a gap are left out. Asked for, those are
+# applied in place of the first ones. And older entries that were asked for are said to be older by cdexp itself.
+REG_LATER_MARKS = ("Changes newer than what is shown here are in",)
+REG_LATER_NOTE = ("not_applied_note: replay's notes say that newer changes are in the hive's transaction logs and are not in this "
+                  "reading, as entries between are missing. out_of_sequence: true shows those newer changes in place of the log "
+                  "changes shown here; neither reading has both. Read the key both ways, and say in a report which reading a finding "
+                  "comes from")
+REG_LATER_ASKED_MARK, REG_OLDER_ASKED_MARK = "applied as asked: the newer changes of", "applied as asked: the changes of"
+REG_LATER_ASKED_NOTE = ("out_of_sequence: as asked, newer changes from the hive's transaction logs are shown in place of earlier log "
+                        "changes, which are left out (replay's notes name both). Read the key without out_of_sequence for those, and "
+                        "say in a report which reading a finding comes from")
 REG_NOT_APPLIED_NOTE = (
     "not_applied_note: replay's notes say the hive's transaction logs hold entries that do not follow its sequence "
     "number, so none was applied. These keys and values are the hive file's own: anything Windows logged and had not "
@@ -17384,7 +17395,7 @@ async def _out_of_sequence_compared(disk: str, volume: str, params: dict[str, An
 
 
 def _logs_not_applied(replay: dict[str, Any], marks: tuple[str, ...] = REG_NOT_APPLIED_MARKS) -> bool:
-    """Whether cdexp's replay notes say log entries out of sequence were not applied (the plain reading)."""
+    """Whether one of cdexp's replay notes has all of these words: by default, that log entries out of sequence were not applied."""
     notes = replay.get("notes") if isinstance(replay.get("notes"), list) else []
     return any(isinstance(n, str) and all(m in n for m in marks) for n in notes)
 
@@ -17650,17 +17661,19 @@ async def cdexp_registry(
     if without_logs:
         out["without_logs_note"] = REG_ALONE_NOTE
     elif replay.get("out_of_sequence") is True:
-        newer = not out_of_sequence or any(isinstance(n, str) and REG_NEWER_MARK in n for n in replay.get("notes") or [])
-        out["out_of_sequence_note"] = REG_NEWER_NOTE if newer else REG_UNORDERED_NOTE
+        said = {REG_NEWER_MARK: REG_NEWER_NOTE, REG_LATER_ASKED_MARK: REG_LATER_ASKED_NOTE, REG_OLDER_ASKED_MARK: REG_OLDER_ASKED_NOTE}
+        out["out_of_sequence_note"] = REG_NEWER_NOTE if not out_of_sequence else next(
+            (note for mark, note in said.items() if _logs_not_applied(replay, (mark,))), REG_UNORDERED_NOTE)
     elif out_of_sequence:
         if replay.get("dirty") is True and replay.get("applied") and await _left_out_as_older(disk, volume, params):
             out["out_of_sequence_note"] = REG_OLDER_ASKED_NOTE
-    elif (older := _logs_not_applied(replay, REG_OLDER_MARKS)) or _logs_not_applied(replay):
-        out["not_applied_note"] = REG_OLDER_NOTE if older else REG_NOT_APPLIED_NOTE
+    elif left := next((note for marks, note in ((REG_OLDER_MARKS, REG_OLDER_NOTE), (REG_LATER_MARKS, REG_LATER_NOTE),
+                                                (REG_NOT_APPLIED_MARKS, REG_NOT_APPLIED_NOTE)) if _logs_not_applied(replay, marks)), None):
+        out["not_applied_note"] = left
         out.update(await _out_of_sequence_compared(disk, volume, params, data))  # round r1203, item 4
         if out.get("out_of_sequence_differs") is False:  # round r1222, item 11: the comparison found nothing
             out.pop("not_applied_note", None)
-        elif "out_of_sequence_differs" in out and not older:  # round r1204, item 4: the comparison answers the long note's question
+        elif "out_of_sequence_differs" in out and left is REG_NOT_APPLIED_NOTE:  # round r1204, item 4: the comparison answers the long note's question
             out["not_applied_note"] = REG_NOT_APPLIED_SHORT
     parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
     if any(n == "explorer" and parts[i + 1:i + 2] and parts[i + 1] in EXPLORER_LISTS for i, n in enumerate(parts)):
