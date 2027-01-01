@@ -126,8 +126,8 @@ class CdexpClient:
         # nearly every tool asks. Each question was a connection, which Windows holds for two minutes after it closed,
         # of about 15,000 (2026-12-31).
         self._info: tuple[int, Any, httpx.Headers] | None = None
-        # The client whose connections are kept (_keeping), for one cdexp process and one event loop.
-        self._kept: tuple[int, Any, httpx.AsyncClient] | None = None
+        # The client whose connections are kept (_keeping), for one cdexp process (by its number and its address) and one event loop.
+        self._kept: tuple[tuple[int, str], Any, httpx.AsyncClient] | None = None
 
     def _watching(self, method: str, segments: tuple[str, ...],
                   params: dict[str, Any] | None = None) -> AsyncContextManager[Any]:
@@ -185,8 +185,8 @@ class CdexpClient:
         if method != "GET" and not (method == "POST" and segments[-1] in TICKETS):
             return None
         loop = asyncio.get_running_loop()
-        if self._kept is None or self._kept[:2] != (generation, loop):
-            old, self._kept = self._kept, (generation, loop, _http(base, httpx.Limits(
+        if self._kept is None or self._kept[:2] != ((generation, base), loop):  # never another cdexp's connection
+            old, self._kept = self._kept, ((generation, base), loop, _http(base, httpx.Limits(
                 max_connections=None, max_keepalive_connections=KEPT_MOST, keepalive_expiry=KEPT_SECONDS)))
             if old is not None and old[1] is loop:  # the cdexp it spoke to is gone
                 await old[2].aclose()

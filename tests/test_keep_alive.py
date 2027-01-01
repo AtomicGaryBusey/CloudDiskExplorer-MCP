@@ -125,7 +125,21 @@ async def test_another_cdexp_process_gets_its_own_connections(cdexp):
     assert cdexp.client._kept[2] is old
     await cdexp.client.get("info")
     await cdexp.client.get("disks")
-    assert old.is_closed and cdexp.client._kept[0] == 2 and not cdexp.client._kept[2].is_closed
+    assert old.is_closed and cdexp.client._kept[0][0] == 2 and not cdexp.client._kept[2].is_closed
+
+
+async def test_another_address_with_the_same_number_gets_its_own_connections(cdexp):
+    """The suite of 2026-12-31: 119 tests failed, as a second cdexp with the first one's number was asked on the first's connection."""
+    other = Server()
+    listening = await asyncio.start_server(other.serve, "127.0.0.1", 0)
+    await cdexp.client.get("info")
+    await cdexp.client.get("disks")
+    old = cdexp.client._kept[2]
+    cdexp.process.base = f"http://127.0.0.1:{listening.sockets[0].getsockname()[1]}"
+    asked = len(cdexp.asked)
+    await cdexp.client.get("disks")
+    assert old.is_closed and len(cdexp.asked) == asked and [a[:2] for a in other.asked] == [("GET", "/api/disks")]
+    listening.close()
 
 
 def test_another_event_loop_gets_its_own_connections(monkeypatch):
