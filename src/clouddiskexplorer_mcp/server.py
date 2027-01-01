@@ -28939,7 +28939,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_left_out_no_time(analysis, page.get("summary")), **_said_counts(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_store_apps_ran(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_left_out_no_time(analysis, page.get("summary")), **await _left_out_not_counted(str(job.get("id")), analysis), **_said_counts(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_store_apps_ran(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -30333,7 +30333,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
                   "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "store_ran_note", "ran_installed_by_account_note", "programs_for_all_note",
-                  "left_out_no_time", "left_out_no_time_note", "other_devices", "other_devices_note", "other_places", "other_places_note",
+                  "left_out_no_time", "left_out_no_time_note", "left_out_not_counted_note", "other_devices", "other_devices_note", "other_places", "other_places_note",
                   "header_times_other", "header_times_other_note", "elsewhere_count", "elsewhere_count_note", "installations_count",
                   "installations_count_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
@@ -33483,6 +33483,7 @@ async def cdexp_job_results(
     extra.update(_log_damage(page.get("analysis"), summary))
     extra.update(_audit_gaps(page.get("analysis"), summary))
     extra.update(_left_out_no_time(page.get("analysis"), summary))
+    extra.update(await _left_out_not_counted(job_id, page.get("analysis")))
     extra.update(_said_counts(page.get("analysis"), summary))
     extra.update(_ran_not_installed(page.get("analysis"), summary))
     extra.update(_store_apps_ran(page.get("analysis"), summary))
@@ -33896,6 +33897,24 @@ FLAG_NOTES.update(left_out_no_time=LEFT_OUT_NO_TIME_NOTE)
 def _left_out_no_time(analysis: Any, summary: Any) -> dict[str, Any]:
     count = _count(summary.get("left_out_no_time")) if analysis in LEFT_OUT_NO_TIME_KINDS and isinstance(summary, dict) else None
     return {"left_out_no_time": count, "left_out_no_time_note": LEFT_OUT_NO_TIME_NOTE} if count else {}
+
+
+LEFT_OUT_NOT_COUNTED_NOTE = (
+    "this job has a time filter, and this cdexp does not say how many records it left out because they have no time known in UTC (cdexp fba9bcb9+ "
+    "counts them). Each can be from the time asked for. Before you report that nothing, or nothing else, happened then, run the same analysis "
+    "without the time filter and look for rows without a time")
+
+
+async def _left_out_not_counted(job_id: str, analysis: Any) -> dict[str, str]:
+    """With a cdexp known to lack left-out-no-time, a note on a job of these kinds that a time filter was given to."""
+    options = _job_options.get(job_id) or {}
+    if analysis not in LEFT_OUT_NO_TIME_KINDS or not any(options.get(k) for k in ("after", "before", "since", "until")):
+        return {}
+    try:
+        features = await _features()
+    except Exception:  # noqa: BLE001 - never the reason a call fails
+        return {}
+    return {"left_out_not_counted_note": LEFT_OUT_NOT_COUNTED_NOTE} if features and "left-out-no-time" not in features else {}
 
 
 # cdexp b5489f23 (feature phone-places) and 09d54204 (evtx-header-time), each in a note of the job's too: what the rows alone do not tell. By
