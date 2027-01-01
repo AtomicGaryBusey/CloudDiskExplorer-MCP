@@ -37,6 +37,11 @@ def test_the_help_says_that_an_older_windows_is_left_out(kind):
     assert kind in srv.PATH_KINDS  # so the advice can be followed
 
 
+def test_evtxs_help_says_what_a_time_filter_leaves_out():
+    more = srv.HELP_MORE["evtx"]
+    assert "after and before leave out every event whose time_created is null" in more and "ForwardedEvents" in more
+
+
 def test_the_help_of_the_others_names_their_gap():
     assert "nothing of a Windows installation" in srv.ANALYSIS_HELP["persistence"]
     assert "Windows.old" in srv.ANALYSIS_HELP["tasks"] and "service account" in srv.ANALYSIS_HELP["ps-history"]

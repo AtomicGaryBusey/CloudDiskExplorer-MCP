@@ -21012,7 +21012,10 @@ for _kind in ("shellbags", "explorer", "jumplists", "sticky-notes"):
 ONE_WINDOWS_HELP = "With no path one Windows folder is read: a Windows.old beside it is not, and nothing says so. Give its files as path."
 for _kind in ("prefetch", "srum", "search-index"):  # evtx's is in HELP_MORE: its help is at its limit
     _help_more(_kind, ONE_WINDOWS_HELP)
-HELP_MORE["evtx"] += " " + ONE_WINDOWS_HELP
+HELP_MORE["evtx"] += " " + ONE_WINDOWS_HELP + (
+    " after and before leave out every event whose time_created is null, with no count. An event that another computer forwarded (the "
+    "ForwardedEvents log) can be one: before you report that nothing was logged in a period, run that log again without them (path) and "
+    "read the rows where time_created does not exist.")
 _help_more("tasks", ("Where the volume has a Windows.old, a row can set one installation's registry against the other's task file. Read the file itself "
                      "before you report xml_changed, a task with no file or an old task's command. Old .job files are not read."))
 _help_more("ps-history", ("With no path it can leave out a history that is not in a user's profile (SYSTEM's, a service account's): find "
