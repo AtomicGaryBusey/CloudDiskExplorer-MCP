@@ -144,13 +144,21 @@ async def test_what_holds_no_pattern_is_sent_to_any_cdexp(sent, kind, options):
 
 
 def test_these_are_all_the_patterns_that_cdexp_matches_apart():
-    """A route of cdexp's that takes a request's pattern goes through its _regex_allowed: a new one belongs in the table."""
+    """A kind of cdexp's that takes a request's pattern goes through its _regex_allowed, or takes `regex`: a new one belongs in
+    the table. Read from cdexp's code: its page was rewritten on 2026-12-31, and this test, which looked for a sentence of it,
+    skipped itself."""
+    import ast
     from conftest import CDEXP_SRC
-    said = (CDEXP_SRC / "docs" / "reference" / "gui-api.md").read_text(encoding="utf-8")
-    if "is matched in a process of its own" not in said:
+    gui = CDEXP_SRC / "cdexp" / "gui"
+    if '"pattern-timeout"' not in (gui / "server.py").read_text(encoding="utf-8"):
         pytest.skip("this cdexp has no time limit for a pattern")
-    sentence = said.split(") is matched in a process of its own", 1)[0].rsplit("A caller's regular expression (", 1)[1]
-    kinds = {word for word in re.findall(r"`([a-z-]+)`", sentence)} - {"regex"}
+    source = (gui / "analysis.py").read_text(encoding="utf-8")
+    kinds = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.If) and (kind := re.fullmatch(r"kind == '([a-z0-9-]+)'", ast.unparse(node.test))):
+            body = "\n".join(ast.unparse(line) for line in node.body)
+            if "_regex_allowed(" in body or "'regex'" in body:
+                kinds.add(kind[1])
     assert kinds == set(srv.PATTERN_OPTIONS)
 
 
