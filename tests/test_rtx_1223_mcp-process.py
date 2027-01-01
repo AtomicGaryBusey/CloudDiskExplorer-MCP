@@ -112,6 +112,22 @@ def test_a_help_without_an_answer_does_not_leave_cdexp_without_its_stop_for_good
     assert _comes(tmp_path / "ended")
 
 
+def test_the_question_for_the_option_has_the_servers_own_settings(monkeypatch):
+    """The engineering review of 2027-01-01: `gui --help` ran without them, so cdexp read the user's own configuration folder."""
+    asked = []
+
+    def refused(command, **kwargs):
+        asked.append((command[1:], kwargs.get("env")))
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(process.subprocess, "Popen", refused)
+    own = {"CDEXP_CONFIG": "made-up"}
+    for server in (process.CdexpServer(executable="cdexp", env=own), process.CdexpServer(executable="cdexp", env=own, watch_parent=True)):
+        with pytest.raises(process.CdexpStartError, match="cannot run"):
+            server.connection()
+    assert asked[0] == (["gui", "--help"], own) and asked[1][0][:2] == ["gui", "--no-browser"] and asked[1][1] == own
+
+
 STARTS = (3.0, 15.0, 45.0)
 
 
@@ -242,7 +258,12 @@ async def test_a_job_number_is_never_asked_of_another_cdexp(own_cdexp, monkeypat
     number = await srv._job_in("1-1")
     _crash(own_cdexp)  # between a call's look at the ID and its request (or between two pages of rows)
     # Both names are one image: an index that was done before the kill would serve "two" from the cache, with no job.
-    shutil.rmtree(tmp_path / "cache", ignore_errors=True)
+    for _ in range(50):  # Windows can hold a file of a process that was just killed
+        shutil.rmtree(tmp_path / "cache", ignore_errors=True)
+        if not (tmp_path / "cache").exists():
+            break
+        time.sleep(0.1)
+    assert not (tmp_path / "cache").exists()
     other = await srv._with_job(await _index("two"))
     assert other["job"]["id"] == "2-1" and number == "1"
     with pytest.raises(CdexpApiError) as raised:

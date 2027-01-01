@@ -78,4 +78,4 @@ def test_the_largest_of_two_notes_is_taken():
     for counts in ((7, 0), (0, 7), (3, 7)):
         notes = [f"{n} file(s) not read, so not hashed and looked up in no set, as said" for n in counts]
         assert srv._hashset_not_hashed({"notes": notes}) == {"not_read": 7}
-    assert srv._hashset_not_hashed({"not_read": 0, "notes": [notes[0]]}) == {}  # cdexp's own field is the one believed
+    assert srv._hashset_not_hashed({"not_read": 0, "notes": ["3 file(s) not read, so not hashed and looked up in no set, as said"]}) == {}  # cdexp's own field is the one believed

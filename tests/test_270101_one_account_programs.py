@@ -59,7 +59,7 @@ NEW = {"programs_not_read": [], "programs_hives_not_read": [], "programs_account
 @pytest.mark.parametrize("section", [None, "programs"])
 @pytest.mark.parametrize("fields, said", [
     ({}, False), ({"programs_not_read": ["eve"]}, True), ({"programs_hives_not_read": ["/old/NTUSER.DAT"]}, True),
-    ({"programs_accounts_left_out": True}, True), ({"programs_accounts_left_out": "yes", "programs_not_read": None}, False)])
+    ({"programs_accounts_left_out": True}, True), ({"programs_accounts_left_out": "yes"}, False), ({"programs_not_read": None}, True)])
 async def test_a_list_that_is_not_whole_says_so(call, monkeypatch, section, fields, said):
     """cdexp's feature system-user-programs."""
     _found(monkeypatch, {"product_name": "Windows 7", "programs": [PROGRAM], **NEW, **fields})
@@ -173,3 +173,16 @@ async def test_a_real_cdexp_answers_as_read_here(call):
     if has:
         assert finding["programs_for_all_not_whole"] is False and finding["programs_hives_not_read"] == []
         assert all({"user", "hive", "profile"} <= set(p) for p in finding["programs"])
+
+
+@pytest.mark.parametrize("named", ["a.exe", 1, {"a": 1}, None, []])
+def test_a_list_that_is_none_gives_no_count_and_no_fault(named):
+    """The engineering review of 2027-01-01: a text gave its length as the count of programs, and a number a TypeError."""
+    summary = {"ran_not_installed": named, "programs_for_all_not_whole": True}
+    assert srv._summary_flags("launched", summary) == []
+
+
+def test_programs_not_read_that_is_null_is_not_known_and_not_none():
+    """The same review: null silenced the older cdexp's note and the one for a list that is not whole."""
+    out = srv._ran_not_installed("launched", {"ran_not_installed": ["a.exe"], "programs_not_read": None})
+    assert out == {"ran_not_installed_note": srv.RAN_NOT_INSTALLED_PART_NOTE}

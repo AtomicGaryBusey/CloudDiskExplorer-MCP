@@ -25,7 +25,7 @@ async def test_a_cdexp_that_does_not_list_them_is_said_to_be_one(call, monkeypat
 
 
 @pytest.mark.parametrize("section", [None, "programs", "store_packages"])
-@pytest.mark.parametrize("fields, said", [({"store_packages_not_read": ["eve"]}, True), ({"store_packages_accounts_left_out": True}, True),
+@pytest.mark.parametrize("fields, said", [({"store_packages_not_read": ["eve"]}, True), ({"store_packages_not_read": None}, True), ({"store_packages_accounts_left_out": True}, True),
                                           ({"store_packages_accounts_left_out": "yes"}, False), ({}, False)])
 async def test_a_list_that_is_not_whole_says_so(call, monkeypatch, section, fields, said):
     _found(monkeypatch, {**WIN10, **STORE, **fields})

@@ -16133,7 +16133,7 @@ def _store_packages(data: dict[str, Any], budget: int) -> None:
         if not isinstance(f, dict):
             continue
         if isinstance(f.get("store_packages"), list):
-            if f.get("store_packages_not_read") or f.get("store_packages_accounts_left_out") is True:
+            if f.get("store_packages_not_read") is None or f["store_packages_not_read"] or f.get("store_packages_accounts_left_out") is True:
                 _named_cut(f, "store_packages_not_read")
                 data["store_not_whole_note"] = STORE_NOT_WHOLE_NOTE
         elif isinstance(f.get("programs"), list) and re.fullmatch(r"[0-9]{4,6}", str(f.get("build"))) and int(f["build"]) >= WINDOWS_STORE_BUILD:
@@ -16159,7 +16159,7 @@ def _one_account_programs(data: dict[str, Any]) -> None:
             continue
         if "programs_not_read" not in f:
             data["programs_all_accounts_note"] = PROGRAMS_ALL_ACCOUNTS_NOTE
-        elif f["programs_not_read"] or f.get("programs_hives_not_read") or f.get("programs_accounts_left_out") is True:
+        elif f["programs_not_read"] is None or f["programs_not_read"] or f.get("programs_hives_not_read") or f.get("programs_accounts_left_out") is True:
             _named_cut(f, "programs_not_read", "programs_hives_not_read")
             data["programs_not_whole_note"] = PROGRAMS_NOT_WHOLE_NOTE
 
@@ -16174,7 +16174,7 @@ def _ran_not_installed(analysis: Any, summary: Any) -> dict[str, str]:
     if isinstance(named, list) and named:
         if "programs_not_read" not in summary:
             out["ran_not_installed_note"] = RAN_NOT_INSTALLED_NOTE
-        elif summary["programs_not_read"] or summary.get("programs_accounts_left_out") is True:
+        elif summary["programs_not_read"] is None or summary["programs_not_read"] or summary.get("programs_accounts_left_out") is True:
             out["ran_not_installed_note"] = RAN_NOT_INSTALLED_PART_NOTE
     return out
 
@@ -29781,7 +29781,7 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
     if gaps := _audit_gaps(analysis, summary):
         return [{"flag": "audit_log_gaps", **gaps["audit_log_gaps"]}]
     if said := _ran_not_installed(analysis, summary):  # counts only, never a program's name
-        unsure = {"ran_not_installed_note"} if "programs_for_all_note" in said and summary.get("ran_not_installed") else set()
+        unsure = {"ran_not_installed_note"} if "programs_for_all_note" in said and isinstance(summary.get("ran_not_installed"), list) and summary["ran_not_installed"] else set()
         return [{"flag": flag, "count": len(summary[key])} for flag, key in RAN_FLAGS.items() if f"{key}_note" in {*said, *unsure}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
         return [{"flag": "known_bad", "count": summary["known_bad"]}]
