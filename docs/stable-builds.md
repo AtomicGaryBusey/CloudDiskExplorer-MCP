@@ -94,13 +94,13 @@ New since 20261231b:
 - **Kind `linuxaudit`:** the events of the Linux audit log: sign-ins, commands, account changes and refusals. A `logins` job on a volume with such a log points at it, and cdexp_flagged says where the log is not whole.
 - **Registry hives:** older changes in a hive's logs no longer put old contents back. A reading says where the logs hold newer changes than it shows, or older ones, and `without_logs` reads the hive alone.
 - **No file is called free of known-bad marks where cdexp could not read its marks.** The marks outlast a restart of cdexp.
-- **Connections to cdexp are kept,** each for one cdexp address only.
+- **Connections to cdexp are kept,** each for one cdexp address only. On Windows ARM64 a whole test run had at most 1,584 ports in TIME_WAIT (sampled once a minute, 28 samples), 3,941 with 20261231b and 14,952 before that.
 
 | Machine | Tier | MCP suite | Time |
 | --- | --- | --- | --- |
 | macOS | 1 | 13,101 passed, 0 failed, 90 skipped (four parts at once) | 8:27, the longest part |
 | Windows 11 x64 | 1 | 13,063 passed, 0 failed, 128 skipped (an Azure machine, build 26200.10251, standard user) | 28:21 |
-| Windows 11 ARM64 (RTX) | 2 | not run yet | |
+| Windows 11 ARM64 (RTX) | 2 | 13,092 passed, 0 failed, 99 skipped | 27:39 |
 | Linux ARM64 (ZGX) | 2 | 13,092 passed, 0 failed, 99 skipped | 21:54 |
 | Linux x64 (a cloud machine, from ZGX) | | 13,091 passed, 0 failed, 100 skipped, with cdexp dd536e8e; not run with a45bdc3a | 29:26 |
 
@@ -117,7 +117,7 @@ Known in it:
 
 Rollback: 20261231b, which writes a secret disk's link to files.
 
-Deployed: this Mac, 2027-01-01 04:59 (cdexp_server_info: both commits, the tag, not dirty). Linux ARM64 (ZGX), 2027-01-01 about 05:01 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64: not yet.
+Deployed: this Mac, 2027-01-01 04:59 (cdexp_server_info: both commits, the tag, not dirty). Linux ARM64 (ZGX), 2027-01-01 about 05:01 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64 (RTX), 2027-01-01 06:32 PST: tags verified, the index and a file hash as before, cdexp doctor 21 ok.
 
 ### mcp-stable-20261231b: 6a7b484 (named 2026-12-31, 20:57 PST, tag object 2b456561aae04293bfa125aa9416069649e3f88c)
 
