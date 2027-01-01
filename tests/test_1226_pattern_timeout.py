@@ -122,7 +122,7 @@ def sent(monkeypatch):
 
 
 @pytest.mark.parametrize("kind, option, value", [
-    ("grep", "regex", ["a.b"]), *((kind, "grep", "a.b") for kind in ("text-logs", "systemd-journal", "search-index", "unified-log"))])
+    ("grep", "regex", ["a.b"]), *((kind, "grep", "a.b") for kind in ("text-logs", "systemd-journal", "search-index", "unified-log", "linuxaudit"))])
 async def test_a_pattern_is_sent_only_to_a_cdexp_that_can_stop_it(sent, kind, option, value):
     posts, features = sent
     await srv.cdexp_run_analysis("pc", kind, volume="2", options={option: value})

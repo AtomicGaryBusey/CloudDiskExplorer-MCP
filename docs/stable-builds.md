@@ -84,6 +84,38 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20261231b: 6a7b484 (named 2026-12-31, 20:57 PST, tag object 2b456561aae04293bfa125aa9416069649e3f88c)
+
+cdexp: `stable-20261231b` (0e294f17, tag object 72c85239260524eed9d425d4aa1d831671734fa2).
+
+New since 20261231:
+
+- **`mail` gives every text part of a message** (cdexp's correction of a fault in 20261231, 20261230e and release 0.1.0 with cdexp 0.1.1), and it reads Maildir, .eml, .emlx and Eudora's mailboxes. Results that hold such files point at it, and rows whose text was not in the call are counted.
+- **`cdexp_registry` includes a running Windows 11's newest changes** where the hive's logs are shown to be newer than the hive, and says so.
+- **`cdexp_carve` says first what it takes:** it refuses before a folder is made where the carve could not run, gives the size of the copy that comes first, and wants a confirmation for a copy over 4 GiB of a disk that is not known to be local.
+- **Far fewer connections to cdexp:** what it offers is asked once in a process. On Windows ARM64 a whole test run had at most 3,941 ports in TIME_WAIT (sampled once a minute), 14,952 before. Connections are kept as well once cdexp offers it; the cdexp of this pair does not.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 13,016 passed, 0 failed, 91 skipped (four parts at once) | 7:23, the longest part |
+| Windows 11 x64 | 1 | 12,978 passed, 0 failed, 129 skipped | 29:07 |
+| Windows 11 ARM64 (RTX) | 2 | 13,007 passed, 0 failed, 100 skipped | 29:04 |
+| Linux ARM64 (ZGX) | 2 | 13,006 passed, 0 failed, 101 skipped | 21:37 |
+| Linux x64 (a cloud machine, from ZGX) | | 13,006 passed, 0 failed, 101 skipped | 28:47 |
+
+cdexp's own whole runs of 0e294f17: passed on macOS, Linux ARM64, Windows 11 ARM64 and Windows 11 x64. Not run on Linux x64.
+
+Known in it:
+
+- cdexp's own known faults are in its record. Among those that can change what an examiner sees: registry log entries older than the hive, but following its sequence number, are applied and put older contents back; and its server forgets at a restart which files matched a known-bad set.
+- One of each machine's skips should have run: a test that reads cdexp's API page for the kinds that take a pattern skipped itself when that page was rewritten. Corrected after this build; the lists agree.
+- Carving's check was run on a local image only, not on a cloud disk.
+- Secrets need macOS: the approval prompts for Windows and Linux, and KeePass, are not in it.
+
+Rollback: 20261231, whose `mail` gives only the first text part of a message.
+
+Deployed 2026-12-31: this Mac, Windows 11 x64, Windows 11 ARM64 (RTX), Linux ARM64 (ZGX).
+
 ### mcp-stable-20261231: c228839 (named 2026-12-31, 15:12 PST, tag object 68a78ab94cdf4e2a0e1b5f7cc4e2e5db342fa863)
 
 cdexp: `stable-20261231` (5c343d33, tag object 8dce95bd9a51bf45643411f2c8c21409c753ebf9).

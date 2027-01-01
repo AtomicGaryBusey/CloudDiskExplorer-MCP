@@ -35,7 +35,7 @@ OFFERED_SINCE["browser-history", "search_urls"] = "322ec93b"
 CLOCK_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
 OFFERED_SINCE |= {(kind, "clock_corrected"): "f4384b0b" for kind in CLOCK_KINDS} | {("diff", "hash_estimate"): "164023eb", ("diff", "fetch_limit"): "35d3314b", ("diff", "hash_changed"): "c8d81e8a", ("srum", "clock_corrected"): "ffa1f4b8"}
 # Whole kinds only a cdexp with this commit has.
-NEWER_KIND = {"mft-search": "d47f30c2", "containers": "5c343d33"}
+NEWER_KIND = {"mft-search": "d47f30c2", "containers": "5c343d33", "linuxaudit": "01f5b480"}
 # Names and features a kind's help gives that only a cdexp with this commit has.
 NEWER_NAMES = {
     ("fat-orphans", "unplaced_geometries"): "7bd57f33", ("fat-orphans", "data_start"): "7bd57f33",
@@ -202,7 +202,7 @@ def _options(kind: str) -> set[str]:
 def _columns(kind: str) -> set[str]:
     _skip_if_newer(NEWER_KIND.get(kind))
     record = json.loads((CDEXP_SRC / "tests" / "columns.json").read_text(encoding="utf-8"))
-    own = {"zipscan": ["zipscan.COLUMNS"], "crypto-inventory": ["cryptoinv.COLUMNS"],
+    own = {"zipscan": ["zipscan.COLUMNS"], "crypto-inventory": ["cryptoinv.COLUMNS"], "linuxaudit": ["linuxaudit.COLUMNS", "linuxaudit.RECORD_COLUMNS"],
            "check-volume": ["ops.FINDING_COLUMNS"], "check-times": ["ops.FINDING_COLUMNS"],
            "check-archive": ["ops.ARCHIVE_COLUMNS"]}
     if kind == "check-disk":  # no table: its rows' keys are written in the function that makes them
@@ -228,7 +228,8 @@ def test_every_kind_is_cdexps_and_every_kind_of_cdexps_is_offered():
 def _readable(kind: str, theirs: set[str]) -> set[str]:
     """What cdexp reads for a kind, under this server's names, without what is never offered."""
     keep = {"no_hash"} if kind.startswith("xfs-") else set()
-    return {o if o in keep else RENAMED.get(o, o) for o in theirs - NOT_OFFERED} | EXTRA.get(kind, set())
+    own = {"kinds": "kind"} if kind == "linuxaudit" else {}  # its request says kind, its default kinds (cdexp 01f5b480)
+    return {o if o in keep else own.get(o, RENAMED.get(o, o)) for o in theirs - NOT_OFFERED} | EXTRA.get(kind, set())
 
 
 def test_options_match_cdexps_both_ways():

@@ -5,6 +5,10 @@ An MCP server that lets AI agents browse disks and run forensic analyses with
 API (`docs/reference/gui-api.md` in the cdexp repository). Disks stay open and their indexes stay
 loaded between calls.
 
+**Documentation:** [the guide to this server](https://docs.clouddiskexplorer.app/mcp/) is on
+[docs.clouddiskexplorer.app](https://docs.clouddiskexplorer.app), with the guides to Cloud Disk Explorer.
+[api.clouddiskexplorer.app](https://api.clouddiskexplorer.app) describes the HTTP API that this server uses.
+
 It reads evidence and never changes it. A few tools write or change state, each gated:
 
 | Tool | What it writes or changes | Gate |
@@ -273,7 +277,8 @@ SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration
      file that `clouddiskexplorer-mcp polkit-policy`, run as the server's account, prints. An account with no password,
      and a server started over SSH, are refused.
    - If nobody answers within two minutes, that counts as a Deny. On Windows the prompt stays on the screen: cancel it.
-     Until then, no new one is shown.
+     Until then, no new one is shown. On Linux, a prompt can be there when a locked screen is unlocked, from a request that
+     has ended: cancel it too.
    - After a Deny, no new dialog appears for 30 seconds, so prompts cannot be repeated to wear a person down.
    - The model cannot see or answer the prompt, and no MCP client setting or hook can answer it either. It guards against
      the agent, not against a hostile program of the same account, which could show a false prompt or run `op-agents` itself.
@@ -625,6 +630,13 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `mail` gives every text part of a message (an older one gives only the first of an mbox, `.dbx`, `.eml` or Maildir message, and does not say so) | `603e0333` |
 | `mail` reads Eudora's mailboxes | `94825e7d` (feature `mail-eudora`) |
 | `cdexp_registry` includes a running Windows 11's newest changes, where the hive's logs are shown to be newer than the hive | `01d3f49e` (feature `registry-newer-logs`) |
+| `without_logs` of `cdexp_registry`: the hive file alone | `d7a36bb2` (feature `registry-without-logs`; refused without it) |
+| `cdexp_registry` leaves out log entries that are older than the hive, and says so (an older one applies them, which can put older contents back) | `fddea847` |
+| kind `linuxaudit` (the events of the Linux audit log: sign-ins, commands, account changes, refusals, and numbers missing from the log; a Linux triage line) | `01f5b480` (feature `linuxaudit`) |
+| `lnk`, `jumplists`: the arguments, folder and icon that Windows uses, where a shortcut hides them behind an overlong text | `2f374992` (feature `lnk-as-windows`) |
+| `cdexp_registry` says where newer changes are in a hive's logs and not in the reading, and `out_of_sequence` shows them | `b849e09a` (an older one says only that entries were not applied) |
+| Connections to cdexp are kept and used again | `a1bc5abb` (feature `keep-alive`; an older one gets a new connection for each request) |
+| Matches with a known-bad set stay after cdexp stops, and are made by `cdexp hashset` too | `5661af9f` (feature `known-bad-kept`), `dbe82f7d` |
 | `cdexp_carve` refuses before it makes a folder where the carve could not run, gives `copied_first_bytes`, and asks for `confirm_cost` where over 4 GiB of a disk that is not local is copied first | `b3608435` (feature `carve-plan`) |
 | Files of EROFS images made with dedupe; a note where the whole index of a compressed file is zeros, whose bytes and hash are not the file's | `070655e3`, `ed132f08` (no feature; an older one refuses the first, and gives the second with no note) |
 

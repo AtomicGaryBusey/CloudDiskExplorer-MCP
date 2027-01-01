@@ -210,7 +210,7 @@ def test_each_job_with_a_pattern_refuses_it_and_says_what_to_write(kind, options
     assert "join them into one" in str(said.value) and "a*a*b" not in str(said.value) and str(said.value).startswith(f"{kind} ")
 
 
-@pytest.mark.parametrize("kind", ["unified-log", "systemd-journal", "text-logs", "search-index"])
+@pytest.mark.parametrize("kind", ["unified-log", "systemd-journal", "text-logs", "search-index", "linuxaudit"])
 @pytest.mark.parametrize("pattern, words", [("(a+)+$", "nested repetition"), ("(a)\\1", "back-reference"), ("(", "not a regular expression"), ("ssh.*accepted", "")])
 def test_every_job_with_one_pattern_is_checked_alike(kind, pattern, words):
     if not words:

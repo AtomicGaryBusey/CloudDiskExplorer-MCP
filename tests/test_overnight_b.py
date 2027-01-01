@@ -25,6 +25,14 @@ def test_the_refusal_says_what_it_means():
     assert srv.KNOWN_BAD_NOTE not in other
 
 
+@pytest.mark.parametrize("extra, unread", [({"marks_unread": True}, True), ({"marks_unread": False, "sets": "s"}, False),
+                                           ({"marks_unread": 1}, False), ({"sets": "s"}, False), ({}, False)])
+def test_marks_that_could_not_be_read_are_no_match(extra, unread):
+    text = srv._describe(srv.CdexpApiError(409, "known_bad", "confirm to download it", extra))
+    assert text.endswith(srv.MARKS_UNREAD_NOTE if unread else srv.KNOWN_BAD_NOTE)
+    assert "matched this file" not in srv.MARKS_UNREAD_NOTE and "does not confirm" in srv.MARKS_UNREAD_NOTE
+
+
 async def test_read_file_passes_the_note_on(call, monkeypatch):
     async def feats():
         return ["known-bad-confirm"]

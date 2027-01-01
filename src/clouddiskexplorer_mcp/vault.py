@@ -284,7 +284,7 @@ def _ask_polkit(details: dict[str, str]) -> bool:
         done = subprocess.run([*ask, "--allow-user-interaction"], capture_output=True, text=True, timeout=APPROVAL_SECONDS,
                               env=POLKIT_ENV)
     except subprocess.TimeoutExpired:
-        return False  # pkcheck is ended, and polkit closes its prompt
+        return False  # pkcheck is ended, and polkit closes its prompt (seen on GNOME; on a locked screen, only after it is unlocked)
     except (OSError, IndexError):
         raise SecretError("polkit's prompt could not be started") from None
     if done.returncode == 2:

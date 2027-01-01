@@ -72,6 +72,8 @@ The dialog protects you from the agent. It does not protect you from a harmful p
 
 If you do not approve in two minutes, the server does not use the secret. On Windows, the prompt then stays on the screen. Click **Cancel** to close it. Until you close it, the server does not show a new one. After you refuse, the server does not show a new dialog for 30 seconds.
 
+On Linux, if the screen was locked, you can find a prompt when you unlock it. It can be from a request that stopped while the screen was locked. Click **Cancel**. The agent can then make a new request.
+
 `cdexp` keeps the secret only in memory. When `cdexp` stops, you must approve the use again.
 
 If a reference does not have the first part that you set, the server does not accept it. It does not show a dialog.
