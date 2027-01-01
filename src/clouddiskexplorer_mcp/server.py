@@ -21006,7 +21006,8 @@ _help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
     "said. A time the browser took from elsewhere (a synced visit) is corrected too: read it against the profile's "
     "sync state."))
 # 2027-01-01, from cdexp's audit of what it reads on Windows: what these kinds leave out with no word, so that no row is not read as an absence.
-_help_more("persistence", "It reads nothing of a Windows installation: 0 rows there is no absence (kind tasks, and cdexp_registry on the Run keys and services, do).")
+_help_more("persistence", ("It reads nothing of a Windows installation, nor of a system in a folder (a collection's zip, a backup): 0 rows there is no absence. For "
+                            "Windows use kind tasks, and cdexp_registry on the Run keys and services."))
 for _kind in ("shellbags", "explorer", "jumplists", "sticky-notes"):
     _help_more(_kind, "With no path the profiles of a Windows.old folder are not read, and nothing says so: give its files as path.")
 ONE_WINDOWS_HELP = "With no path one Windows folder is read: a Windows.old beside it is not, and nothing says so. Give its files as path."
@@ -28551,8 +28552,8 @@ async def _paths_missing(job: dict[str, Any], links_only: bool = False) -> dict[
 NO_ROWS_READ = ("left out", "empty")  # nothing failed to be read, though it gave no row
 NO_ROWS_PLAIN = ("not found", "empty")
 NO_ROWS_NOTES = {
-    "not read": ("no_rows: what this analysis reads is there, and it could not be read, or only in part: 0 rows is no "
-                 "absence here, so do not report it as nothing found. The summary's notes (cdexp_job_results) say what "
+    "not read": ("no_rows: this analysis did not read what was to be looked at here, or only part of it: 0 rows is no "
+                 "absence, so do not report it as nothing found. The summary's notes (cdexp_job_results) say what "
                  "was not read"),
     # norows.Looked: passed (records read) or aside (not read); a grep's files over its size limit were not searched
     "left out": ("no_rows: there is something here that this job left out, as outside what its options asked for or over "
@@ -28581,8 +28582,9 @@ def _no_rows(summary: Any, total: Any) -> dict[str, Any]:
 
 # 2027-01-01, told by cdexp's session: kind persistence on a Windows volume answered that none was found, and it reads nothing of Windows. A cdexp
 # that says "not read" has no_rows' own note.
-PERSISTENCE_READS_NOTE = ("persistence_reads_note: kind persistence reads what starts by itself on macOS and Linux only. If this volume holds a Windows "
-                          "installation, its 0 rows say nothing of what starts there: never report that none was found. For Windows use kind tasks "
+PERSISTENCE_READS_NOTE = ("persistence_reads_note: kind persistence reads what starts by itself on macOS and Linux only, and only of a system at the "
+                          "volume's root, not of one in a folder (a collection's zip, a copy or a backup: read its files themselves). If this volume "
+                          "holds a Windows installation, its 0 rows say nothing of what starts there: never report that none was found. For Windows use kind tasks "
                           "(scheduled tasks), and cdexp_registry on the Run and RunOnce keys of the SOFTWARE hive and of each account's NTUSER.DAT "
                           "and on the SYSTEM hive's services")
 
