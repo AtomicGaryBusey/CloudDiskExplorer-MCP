@@ -100,8 +100,10 @@ saved disk, for `cdexp_open_inner`.
 | `CDEXP_MCP_EXPORT_ROOT` | An existing folder, by absolute path, that `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_export_find` and `cdexp_carve` may write into. Unset (the default): export is off |
 | `CDEXP_MCP_STATE_DIR` | A folder, by absolute path, for the record of the job numbers given out (`job-numbers.sqlite`), so that no two servers give one job ID. Default: `.clouddiskexplorer-mcp` in the home folder. A folder that is not there is made, but not the ones above it. As with the export root, no other account may be able to change it. cdexp is not started where it cannot be written, or where it is damaged: it is never begun again by itself, as the numbers given out would not be known. Then name a new folder here for all servers. Do not delete the record, and give all servers the same folder |
 | `CDEXP_MCP_CARVE` | `1` turns on `cdexp_carve` (PhotoRec under the export root). Unset or anything else (the default): carving is refused |
-| `CDEXP_MCP_SECRET_PREFIX` | The start every usable 1Password reference must have, for example `op://VAULT/cdexp-`. Unset (the default): secrets are off |
+| `CDEXP_MCP_SECRET_PREFIX` | The start every usable reference must have, for example `op://VAULT/cdexp-` (1Password) or `keepass://cdexp-` (KeePass). Unset (the default): secrets are off |
 | `CDEXP_MCP_OP` | Path of `op-agents` (default `~/.local/bin/op-agents`) |
+| `CDEXP_MCP_KEEPASS_DB`, `CDEXP_MCP_KEEPASS_KEY` | Full paths of a KeePass database kept for these secrets alone, and of the key file that opens it without a password (readable by you only) |
+| `CDEXP_MCP_KEEPASS_CLI` | Full path of KeePassXC's `keepassxc-cli`. Default: its usual places on macOS and Linux; needed on Windows |
 | `CDEXP_MCP_CASE_WRITE` | `1`: agents may write notes and bookmarks into the open case's examination record (`cdexp_case_note`, `cdexp_bookmark`), each marked as an agent's. Unset (the default): they may only read them (`cdexp_case_notes`) |
 | `CDEXP_MCP_HIDE_SOURCES` | `1`: blind examinations. Each disk's source description (a URL that can name a public case), the names of an image's own files (a split set's parts, a VMDK's extents, a VHD Set's current file), an image's acquirer labels (case and evidence numbers, examiner, notes, the acquisition command) and parent image names are replaced by placeholders in every result and error. Hardware fields and stored hashes stay |
 
@@ -278,6 +280,10 @@ SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration
    removes it again from anything cdexp answers.
 5. cdexp holds the secret in memory only. The disk is transient (`cdexp_close_inner` closes it), an unlock is not
    saved, and after cdexp restarts both need a new approval.
+
+A KeePass database can take 1Password's place: the reference is then `keepass://[GROUP/]ENTRY/FIELD`, and KeePassXC's
+`keepassxc-cli` reads it. Keep a database for these secrets alone: its key file opens it, so a program that can read both
+files has every secret in them. `store-secret` stores in 1Password only; add a KeePass entry in KeePassXC itself.
 
 References outside `CDEXP_MCP_SECRET_PREFIX` are refused before any dialog, so an agent cannot reach other
 secrets in the vault. Someone must be signed in at the computer's own screen.

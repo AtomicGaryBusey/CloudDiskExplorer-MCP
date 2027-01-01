@@ -17836,14 +17836,14 @@ UNLOCK_FIELDS = {"recovery_password": "recovery_password", "passphrase": "passph
                  "image_keyfile": "keyfile_base64"}
 IMAGE_METHODS = ("image_password", "image_keyfile")  # the whole image: POST disks/{disk}/unlock-image
 SecretRef = Annotated[str, Field(max_length=300, description=(
-    "The secret's 1Password reference, for example op://VAULT/cdexp-disk1/password; only references starting "
+    "The secret's reference, op://VAULT/cdexp-disk1/password (1Password) or keepass://cdexp-disk1/password; only ones starting "
     "with the prefix a person configured are accepted. Never the secret itself"))]
 UNLOCK_PASSWORDS_FEATURE = "unlock-passwords"
 UNLOCK_PASSWORDS_MAX = 16  # cdexp's limit
 SecretRefs = Annotated[list[Annotated[str, Field(max_length=300)]] | None, Field(
     min_length=1, max_length=UNLOCK_PASSWORDS_MAX, description=(
         "Instead of secret_ref, for an archive (password) or an encrypted APFS volume (passphrase): up to 16 "
-        "1Password references, tried in order (cdexp 30413110+, unlock-passwords). One dialog asks for them all"))]
+        "references, tried in order (cdexp 30413110+, unlock-passwords). One dialog asks for them all"))]
 Purpose = Annotated[str, Field(min_length=3, max_length=600, description=(
     "Why, in a sentence: shown to the person who approves it"))]
 

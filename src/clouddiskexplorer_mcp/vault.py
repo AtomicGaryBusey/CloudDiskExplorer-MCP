@@ -1,4 +1,4 @@
-"""Secrets from 1Password, each use approved by a person: in a dialog on macOS, with Windows Hello, or with polkit on Linux.
+"""Secrets from 1Password (or a KeePass database: keepass.py), each use approved by a person: in a dialog on macOS, with Windows Hello, or with polkit on Linux.
 
 An agent names a secret only by its 1Password reference (op://VAULT/cdexp-disk1/password). The value never
 reaches the agent: this server reads it with `op-agents read`, hands it to cdexp in a request body (never on a
@@ -29,6 +29,8 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import quote, unquote
 
+from . import keepass
+
 PREFIX_ENV = "CDEXP_MCP_SECRET_PREFIX"
 OP_ENV = "CDEXP_MCP_OP"
 OP_DEFAULT = "~/.local/bin/op-agents"
@@ -51,17 +53,24 @@ def prefix() -> str:
     if not value:
         raise SecretError(f"secrets are off: a person turns them on by setting {PREFIX_ENV} (for example "
                           "op://VAULT/cdexp-) in this MCP server's configuration")
+    if value.startswith(keepass.START):
+        if not keepass.PREFIX.fullmatch(value):
+            raise SecretError(f"{PREFIX_ENV} must be the start of a KeePass reference, such as keepass://cdexp-")
+        return value
     if not re.fullmatch(r"op://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]*", value):
-        raise SecretError(f"{PREFIX_ENV} must be the start of a 1Password reference, such as op://VAULT/cdexp-")
+        raise SecretError(f"{PREFIX_ENV} must be the start of a 1Password or KeePass reference, such as op://VAULT/cdexp- or "
+                          "keepass://cdexp-")
     return value
 
 
 def check_ref(ref: str) -> str:
     ref = ref.strip()
-    if not _REF.fullmatch(ref):
-        raise SecretError("not a 1Password reference of the form op://VAULT/ITEM/FIELD (letters, digits, _ . - only)")
+    if not _REF.fullmatch(ref) and not keepass.REF.fullmatch(ref):
+        raise SecretError("not a 1Password reference of the form op://VAULT/ITEM/FIELD, nor a KeePass one of the form "
+                          "keepass://ENTRY/FIELD (letters, digits, _ . - only)")
     start = prefix()
-    if not ref.startswith(start):
+    # A KeePass entry may lie in groups, so its own part must have the start: keepass://cases/cdexp-a is a field of "cases".
+    if not (ref.rpartition("/")[0] if ref.startswith(keepass.START) else ref).startswith(start):
         raise SecretError(f"only references starting with {start} may be used")
     return ref
 
@@ -89,12 +98,20 @@ def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
         raise SecretError("a secret was just denied: wait half a minute before asking again")
     # Owner decision 2026-12-03 (unlock-passwords): several references, each already checked (check_ref), in one dialog.
     refs = [ref] if isinstance(ref, str) else list(ref)
-    named = ("the 1Password secret" if len(refs) == 1 else f"these {len(refs)} 1Password secrets, tried in order")
+    try:  # what the reading needs is looked at before the person is asked
+        for one in refs:
+            if one.startswith(keepass.START):
+                keepass.command(one)
+            elif _ask_platform == "win32":
+                _op()
+    except keepass.KeePassError as exc:
+        raise SecretError(str(exc)) from None
+    keeper = "KeePass" if refs[0].startswith(keepass.START) else "1Password"  # one prefix, so one keeper
+    named = (f"the {keeper} secret" if len(refs) == 1 else f"these {len(refs)} {keeper} secrets, tried in order")
     message = (f"An AI agent asks to {_shown(operation, 300)}, using {named}\n\n" + "\n".join(refs) + "\n\n"
                f"Its stated purpose (its own words, not verified):\n{_shown(purpose)}\n\n"
                "Approve only if you expected this. The agent never sees the secret.")
     if _ask_platform == "win32":
-        _op()  # refused before the person is asked, where it is not set
         approved = _ask_hello(message)
     elif _ask_platform == "darwin":
         approved = _ask_mac(message)
@@ -149,8 +166,8 @@ POLKIT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <action id="{action}">
-    <description>Let an AI agent use a 1Password secret through Cloud Disk Explorer MCP</description>
-    <message>An AI agent asks to $(operation), using the 1Password secret $(secret). Its stated purpose (its own words, not verified): $(purpose). Give your password only if you expected this.</message>
+    <description>Let an AI agent use a secret through Cloud Disk Explorer MCP</description>
+    <message>An AI agent asks to $(operation), using the secret $(secret). Its stated purpose (its own words, not verified): $(purpose). Give your password only if you expected this.</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
@@ -229,7 +246,12 @@ def _op() -> str:
 
 
 def read(ref: str) -> bytes:
-    """The secret's value, read by op-agents. Its stderr is not passed on: only that the read failed."""
+    """The secret's value, read by op-agents (or keepassxc-cli). Its stderr is not passed on: only that the read failed."""
+    if ref.startswith(keepass.START):
+        try:
+            return keepass.read(ref)
+        except keepass.KeePassError as exc:
+            raise SecretError(str(exc)) from None
     try:
         done = subprocess.run([_op(), "read", "--no-newline", ref], capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:

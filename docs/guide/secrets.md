@@ -30,7 +30,20 @@ On Linux, an administrator must also install a file:
 
 If the account has no password, the server does not use secrets.
 
-## Store a secret
+### KeePass instead of 1Password
+
+You can keep the secrets in a KeePass database. Install KeePassXC, an open source password manager, and do these steps:
+
+1. In KeePassXC, make a new database. Put only secrets for this function in it.
+2. Give the database a key file and no password.
+3. Make sure that only your account can read the key file. A program that can read the database and the key file can read all the secrets.
+4. Add an entry for each secret. For example, `cdexp-disk1`.
+5. Set `CDEXP_MCP_KEEPASS_DB` and `CDEXP_MCP_KEEPASS_KEY`. Refer to [Settings](settings.md).
+6. Set `CDEXP_MCP_SECRET_PREFIX` to the first part of the references. For example, `keepass://cdexp-`.
+
+The reference of the password in that entry is `keepass://cdexp-disk1/password`.
+
+## Store a secret in 1Password
 
 1. Open a terminal in the folder of the server.
 2. Run this command:
