@@ -104,11 +104,14 @@ class _Windows:
         create = self.user32.CreateWindowExW
         create.restype = w.HWND
         create.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[c.c_int] * 4, w.HWND, pointer, pointer, pointer]
-        # Topmost; a title bar, visible. SS_NOPREFIX (0x80): "&" is shown as it is.
-        window = create(8, "Static", "Cloud Disk Explorer MCP: use a secret?", 0x10C80080, 200, 120, 720, 320, None, None, None, None)
+        # Topmost; a title bar, visible. In it the whole text, as Microsoft's pages do not say how much of it Windows Hello shows
+        # (a child, visible, SS_NOPREFIX: "&" is shown as it is).
+        window = create(8, "Static", "Cloud Disk Explorer MCP: use a secret?", 0x10C80000, 20, 20, 860, 620, None, None, None, None)
         if not window:
             return "failed"
         try:
+            if not create(0, "Static", message, 0x50000080, 12, 12, 816, 560, window, None, None, None):
+                return "failed"
             self.user32.SetForegroundWindow.argtypes = self.user32.DestroyWindow.argtypes = [w.HWND]
             self.user32.SetForegroundWindow(window)
             operation = pointer()
