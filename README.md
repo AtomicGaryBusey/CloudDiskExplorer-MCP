@@ -46,7 +46,7 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its release
   [0.1.2](https://github.com/AtomicGaryBusey/CloudDiskExplorer/releases/tag/v0.1.2) or later, which has every commit that the table below
-  named when it came out. 0.1.1 works too, and this server's release 0.1.0 was tested with it, but some of its answers are wrong or silent
+  named when it came out; this server's release 0.1.1 was tested with it. 0.1.1 works too, and this server's release 0.1.0 was tested with it, but some of its answers are wrong or silent
   ([docs/stable-builds.md](docs/stable-builds.md) names them); cdexp 0.1.0 is too old. A feature added here since can need cdexp's main: the "cdexp versions" table below says which feature needs which
   commit. Set `CDEXP_MCP_CDEXP` to its path (`.venv/bin/cdexp` in its checkout, `.venv\Scripts\cdexp.exe` on
   Windows), or put it on `PATH`.
