@@ -5,6 +5,10 @@ An MCP server that lets AI agents browse disks and run forensic analyses with
 API (`docs/reference/gui-api.md` in the cdexp repository). Disks stay open and their indexes stay
 loaded between calls.
 
+**Documentation:** [the guide to this server](https://docs.clouddiskexplorer.app/mcp/) is on
+[docs.clouddiskexplorer.app](https://docs.clouddiskexplorer.app), with the guides to Cloud Disk Explorer.
+[api.clouddiskexplorer.app](https://api.clouddiskexplorer.app) describes the HTTP API that this server uses.
+
 It reads evidence and never changes it. A few tools write or change state, each gated:
 
 | Tool | What it writes or changes | Gate |
