@@ -101,6 +101,7 @@ New since 20261231:
 | Windows 11 x64 | 1 | 12,978 passed, 0 failed, 129 skipped | 29:07 |
 | Windows 11 ARM64 (RTX) | 2 | 13,007 passed, 0 failed, 100 skipped | 29:04 |
 | Linux ARM64 (ZGX) | 2 | 13,006 passed, 0 failed, 101 skipped | 21:37 |
+| Linux x64 (a cloud machine, from ZGX) | | 13,006 passed, 0 failed, 101 skipped | 28:47 |
 
 cdexp's own whole runs of 0e294f17: passed on macOS, Linux ARM64, Windows 11 ARM64 and Windows 11 x64. Not run on Linux x64.
 
@@ -113,7 +114,7 @@ Known in it:
 
 Rollback: 20261231, whose `mail` gives only the first text part of a message.
 
-Deployed: this Mac, 2026-12-31.
+Deployed 2026-12-31: this Mac, Windows 11 x64, Windows 11 ARM64 (RTX), Linux ARM64 (ZGX).
 
 ### mcp-stable-20261231: c228839 (named 2026-12-31, 15:12 PST, tag object 68a78ab94cdf4e2a0e1b5f7cc4e2e5db342fa863)
 
