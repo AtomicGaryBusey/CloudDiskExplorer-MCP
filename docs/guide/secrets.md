@@ -70,7 +70,7 @@ If the secret is a key file, add `--file` and the name of the file to the comman
 
 The dialog protects you from the agent. It does not protect you from a harmful program that runs with your account. Such a program can show a false dialog, and it can possibly read the secrets itself.
 
-If you do not approve in two minutes, the server does not use the secret. After you refuse, the server does not show a new dialog for 30 seconds.
+If you do not approve in two minutes, the server does not use the secret. On Windows, the prompt then stays on the screen. Click **Cancel** to close it. Until you close it, the server does not show a new one. After you refuse, the server does not show a new dialog for 30 seconds.
 
 `cdexp` keeps the secret only in memory. When `cdexp` stops, you must approve the use again.
 

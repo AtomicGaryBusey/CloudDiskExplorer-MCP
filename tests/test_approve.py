@@ -19,6 +19,7 @@ REF = "op://Vault/cdexp-disk1/password"
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch, tmp_path):
     monkeypatch.setattr(vault, "_denied_at", None)
+    monkeypatch.setattr(vault, "_leftover", None)
     monkeypatch.setenv(vault.OP_ENV, str(tmp_path / "op"))
 
 
@@ -35,6 +36,11 @@ def _on(monkeypatch, system: str, answers) -> list:
         return subprocess.CompletedProcess(argv, said[0], stdout=out, stderr=out[:0])
     monkeypatch.setattr(vault, "_ask_platform", system)
     monkeypatch.setattr(vault.subprocess, "run", run)
+
+    def hellos(sent, seconds):
+        done = run(vault.HELLO, input=sent, timeout=seconds)
+        return done.returncode, done.stdout
+    monkeypatch.setattr(vault, "_hello_process", hellos)
     return ran
 
 
@@ -106,13 +112,14 @@ class _Fake:
     (_Fake(), [], b'{"message": "m", "seconds": 5}', "Verified", 0, [("m", 5.0)]),
     (_Fake(says="Canceled"), [], b'{"message": "m", "seconds": 5}', "Canceled", 1, [("m", 5.0)]),
     (_Fake("NotConfiguredForUser"), [], b'{"message": "m", "seconds": 5}', "NotConfiguredForUser", 1, []),
+    (_Fake(says=""), [], b'{"message": "m", "seconds": 5}', "", 1, [("m", 5.0)]),  # its "timeout" was given already
     (_Fake(), ["--check"], b"", "Available", 0, []), (_Fake(), [], b"not json", "failed", 1, [])])
 def test_hellos_process(monkeypatch, capsys, fake, argv, sent, printed, code, asked):
     import io
     monkeypatch.setattr(hello, "_Windows", lambda: fake)
     monkeypatch.setattr(sys, "argv", ["hello", *argv])
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(sent)))
-    assert hello.main() == code and capsys.readouterr().out.strip() == printed and fake.asked == asked
+    assert hello.main() == code and capsys.readouterr().out == printed + "\n" * bool(printed) and fake.asked == asked
 
 
 def test_hello_shows_nothing_and_says_what_it_can_do_here():
@@ -125,24 +132,21 @@ def test_hello_shows_nothing_and_says_what_it_can_do_here():
 
 
 class _User32:
-    """Records the window calls; `high` and `wide` are what the text measures, `fail` names a call that gives 0."""
+    """Records the window calls; `fail` names a call that gives 0."""
 
-    def __init__(self, high=240, wide=800, fail=()):
-        self.calls, self.high, self.wide, self.fail = [], high, wide, fail
+    def __init__(self, fail=()):
+        self.calls, self.fail = [], fail
 
     def __getattr__(self, name):
         def call(*args):
             count = sum(c[0] == name for c in self.calls)
             self.calls.append((name, args))
-            if name == "DrawTextW":
-                args[3]._obj.right = self.wide
-                return self.high
             return 0 if (name, count) in self.fail else 100 + len(self.calls)
         self.__dict__[name] = call
         return call
 
 
-def _window(user32, result=0):
+def _window(user32, *results):
     import ctypes
     from ctypes import wintypes
     made = hello._Windows.__new__(hello._Windows)
@@ -151,29 +155,42 @@ def _window(user32, result=0):
     made.guid = lambda iid: ctypes.c_int()
     made.string = lambda text: made.asked.append(text)
     made.call = lambda *args, **more: made.asked.append(args[2])
-    made.wait = lambda operation, seconds: result
+    left = list(results or [0])
+    made.wait = lambda operation, seconds: (made.asked.append(seconds), left.pop(0))[1]
     return made
 
 
-@pytest.mark.parametrize("result, said", [(0, "Verified"), (6, "Canceled"), (None, "timeout"), (-1, "failed")])
-def test_hellos_window_holds_the_whole_text_and_is_always_closed(result, said):
-    user32 = _User32(high=560, wide=816)
+@pytest.mark.parametrize("result, said", [(0, "Verified"), (6, "Canceled"), (-1, "failed")])
+def test_hellos_window_says_to_read_windows_prompt_and_is_always_closed(result, said, capsys):
+    user32 = _User32()
     made = _window(user32, result)
-    assert made.ask("the text", 5) == said
-    created = [args for name, args in user32.calls if name == "CreateWindowExW"]
-    assert created[0][3] & 0x02000000  # WS_CLIPCHILDREN: the text stays when Windows Hello disables the window
-    assert created[1][2] == "the text" and created[1][3] & 0x2080 == 0x2080 and created[1][8] == 101  # inside the first
-    measured, = (args for name, args in user32.calls if name == "DrawTextW")
-    assert measured[1] == "the text" and measured[4] & 0x2410 == 0x2410
-    assert made.asked == [hello._INTEROP, "the text", 101] and ("DestroyWindow", (101,)) in user32.calls
+    assert made.ask("the text", 5) == said and capsys.readouterr().out == ""
+    window, text = [args for name, args in user32.calls if name == "CreateWindowExW"]
+    assert window[3] & 0x02000006 == 0x02000006 and text[2] == hello.READ and text[8] == 101  # inside the first
+    assert made.asked == [hello._INTEROP, "the text", 101, 5] and user32.calls[-1] == ("DestroyWindow", (101,))
+    assert not [c for c in user32.calls if c[0] == "SetWindowTextW"]
 
 
-@pytest.mark.parametrize("statuses, result, gives, cancels, slept", [
-    ([0, 0, 1], 0, 0, 0, 2), ([0, 1], 6, 6, 0, 1), ([0, 2], 0, -1, 0, 1), ([3], 0, -1, 0, 0),
-    ([0] * 10 + [0, 0, 2], 0, None, 1, 12),  # the time ran out: cancelled, and waited for until the prompt is gone
-    ([0] * 10 + [0, 1], 0, None, 1, 11),     # OK pressed as it was being cancelled: not read
-    ([0] * 99, 0, None, 1, 15)])             # it never ends: not waited for beyond CANCEL_SECONDS
-def test_a_prompt_whose_time_ran_out_is_gone_before_its_window(monkeypatch, statuses, result, gives, cancels, slept):
+@pytest.mark.parametrize("late", [0, 6])
+def test_a_prompt_whose_time_ran_out_is_refused_at_once_and_waited_for(late, capsys):
+    """Nothing takes Windows' prompt away but the person. A late approval is never read."""
+    user32 = _User32()
+    made, before = _window(user32, None, late), []
+    waits = made.wait
+
+    def wait(operation, seconds):
+        before.append((seconds, capsys.readouterr().out.strip(), [args for name, args in user32.calls if name == "SetWindowTextW"],
+                       any(name == "DestroyWindow" for name, _ in user32.calls)))
+        return waits(operation, seconds)
+    made.wait = wait
+    assert made.ask("the text", 5) == ""
+    assert before == [(5, "", [], False), (float("inf"), "timeout", [(101, hello.LATE), (102, hello.LATE)], False)]
+    assert user32.calls[-1] == ("DestroyWindow", (101,)) and capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("statuses, result, gives, slept", [
+    ([0, 0, 1], 0, 0, 2), ([0, 1], 6, 6, 1), ([0, 2], 0, -1, 1), ([3], 0, -1, 0), ([0] * 99, 0, None, 10)])
+def test_the_wait_for_windows_hello(monkeypatch, statuses, result, gives, slept):
     import ctypes
     from ctypes import wintypes
     clock, left, slots, pumped = [0.0], list(statuses), [], []
@@ -193,19 +210,16 @@ def test_a_prompt_whose_time_ran_out_is_gone_before_its_window(monkeypatch, stat
         if slot in (7, 8):
             args[0]._obj.value = left.pop(0) if slot == 7 else result
     made.call = call
-    assert made.wait("operation", 10) == gives
-    assert slots.count(9) == cancels and clock[0] == slept and len(pumped) == slots.count(7)
+    assert made.wait("operation", 10) == gives and clock[0] == slept and len(pumped) == slots.count(7)
     assert slots.count(8) == (gives not in (None, -1))
 
 
-@pytest.mark.parametrize("more, said", [({"high": 561}, "TooLong"), ({"wide": 817}, "TooLong"), ({"high": 0}, "TooLong"),
-                                        ({"fail": [("GetDC", 0)]}, "TooLong"), ({"fail": [("CreateWindowExW", 0)]}, "failed"),
-                                        ({"fail": [("CreateWindowExW", 1)]}, "failed")])
-def test_hello_asks_nothing_where_the_text_cannot_be_shown_whole(more, said):
-    user32 = _User32(**more)
+@pytest.mark.parametrize("failed", [0, 1])
+def test_hello_asks_nothing_without_its_window(failed):
+    user32 = _User32(fail=[("CreateWindowExW", failed)])
     made = _window(user32)
-    assert made.ask("the text", 5) == said and made.asked == []
-    assert any(name == "DestroyWindow" for name, _ in user32.calls) == (("CreateWindowExW", 0) not in more.get("fail", []))
+    assert made.ask("the text", 5) == "failed" and made.asked == []
+    assert any(name == "DestroyWindow" for name, _ in user32.calls) == (failed == 1)
 
 
 @pytest.mark.parametrize("text, count", [
@@ -235,11 +249,55 @@ def test_an_ordinary_request_fits_windows_hellos_prompt(monkeypatch, count, lett
 
 
 def test_windows_hellos_process_is_not_ended_while_its_prompt_can_be_up(monkeypatch):
-    _on(monkeypatch, "win32", lambda argv: (0, "Verified"))
-    given = []
-    monkeypatch.setattr(vault.subprocess, "run", lambda argv, **more: given.append(more["timeout"])
-                        or subprocess.CompletedProcess(argv, 0, b"Verified", b""))
-    assert vault._ask_hello("m") and given[0] >= vault.APPROVAL_SECONDS + 10 + hello.CANCEL_SECONDS + 10
+    ran = _on(monkeypatch, "win32", lambda argv: (0, "Verified"))
+    assert _ask() and ran[0][1]["timeout"] >= vault.APPROVAL_SECONDS + 10 + 10
+
+
+def _stands_in(monkeypatch, script: str) -> None:
+    monkeypatch.setattr(vault, "HELLO", [sys.executable, "-I", "-c", "import sys, time\n" + script])
+
+
+@pytest.mark.parametrize("script, gives", [
+    ("sent = sys.stdin.read(); print('Verified' if sent == 'request' else 'no')", (0, b"Verified")),
+    ("print('Canceled'); sys.exit(1)", (1, b"Canceled")), ("print('Verified'); print('Verified')", (0, b"Verified\nVerified")),
+    ("sys.exit(3)", (3, b"")), ("print('Verified', flush=True); sys.exit(1)", (1, b"Verified"))])
+def test_hellos_process_is_read_to_its_end(monkeypatch, script, gives):
+    _stands_in(monkeypatch, script)
+    code, out = vault._hello_process(b"request", 60)
+    assert (code, out.replace(b"\r\n", b"\n").strip()) == gives and vault._leftover is None
+
+
+def test_a_process_that_ends_without_reading_is_heard(monkeypatch):
+    _stands_in(monkeypatch, "sys.stdin.close(); print('failed'); sys.exit(1)")
+    code, out = vault._hello_process(b"x" * 2_000_000, 60)
+    assert (code, out.strip()) == (1, b"failed")
+
+
+def test_a_process_that_says_nothing_is_ended(monkeypatch):
+    _stands_in(monkeypatch, "time.sleep(600)")
+    made, popen = [], subprocess.Popen
+    monkeypatch.setattr(vault.subprocess, "Popen", lambda *args, **more: made.append(popen(*args, **more)) or made[0])
+    with pytest.raises(subprocess.TimeoutExpired):
+        vault._hello_process(b"request", 1)
+    assert made[0].returncode is not None and vault._leftover is None
+
+
+def test_nothing_is_asked_while_an_earlier_prompt_is_on_the_screen(monkeypatch):
+    monkeypatch.setattr(vault, "_ask_platform", "win32")
+    _stands_in(monkeypatch, "sys.stdin.read(); print('timeout', flush=True); time.sleep(600)")
+    assert _ask() is False
+    left = vault._leftover
+    try:
+        assert left is not None and left.poll() is None
+        monkeypatch.setattr(vault, "_denied_at", None)
+        _stands_in(monkeypatch, "print('Verified')")
+        for _ in range(2):
+            with pytest.raises(vault.SecretError, match="still on the screen.*close it first"):
+                _ask()
+    finally:
+        left.kill()
+        left.wait()
+    assert _ask() is True  # the person closed it
 
 
 def test_a_text_too_long_to_show_is_said_and_is_no_denial(monkeypatch):

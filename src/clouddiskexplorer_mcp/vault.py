@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
 from pathlib import Path
@@ -105,6 +106,8 @@ end run"""
 def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
     """Ask the person at the computer. True only where they approve."""
     global _denied_at
+    if _leftover is not None and _leftover.poll() is None:
+        raise SecretError(LEFTOVER)
     if _denied_at is not None and time.monotonic() - _denied_at < DENY_COOLDOWN:
         raise SecretError("a secret was just denied: wait half a minute before asking again")
     # Owner decision 2026-12-03 (unlock-passwords): several references, each already checked (check_ref), in one dialog.
@@ -153,30 +156,64 @@ HELLO_CANNOT = {"DeviceNotPresent": "this computer has no Windows Hello", "NotCo
                 "Windows Hello off here", "DeviceBusy": "Windows Hello is busy: try again shortly"}
 
 
-# Past the two minutes: its 10 s for what Windows Hello can do here, its CANCEL_SECONDS, and a slow start. A kill leaves Windows'
-# prompt on the screen (RTX).
-HELLO_MORE = 30
+HELLO = [sys.executable, "-I", "-m", "clouddiskexplorer_mcp.hello"]
+HELLO_MORE = 30  # past the two minutes: its 10 s for what Windows Hello can do here, and a slow start
+LEFTOVER = ("not asked: Windows' prompt for an earlier request, which was refused when its two minutes were up, is still on the "
+            "screen. The person at the computer must close it first (Cancel)")
+_leftover: subprocess.Popen[bytes] | None = None  # hello.py with such a prompt: it ends when the prompt is gone
+
+
+def _hello_process(sent: bytes, seconds: float) -> tuple[int, bytes]:
+    """hello.py's exit code and what it printed. After its "timeout" it is left running (_leftover)."""
+    global _leftover
+    process = subprocess.Popen(HELLO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    assert process.stdin and process.stdout
+    pipe, said = process.stdout, []
+
+    def read() -> None:
+        with pipe:
+            first = pipe.readline()
+            said.append(first if first.strip() == b"timeout" else first + pipe.read())
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    try:
+        with process.stdin as stdin:
+            stdin.write(sent)
+    except OSError:  # it ended without reading: what it printed, or nothing, says the rest
+        pass
+    reader.join(seconds)
+    if said and said[0].strip() == b"timeout":
+        _leftover = process
+        return 1, said[0]
+    try:
+        if not said:
+            raise subprocess.TimeoutExpired(HELLO, seconds)
+        return process.wait(10), said[0]
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise
 
 
 def _ask_hello(message: str) -> bool:
     """Windows Hello's prompt, in a process of its own; the agent's words go to it on stdin. Only its "Verified", with exit
     code 0, approves. Where nobody could be asked, that is said (SecretError) and is no denial."""
     try:
-        done = subprocess.run([sys.executable, "-I", "-m", "clouddiskexplorer_mcp.hello"], capture_output=True,
-                              input=json.dumps({"message": message, "seconds": APPROVAL_SECONDS}).encode(),
-                              timeout=APPROVAL_SECONDS + HELLO_MORE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        code, out = _hello_process(json.dumps({"message": message, "seconds": APPROVAL_SECONDS}).encode(),
+                                   APPROVAL_SECONDS + HELLO_MORE)
     except subprocess.TimeoutExpired:
         return False
     except OSError:
         raise SecretError("Windows Hello's prompt could not be started") from None
-    answer = done.stdout.decode("ascii", "replace").strip()
+    answer = out.decode("ascii", "replace").strip()
     if answer == "TooLong":
         raise SecretError(TOO_LONG)
     if answer in HELLO_CANNOT:
         raise SecretError(f"nobody could be asked to approve: {HELLO_CANNOT[answer]}")
     if answer == "failed" or not answer:
         raise SecretError("Windows Hello's prompt could not be shown: this needs Windows 11, with someone signed in at its screen")
-    return done.returncode == 0 and answer == "Verified"
+    return code == 0 and answer == "Verified"
 
 
 TOO_LONG = ("not asked: the request is too long to be shown whole to the person who approves it. Ask for fewer secrets at a time, "

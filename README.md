@@ -272,7 +272,8 @@ SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration
    - On a Linux desktop, polkit: the person gives their account's password. An administrator first installs the policy
      file that `clouddiskexplorer-mcp polkit-policy`, run as the server's account, prints. An account with no password,
      and a server started over SSH, are refused.
-   - If nobody answers within two minutes, that counts as a Deny.
+   - If nobody answers within two minutes, that counts as a Deny. On Windows the prompt stays on the screen: cancel it.
+     Until then, no new one is shown.
    - After a Deny, no new dialog appears for 30 seconds, so prompts cannot be repeated to wear a person down.
    - The model cannot see or answer the prompt, and no MCP client setting or hook can answer it either. It guards against
      the agent, not against a hostile program of the same account, which could show a false prompt or run `op-agents` itself.

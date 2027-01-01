@@ -2,7 +2,8 @@
 
 Run as a process of its own (vault.approve: python -I -m clouddiskexplorer_mcp.hello), so that a fault in these calls is a
 refusal and never the server's end. The request comes on stdin as JSON ({"message", "seconds"}); stdout gets one word of
-ANSWERS, or "timeout" or "failed". Only "Verified" approves. Another program of the same account can click an ordinary message
+ANSWERS, or "timeout" or "failed". Only "Verified" approves. After "timeout" this process stays until the prompt is gone:
+no call here takes it away (ask). Another program of the same account can click an ordinary message
 box (measured on Windows ARM64, 2026-12-31): it cannot give the PIN, the finger or the face. But a face is recognised with no
 act of the person, who then has only to press OK. An ordinary program of the same account could not press it in our tests, by
 mouse, Enter key or UI Automation (the same day, Windows 11 ARM64, build 28000): the prompt's process is a little above it. One
@@ -25,8 +26,10 @@ from typing import Any
 
 ANSWERS = ("Verified", "DeviceNotPresent", "NotConfiguredForUser", "DisabledByPolicy", "DeviceBusy", "RetriesExhausted", "Canceled")
 READY = "Available"
-TOO_LONG = "TooLong"  # this program's own: the text would not be seen whole, here or in Windows' prompt
-TEXT_SIZE = (816, 560)
+TOO_LONG = "TooLong"  # this program's own: the text would not be seen whole in Windows' prompt
+TITLE = "Cloud Disk Explorer MCP: use a secret?"
+READ = "An AI agent asks to use a secret. Read the request in the prompt of Windows before you approve it."
+LATE = "TIME IS UP: this request was refused, and nothing was used. Please close the prompt of Windows (Cancel)."
 # What Windows Hello's prompt shows with no scrolling, OK being there from the start: about 18 lines of 57 to 65 characters on
 # RTX's screen (2026-12-31). Less here, as a smaller screen or larger text shows less.
 LINES, LINE = 16, 50
@@ -34,7 +37,6 @@ AVAILABILITY = (READY, *ANSWERS[1:5])
 _CLASS = "Windows.Security.Credentials.UI.UserConsentVerifier"
 _STATICS, _INTEROP = "af4f3f91-564c-4ddc-b8b5-973447627c65", "39e050c3-4e74-441a-8dc0-b81104df949c"
 _ASYNC_INFO = "00000036-0000-0000-c000-000000000046"
-CANCEL_SECONDS = 5  # for Windows to take its prompt away, once the time is up
 COMPLETED = 1  # AsyncStatus: Started, Completed, Canceled, Error
 
 
@@ -89,25 +91,21 @@ class _Windows:
         return made
 
     def wait(self, operation: Any, seconds: float) -> int | None:
-        """The operation's result; None where the time ran out. It is then cancelled, and its end is waited for before the
-        window goes: a prompt had stayed on the screen with nobody listening (RTX). A later answer is never read."""
+        """The operation's result; None where the time ran out (it goes on)."""
         c, pointer = self.c, self.c.c_void_p
         info, status, message = pointer(), c.c_int(), self.w.MSG()
         self.call(operation, 0, c.byref(self.guid(_ASYNC_INFO)), c.byref(info), types=(pointer, pointer))
-        end, cancelled = time.monotonic() + seconds, False
+        end = time.monotonic() + seconds
         while True:
             while self.user32.PeekMessageW(c.byref(message), None, 0, 0, 1):
                 self.user32.TranslateMessage(c.byref(message))
                 self.user32.DispatchMessageW(c.byref(message))
             self.call(info, 7, c.byref(status), types=(pointer,))  # get_Status
-            if status.value or (cancelled and time.monotonic() >= end):
+            if status.value:
                 break
             if time.monotonic() >= end:
-                self.call(info, 9)  # Cancel
-                end, cancelled = time.monotonic() + CANCEL_SECONDS, True
+                return None
             time.sleep(0.03)
-        if cancelled:
-            return None
         if status.value != COMPLETED:
             return -1
         result = c.c_int(-1)
@@ -119,23 +117,6 @@ class _Windows:
         self.call(self.factory(_STATICS), 6, self.c.byref(operation), types=(self.c.c_void_p,))
         return word(self.wait(operation, 10), AVAILABILITY)
 
-    def fits(self, control: Any, text: str) -> bool:
-        """Whether the control shows the whole text, by its own font: nobody approves what they cannot see all of."""
-        c, w = self.c, self.w
-        self.user32.GetDC.restype, self.user32.GetDC.argtypes = w.HDC, [w.HWND]
-        self.user32.ReleaseDC.argtypes = [w.HWND, w.HDC]
-        self.user32.DrawTextW.argtypes = [w.HDC, w.LPCWSTR, c.c_int, c.POINTER(w.RECT), w.UINT]
-        drawn = self.user32.GetDC(control)
-        if not drawn:
-            return False
-        try:
-            box = w.RECT(0, 0, TEXT_SIZE[0], 0)
-            # Measured only: CALCRECT, WORDBREAK, EXPANDTABS, NOPREFIX, EDITCONTROL
-            high = self.user32.DrawTextW(drawn, text, -1, c.byref(box), 0x400 | 0x10 | 0x40 | 0x800 | 0x2000)
-            return 0 < high <= TEXT_SIZE[1] and box.right <= TEXT_SIZE[0]
-        finally:
-            self.user32.ReleaseDC(control, drawn)
-
     def ask(self, message: str, seconds: float) -> str:
         if lines(message) > LINES:
             return TOO_LONG
@@ -143,27 +124,33 @@ class _Windows:
         create = self.user32.CreateWindowExW
         create.restype = w.HWND
         create.argtypes = [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[c.c_int] * 4, w.HWND, pointer, pointer, pointer]
-        # Topmost; a title bar, visible, WS_CLIPCHILDREN: without that, the window paints over its text once Windows Hello
-        # disables it (RTX: a blank window). In it the whole text, as Microsoft's pages do not say how much of it Windows Hello shows
-        # (a child, visible, SS_NOPREFIX: "&" is shown as it is).
-        window = create(8, "Static", "Cloud Disk Explorer MCP: use a secret?", 0x12C80000, 20, 20, 860, 620, None, None, None, None)
+        # Windows Hello needs a window of ours, and then lies over it. So this is a strip at the top of the screen, and the request
+        # itself is in Windows' prompt only, whole (LINES). Topmost; a title bar, visible; WS_CLIPCHILDREN, as Windows Hello
+        # disables the window, which then painted over its text; SS_WHITERECT, or it draws its title as text too (RTX).
+        window = create(8, "Static", TITLE, 0x12C80006, 0, 0, 860, 80, None, None, None, None)
         if not window:
             return "failed"
         try:
-            # SS_EDITCONTROL: a run without spaces is broken, not cut at the edge (RTX measured both).
-            shown = create(0, "Static", message, 0x50002080, 12, 12, *TEXT_SIZE, window, None, None, None)
+            shown = create(0, "Static", READ, 0x50000080, 12, 12, 820, 24, window, None, None, None)
             if not shown:
                 return "failed"
-            if not self.fits(shown, message):
-                return TOO_LONG
             self.user32.SetForegroundWindow.argtypes = self.user32.DestroyWindow.argtypes = [w.HWND]
+            self.user32.SetWindowTextW.argtypes = [w.HWND, w.LPCWSTR]
             self.user32.SetForegroundWindow(window)
             operation = pointer()
             iid = self.guid(operation_iid(f"enum({_CLASS.rpartition('.')[0]}.UserConsentVerificationResult;i4)"))
             self.call(self.factory(_INTEROP), 6, window, self.string(message), c.byref(iid), c.byref(operation),
                       types=(w.HWND, pointer, pointer, pointer))
             result = self.wait(operation, seconds)
-            return "timeout" if result is None else word(result, ANSWERS)
+            if result is not None:
+                return word(result, ANSWERS)
+            # Cancelling ends this side only: Windows' prompt stays until the person closes it (RTX, live). So the refusal is
+            # given now, the window says so, and this process ends with the prompt: the server asks nothing meanwhile.
+            print("timeout", flush=True)
+            for told in (window, shown):
+                self.user32.SetWindowTextW(told, LATE)
+            self.wait(operation, float("inf"))  # whatever it gives: never read
+            return ""
         finally:
             self.user32.DestroyWindow(window)
 
@@ -178,7 +165,8 @@ def main() -> int:
             answer = windows.ask(str(request["message"]), float(request["seconds"]))
     except Exception:  # noqa: BLE001 - whatever it was, nobody approved
         answer = "failed"
-    print(answer, flush=True)
+    if answer:
+        print(answer, flush=True)
     return 0 if answer in ("Verified", READY) else 1
 
 
