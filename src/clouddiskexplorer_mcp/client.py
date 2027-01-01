@@ -126,6 +126,8 @@ class CdexpClient:
         # nearly every tool asks. Each question was a connection, which Windows holds for two minutes after it closed,
         # of about 15,000 (2026-12-31).
         self._info: tuple[int, Any, httpx.Headers] | None = None
+        # The client whose connections are kept (_keeping), for one cdexp process and one event loop.
+        self._kept: tuple[int, Any, httpx.AsyncClient] | None = None
 
     def _watching(self, method: str, segments: tuple[str, ...],
                   params: dict[str, Any] | None = None) -> AsyncContextManager[Any]:
@@ -174,15 +176,50 @@ class CdexpClient:
             if attempt == 2 or not running:
                 raise failed
 
+    async def _keeping(self, method: str, segments: tuple[str, ...], base: str, generation: int) -> httpx.AsyncClient | None:
+        """The client that keeps its connections, where this cdexp does too (feature keep-alive) and the request may be sent
+        again: a kept connection can close just as it is used. So never for one that changes something; a ticket may be
+        asked for twice. None: a new connection."""
+        if self._info is None or self._info[0] != generation or KEEP_ALIVE_FEATURE not in self._info[1]["features"]:
+            return None
+        if method != "GET" and not (method == "POST" and segments[-1] in TICKETS):
+            return None
+        loop = asyncio.get_running_loop()
+        if self._kept is None or self._kept[:2] != (generation, loop):
+            old, self._kept = self._kept, (generation, loop, _http(base, httpx.Limits(
+                max_connections=None, max_keepalive_connections=KEPT_MOST, keepalive_expiry=KEPT_SECONDS)))
+            if old is not None and old[1] is loop:  # the cdexp it spoke to is gone
+                await old[2].aclose()
+        return self._kept[2]
+
+    async def _send_kept(self, http: httpx.AsyncClient, send: Callable[..., Any], generation: int) -> httpx.Response | None:
+        """send() on `http`; None where a connection kept from an earlier request closed before its answer began: to be sent
+        on a new one."""
+        seen: set[str] = set()
+
+        async def trace(event: str, _: Any) -> None:
+            seen.add(event)
+        try:
+            return await self._once_more(lambda: send(http, {"trace": trace}), generation)
+        except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError, httpx.CloseError):
+            if "connection.connect_tcp.started" in seen or "http11.receive_response_headers.complete" in seen:
+                raise
+            return None
+
     async def request(self, method: str, *segments: str, params: dict[str, Any] | None = None,
                       body: dict[str, Any] | None = None) -> tuple[Any, httpx.Headers]:
         base, token, generation = await self._connection()
         _same_cdexp(segments, generation)
         headers = {"X-Cdexp-Token": token}
         try:
-            async with _http(base) as http:
-                response = await self._once_more(lambda: http.request(
-                    method, api_path(*segments), params=_query(params), headers=headers, json=body), generation)
+            def send(http: httpx.AsyncClient, extensions: dict[str, Any] | None = None) -> Any:
+                return http.request(method, api_path(*segments), params=_query(params), headers=headers, json=body,
+                                    extensions=extensions)
+            kept = await self._keeping(method, segments, base, generation)
+            response = await self._send_kept(kept, send, generation) if kept is not None else None
+            if response is None:
+                async with _http(base) as http:
+                    response = await self._once_more(lambda: send(http), generation)
         except httpx.HTTPError as exc:
             raise self._unreachable(exc, generation) from None
         answered_by.set(generation)
@@ -301,14 +338,22 @@ def _same_cdexp(segments: tuple[str, ...], generation: int) -> None:
         raise _exited()
 
 
-def _http(base: str) -> httpx.AsyncClient:
-    """A client for one request to the cdexp gui. Its base is the plain-http loopback URL cdexp prints, so no TLS is
+# Kept connections (2026-12-31; cdexp's feature keep-alive): Windows holds the port of each closed connection for two minutes,
+# of about 15,000, and a test run reached 14,952 with a new connection for every request. cdexp closes one that waits 30 s.
+KEEP_ALIVE_FEATURE = "keep-alive"
+KEPT_MOST, KEPT_SECONDS = 8, 5.0  # those waiting; those in use have no limit here
+TICKETS = frozenset({"download-ticket", "raw-ticket", "result-ticket"})
+
+
+def _http(base: str, limits: httpx.Limits | None = None) -> httpx.AsyncClient:
+    """A client for the cdexp gui, for one request unless `limits` says what to keep. Its base is the plain-http loopback URL cdexp prints, so no TLS is
     used: verify=False keeps httpx from building a verifying SSL context (certifi's whole bundle) for every request,
     about 0.3 s each under OpenSSL 3.0 on Windows x64, which had used up a 1 s budget before any byte was read
     (Cloud Disk Explorer (Windows x86), 2026-12-03). trust_env=False: a loopback request never goes through a proxy
     or .netrc taken from the environment. An https base, were cdexp ever to print one, keeps verification."""
     plain = base.startswith("http://")
-    return httpx.AsyncClient(base_url=base, timeout=TIMEOUT, verify=not plain, trust_env=not plain)
+    return httpx.AsyncClient(base_url=base, timeout=TIMEOUT, verify=not plain, trust_env=not plain,
+                             **({"limits": limits} if limits is not None else {}))
 
 
 def _query(params: dict[str, Any] | None) -> dict[str, str | list[str]] | None:
