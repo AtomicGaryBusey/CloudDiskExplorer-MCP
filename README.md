@@ -644,6 +644,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `store_package` of a `launched` row | `955398bf` (feature `launched-store-package`, after 0.1.2) |
 | A file of NTFS that was deleted together with its folder is listed in that folder, and not under `/$Orphan` | `21f81ead` (after 0.1.2, no feature: an index that has deleted files is made again once; a path in an earlier report can differ, the ref does not) |
 | Analysis `persistence` on Windows: Run keys, Winlogon, Startup folders, services, drivers, WMI subscriptions, accounts' COM classes, open commands and Group Policy scripts, and what of them was not read (`persistence_not_whole`) | `4cd64861` (after 0.1.2, feature `persistence-windows`) |
+| kind `ai-agents` (the AI agents and AI apps that a volume has or had, for which account, and where each keeps its sessions, prompts, settings and instructions; by names and places, no file is opened; a triage line on every system) | `102ab2b7` (after 0.1.2, feature `ai-agents`) |
 
 ## Changes that break older callers
 
