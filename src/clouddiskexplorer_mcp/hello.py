@@ -4,7 +4,9 @@ Run as a process of its own (vault.approve: python -I -m clouddiskexplorer_mcp.h
 refusal and never the server's end. The request comes on stdin as JSON ({"message", "seconds"}); stdout gets one word of
 ANSWERS, or "timeout" or "failed". Only "Verified" approves. Another program of the same account can click an ordinary message
 box (measured on Windows ARM64, 2026-12-31): it cannot give the PIN, the finger or the face. But a face is recognised with no
-act of the person, who then has only to press OK (seen live there, the same day).
+act of the person, who then has only to press OK. An ordinary program of the same account could not press it in our tests, by
+mouse, Enter key or UI Automation (the same day, Windows 11 ARM64, build 28000): the prompt's process is a little above it. One
+run as administrator, or with UIAccess, was not tried.
 
 Windows.Security.Credentials.UI.UserConsentVerifier, by ctypes: IIDs, method order and enum values as in Microsoft's pages and
 its windows-rs (read 2026-12-31). The window that the prompt belongs to is made here, as this process has none (Windows 11,
@@ -15,14 +17,19 @@ from __future__ import annotations
 
 import json
 import sys
+import textwrap
 import time
+import unicodedata
 import uuid
 from typing import Any
 
 ANSWERS = ("Verified", "DeviceNotPresent", "NotConfiguredForUser", "DisabledByPolicy", "DeviceBusy", "RetriesExhausted", "Canceled")
 READY = "Available"
-TOO_LONG = "TooLong"  # this program's own: the text does not fit in its window
+TOO_LONG = "TooLong"  # this program's own: the text would not be seen whole, here or in Windows' prompt
 TEXT_SIZE = (816, 560)
+# What Windows Hello's prompt shows with no scrolling, OK being there from the start: about 18 lines of 57 to 65 characters on
+# RTX's screen (2026-12-31). Less here, as a smaller screen or larger text shows less.
+LINES, LINE = 16, 50
 AVAILABILITY = (READY, *ANSWERS[1:5])
 _CLASS = "Windows.Security.Credentials.UI.UserConsentVerifier"
 _STATICS, _INTEROP = "af4f3f91-564c-4ddc-b8b5-973447627c65", "39e050c3-4e74-441a-8dc0-b81104df949c"
@@ -38,6 +45,12 @@ def operation_iid(of: str) -> uuid.UUID:
 
 def word(value: Any, words: tuple[str, ...]) -> str:
     return words[value] if type(value) is int and 0 <= value < len(words) else "failed"
+
+
+def lines(text: str) -> int:
+    """About how many lines the text takes in the prompt, rather too many than too few: a wide character counts as two."""
+    wide = "".join("xx" if c in "mwMW@%" or ord(c) > 126 else c for c in text if unicodedata.category(c) != "Mn")
+    return sum(len(textwrap.wrap(line, LINE, drop_whitespace=False)) or 1 for line in wide.split("\n"))
 
 
 class _Windows:
@@ -124,6 +137,8 @@ class _Windows:
             self.user32.ReleaseDC(control, drawn)
 
     def ask(self, message: str, seconds: float) -> str:
+        if lines(message) > LINES:
+            return TOO_LONG
         c, w, pointer = self.c, self.w, self.c.c_void_p
         create = self.user32.CreateWindowExW
         create.restype = w.HWND

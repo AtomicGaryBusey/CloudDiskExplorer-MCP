@@ -208,6 +208,32 @@ def test_hello_asks_nothing_where_the_text_cannot_be_shown_whole(more, said):
     assert any(name == "DestroyWindow" for name, _ in user32.calls) == (("CreateWindowExW", 0) not in more.get("fail", []))
 
 
+@pytest.mark.parametrize("text, count", [
+    ("", 1), ("a\n\nb", 3), ("a" * 50, 1), ("a" * 51, 2), ("W" * 26, 2), ("\u6f22" * 26, 2), ("e\u0301" * 50, 1), ("~" * 50, 1),
+    (" " * 101, 3), ("word " * 10 + "x", 2), ("a" * 30 + " " + "b" * 30, 2)])
+def test_the_lines_of_windows_hellos_prompt_are_counted_high(text, count):
+    assert hello.lines(text) == count
+
+
+@pytest.mark.parametrize("more, asked", [(0, True), (1, False)])
+def test_hello_is_not_asked_what_it_would_show_only_by_scrolling(more, asked):
+    user32 = _User32()
+    made = _window(user32)
+    text = "\n".join(["line"] * (16 + more))
+    assert made.ask(text, 5) == ("Verified" if asked else "TooLong")
+    assert bool(made.asked) == bool(user32.calls) == asked
+
+
+@pytest.mark.parametrize("count, letters, fits", [(1, 250, True), (2, 150, True), (4, 90, True), (16, 10, False), (1, 600, False)])
+def test_an_ordinary_request_fits_windows_hellos_prompt(monkeypatch, count, letters, fits):
+    shown = []
+    _on(monkeypatch, "win32", lambda argv: (0, "Verified"))
+    monkeypatch.setattr(vault, "_ask_hello", lambda message: shown.append(message) or True)
+    assert vault.approve("unlock volume 1 of disk laptop-image", ["op://Vault/cdexp-laptop/recovery-key"] * count,
+                         ("to read the files " * 40)[:letters])
+    assert (hello.lines(shown[0]) <= hello.LINES) == fits
+
+
 def test_a_text_too_long_to_show_is_said_and_is_no_denial(monkeypatch):
     _on(monkeypatch, "win32", lambda argv: (1, hello.TOO_LONG))
     for _ in range(2):

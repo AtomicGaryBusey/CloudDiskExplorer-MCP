@@ -63,7 +63,7 @@ If the secret is a key file, add `--file` and the name of the file to the comman
 2. A dialog on the computer shows the operation, the reference and the purpose.
 3. Read the dialog. If you agree with it, approve the use:
    - On macOS, click **Approve**.
-   - On Windows, use Windows Hello: your PIN, your fingerprint or your face.
+   - On Windows, use Windows Hello: your PIN, your fingerprint or your face. If Windows uses your face, click **OK**.
    - On Linux, type the password of your account.
 4. If you do not agree, click **Deny** or **Cancel**.
 5. After you approve, the server reads the secret and gives it to `cdexp`.
