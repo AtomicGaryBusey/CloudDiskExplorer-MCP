@@ -286,7 +286,8 @@ SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration
    request body over the local, token-protected API. The secret is never on a command line, and the server
    removes it again from anything cdexp answers.
 5. cdexp holds the secret in memory only. The disk is transient (`cdexp_close_inner` closes it), an unlock is not
-   saved, and after cdexp restarts both need a new approval.
+   saved, and after cdexp restarts both need a new approval. With a cdexp before `92823d08` (0.1.0 and 0.1.1 too), files can
+   hold part of a disk's link: see [cdexp versions](#cdexp-versions).
 
 A KeePass database can take 1Password's place: the reference is then `keepass://[GROUP/]ENTRY/FIELD`, and KeePassXC's
 `keepassxc-cli` reads it. Keep a database for these secrets alone: its key file opens it, so a program that can read both
@@ -634,6 +635,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `cdexp_registry` leaves out log entries that are older than the hive, and says so (an older one applies them, which can put older contents back) | `fddea847` |
 | kind `linuxaudit` (the events of the Linux audit log: sign-ins, commands, account changes, refusals, and numbers missing from the log; a Linux triage line) | `01f5b480` (feature `linuxaudit`) |
 | `lnk`, `jumplists`: the arguments, folder and icon that Windows uses, where a shortcut hides them behind an overlong text | `2f374992` (feature `lnk-as-windows`) |
+| The link of a disk from `cdexp_open_secret_disk` is in no file. Before: its host and path (never the query, where an Azure or AWS link has its signature) in cdexp's cache, its log of failed opens and an export's manifest, and until this server's next build in the export logs' lines for each file. `cdexp_carve` could write the signature too, into the manifest of the carve's folder, for a disk made of several links or an image opened inside another disk | `92823d08` (no feature: an older one writes them with no note) |
 | `cdexp_registry` says where newer changes are in a hive's logs and not in the reading, and `out_of_sequence` shows them | `b849e09a` (an older one says only that entries were not applied) |
 | Connections to cdexp are kept and used again | `a1bc5abb` (feature `keep-alive`; an older one gets a new connection for each request) |
 | Matches with a known-bad set stay after cdexp stops, and are made by `cdexp hashset` too | `5661af9f` (feature `known-bad-kept`), `dbe82f7d` |
