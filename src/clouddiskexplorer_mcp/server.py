@@ -29544,6 +29544,8 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
         return [{"flag": "wipe_renames", "count": wiped["wipe_renames"]}]
     if again := _deleted_again(analysis, summary):  # cdexp bf2b83fb: a count only, never a path
         return [{"flag": "deleted_again", "count": again["deleted_again_paths"]}]
+    if gaps := _audit_gaps(analysis, summary):
+        return [{"flag": "audit_log_gaps", **gaps}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
         return [{"flag": "known_bad", "count": summary["known_bad"]}]
     return []
@@ -33633,6 +33635,25 @@ FLAG_NOTES.update(wipe_renames=WIPE_RENAMES_NOTE)
 def _wipe_renames(analysis: Any, summary: Any) -> dict[str, Any]:
     count = _count(summary.get("wipe_renames")) if analysis == "journal" and isinstance(summary, dict) else None
     return {"wipe_renames": count, "wipe_renames_note": WIPE_RENAMES_NOTE} if count else {}
+
+
+# cdexp 01f5b480: a linuxaudit job's rows can be filtered, its summary counts every gap of the files it read.
+FLAG_NOTES["audit_log_gaps"] = (
+    "audit_log_gaps: the Linux audit log that this job read is not complete. missing_numbers counts the serial numbers that are not in it, in so "
+    "many gaps (option kind: lost records lists each, with the times before and after it); deleted_logs counts deleted log files named in its "
+    "folder, which were not read. What was recorded there is not in any result, so do not report an event as absent from that time. The "
+    "kernel can drop records, a rule can leave events out and old logs are deleted in rotation: it is no sign by itself that someone removed "
+    "them. Say in the report that the log was not whole")
+
+
+def _audit_gaps(analysis: Any, summary: dict[str, Any]) -> dict[str, Any]:
+    if analysis != "linuxaudit":
+        return {}
+    kinds = summary.get("kinds")
+    missing, deleted = _count(summary.get("lost_records")), _count(summary.get("deleted_not_read"))
+    gaps = _count(kinds.get("lost records")) if missing and isinstance(kinds, dict) else None
+    return {**({"missing_numbers": missing} if missing else {}), **({"gaps": gaps} if gaps else {}),
+            **({"deleted_logs": deleted} if deleted else {})}
 
 
 # cdexp 22b2f6b7 (feature logfile-damage-fields, asked for): summary.log_damage, null where $LogFile was read whole. Before it a check-times

@@ -110,6 +110,22 @@ async def test_login_records_point_at_an_audit_log(monkeypatch, features, entry,
     assert all(a == (("disks", "d", "volumes", "0", "entry"), {"path": "/var/log/audit/audit.log"}) for a in asked)
 
 
+@pytest.mark.parametrize(("kind", "summary", "flag"), [
+    (KIND, {"lost_records": 3, "kinds": {"lost records": 2}, "deleted_not_read": 1}, {"missing_numbers": 3, "gaps": 2, "deleted_logs": 1}),
+    (KIND, {"lost_records": 3, "kinds": None, "deleted_not_read": 0}, {"missing_numbers": 3}),
+    (KIND, {"lost_records": 0, "kinds": {"login": 4}, "deleted_not_read": 2}, {"deleted_logs": 2}),
+    (KIND, {"lost_records": 0, "kinds": {}, "deleted_not_read": 0}, None), (KIND, {"lost_records": True, "deleted_not_read": "2"}, None),
+    (KIND, None, None), ("systemd-journal", {"lost_records": 3, "deleted_not_read": 1}, None)])
+def test_what_is_missing_from_the_log_is_a_flag(kind, summary, flag):
+    found = srv._summary_flags(kind, summary)
+    assert found == ([{"flag": "audit_log_gaps", **flag}] if flag else [])
+
+
+def test_the_flag_says_what_a_gap_does_not_show():
+    words = srv.FLAG_NOTES["audit_log_gaps"]
+    assert "no sign by itself that someone removed them" in words and "not read" in words and "lost records" in words
+
+
 @pytest.mark.parametrize("kind", ["lnk", "jumplists"])
 def test_the_help_says_whose_command_a_shortcut_shows(kind):
     assert "lnk-as-windows (cdexp 2f374992+)" in srv.ANALYSIS_HELP[kind] and "that Windows itself uses" in srv.ANALYSIS_HELP[kind]
@@ -141,6 +157,8 @@ async def test_a_real_log_is_read_with_its_gap_and_its_typed_text_kept_back(call
     assert "not-a-real" not in str(page) and "6E6F742D61" not in str(page)  # what the fixture's user typed, and its hex
     [lost] = [r for r in page["rows"] if r["kind"] == "lost records"]
     assert lost["serial"] == 10 and page["summary"]["lost_records"] == 3
+    [flag] = [f for f in (await call("cdexp_flagged"))["flagged"] if f["flag"] == "audit_log_gaps"]
+    assert (flag["kind"], flag["missing_numbers"], flag["gaps"]) == (KIND, 3, 1)
     assert page["summary"]["left_out"] == {"file": 1} and not any(r["serial"] == 14 for r in page["rows"])
     assert any(r["serial"] == 14 for r in (await rows({"all": True}))["rows"])
     asked = await rows({"kind": "command"}, columns=["time", "command"])
