@@ -186,10 +186,13 @@ class CdexpClient:
             return None
         loop = asyncio.get_running_loop()
         if self._kept is None or self._kept[:2] != ((generation, base), loop):  # never another cdexp's connection
-            old, self._kept = self._kept, ((generation, base), loop, _http(base, httpx.Limits(
+            old, mine = self._kept, ((generation, base), loop, _http(base, httpx.Limits(
                 max_connections=None, max_keepalive_connections=KEPT_MOST, keepalive_expiry=KEPT_SECONDS)))
+            self._kept = mine
             if old is not None and old[1] is loop:  # the cdexp it spoke to is gone
                 await old[2].aclose()
+                if self._kept is not mine:  # one more cdexp started meanwhile: what is kept now speaks to that one
+                    return None
         return self._kept[2]
 
     async def _send_kept(self, http: httpx.AsyncClient, send: Callable[..., Any], generation: int) -> httpx.Response | None:

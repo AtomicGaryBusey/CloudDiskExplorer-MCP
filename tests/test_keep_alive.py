@@ -124,7 +124,7 @@ async def test_another_cdexp_process_gets_its_own_connections(cdexp):
     await cdexp.client.get("disks")  # not asked yet what the new one offers
     assert cdexp.client._kept[2] is old
     await cdexp.client.get("info")
-    await cdexp.client.get("disks")
+    assert await _number(cdexp.client.get("disks")) == await _number(cdexp.client.get("disks"))  # kept from its first request on
     assert old.is_closed and cdexp.client._kept[0][0] == 2 and not cdexp.client._kept[2].is_closed
 
 
@@ -167,3 +167,33 @@ async def test_many_at_once_all_get_a_connection_and_eight_are_kept(cdexp):
     pool = cdexp.client._kept[2]._transport._pool
     assert len(after) == 1 and len(pool.connections) <= cl.KEPT_MOST and pool._keepalive_expiry == cl.KEPT_SECONDS < 30
     assert pool._max_connections > 10_000  # those in use: no limit, as before
+
+
+async def test_a_request_is_never_sent_to_a_cdexp_that_started_while_the_old_connections_were_closed(cdexp):
+    """Process 2's request closes process 1's connections; process 3 starts meanwhile, and its client takes their place."""
+    third = Server()
+    listening = await asyncio.start_server(third.serve, "127.0.0.1", 0)
+    await cdexp.client.get("info")
+    await cdexp.client.get("disks")
+    key, loop, first = cdexp.client._kept
+    closing, go_on = asyncio.Event(), asyncio.Event()
+
+    class Slow:
+        async def aclose(self):
+            closing.set()
+            await go_on.wait()
+            await first.aclose()
+
+    cdexp.client._kept = key, loop, Slow()
+    cdexp.process.generation = 2
+    await cdexp.client.get("info")
+    second = asyncio.create_task(_number(cdexp.client.get("disks", "second")))
+    await closing.wait()
+    cdexp.process.base, cdexp.process.generation = f"http://127.0.0.1:{listening.sockets[0].getsockname()[1]}", 3
+    await cdexp.client.get("info")
+    await cdexp.client.get("disks", "third")
+    go_on.set()
+    await second
+    listening.close()
+    assert [path for _, path, _ in third.asked] == ["/api/info", "/api/disks/third"]
+    assert [path for _, path, _ in cdexp.asked].count("/api/disks/second") == 1

@@ -17295,7 +17295,8 @@ REG_NEWER_MARK = "because they are newer than the hive"
 REG_NEWER_NOTE = ("out_of_sequence_note: cdexp applied transaction log entries that do not follow the hive's sequence number, in "
                   "memory, because they bring a key written later than every key of the hive file (replay's notes give both "
                   "times). So keys and values here can be newer than the hive file's own bytes, and a program that reads the "
-                  "file alone, or applies only the entries that follow it, can show older ones. Say in a report that this "
+                  "file alone, or applies only the entries that follow it, can show older ones. Where replay's notes say that other "
+                  "entries were left out, what only those hold is not here. Say in a report that this "
                   "reading includes the transaction logs")
 REG_ALONE_FEATURE = "registry-without-logs"
 REG_ALONE_NOTE = ("without_logs: as asked, this is the hive file alone, and what only its transaction logs hold is not here (replay's "
@@ -17309,7 +17310,8 @@ REG_NOT_APPLIED_MARKS = ("which do not follow the hive's", "so none was applied"
 # them before, which put older contents back.
 REG_OLDER_MARKS = ("None of its logs' entr", "so they are taken as older than the hive")
 REG_OLDER_NOTE = ("not_applied_note: replay's notes say the hive's last write did not finish and that none of its logs' entries was "
-                  "applied, as by the keys' times they are older than the hive. These keys and values are the hive file's own. "
+                  "applied: by the keys' times, the entries that were compared with the hive are older than it (replay's notes "
+                  "name them: one unbroken run, not each of them where some are missing). These keys and values are the hive file's own. "
                   "Whether newer changes are missing is not known. out_of_sequence: true applies the entries: older values, by "
                   "those times, which can be set by hand. Say in a report which reading a finding comes from")
 REG_OLDER_ASKED_NOTE = ("out_of_sequence: as asked, the entries of the hive's logs were applied that the plain reading leaves out as "
