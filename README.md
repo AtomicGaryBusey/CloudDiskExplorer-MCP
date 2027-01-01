@@ -643,6 +643,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `store_packages` in `cdexp_system`, a list of its own with `section`: the Microsoft Store apps of each account | `062b9348` (feature `store-packages`, after 0.1.2; with an older one a note says that they are not listed) |
 | `store_package` of a `launched` row | `955398bf` (feature `launched-store-package`, after 0.1.2) |
 | A file of NTFS that was deleted together with its folder is listed in that folder, and not under `/$Orphan` | `21f81ead` (after 0.1.2, no feature: an index that has deleted files is made again once; a path in an earlier report can differ, the ref does not) |
+| Analysis `persistence` on Windows: Run keys, Winlogon, Startup folders, services, drivers, WMI subscriptions, accounts' COM classes, open commands and Group Policy scripts, and what of them was not read (`persistence_not_whole`) | `4cd64861` (after 0.1.2, feature `persistence-windows`) |
 
 ## Changes that break older callers
 
