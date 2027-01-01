@@ -6127,7 +6127,7 @@ def _hashset_not_hashed(summary: Any) -> dict[str, int]:
              if type(n := fields.get("never_read" if key == "unread_sectors" else key)) is int and n >= 0}
     notes = summary.get("notes") if isinstance(summary, dict) else None
     notes = [n for n in notes if isinstance(n, str)] if isinstance(notes, list) else []
-    told = {key: int(m[1]) for key, said in _HASHSET_NOT_HASHED.items() for n in notes if (m := said.match(n))}
+    told = {key: max((int(m[1]) for n in notes if (m := said.match(n))), default=0) for key, said in _HASHSET_NOT_HASHED.items()}
     return {key: n for key in _HASHSET_NOT_HASHED if (n := given.get(key, told.get(key)))}
 
 
