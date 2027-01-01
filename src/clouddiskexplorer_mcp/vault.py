@@ -106,8 +106,6 @@ end run"""
 def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
     """Ask the person at the computer. True only where they approve."""
     global _denied_at
-    if _leftover is not None and _leftover.poll() is None:
-        raise SecretError(LEFTOVER)
     if _denied_at is not None and time.monotonic() - _denied_at < DENY_COOLDOWN:
         raise SecretError("a secret was just denied: wait half a minute before asking again")
     # Owner decision 2026-12-03 (unlock-passwords): several references, each already checked (check_ref), in one dialog.
@@ -158,14 +156,14 @@ HELLO_CANNOT = {"DeviceNotPresent": "this computer has no Windows Hello", "NotCo
 
 HELLO = [sys.executable, "-I", "-m", "clouddiskexplorer_mcp.hello"]
 HELLO_MORE = 30  # past the two minutes: its 10 s for what Windows Hello can do here, and a slow start
-LEFTOVER = ("not asked: Windows' prompt for an earlier request, which was refused when its two minutes were up, is still on the "
-            "screen. The person at the computer must close it first (Cancel)")
-_leftover: subprocess.Popen[bytes] | None = None  # hello.py with such a prompt: it ends when the prompt is gone
+HELLO_BUSY = ("not asked: Windows' prompt for another request is still on the screen (one whose two minutes were up stays there, "
+              "refused). The person at the computer must close it first (Cancel)")
+_leftover: list[subprocess.Popen[bytes]] = []  # each hello.py with such a prompt: it ends when the prompt is gone
 
 
 def _hello_process(sent: bytes, seconds: float) -> tuple[int, bytes]:
-    """hello.py's exit code and what it printed. After its "timeout" it is left running (_leftover)."""
-    global _leftover
+    """hello.py's exit code and what it printed. After its "timeout" it is left running; hello.MUTEX says so to the next."""
+    _leftover[:] = [one for one in _leftover if one.poll() is None]
     process = subprocess.Popen(HELLO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     assert process.stdin and process.stdout
@@ -184,7 +182,7 @@ def _hello_process(sent: bytes, seconds: float) -> tuple[int, bytes]:
         pass
     reader.join(seconds)
     if said and said[0].strip() == b"timeout":
-        _leftover = process
+        _leftover.append(process)
         return 1, said[0]
     try:
         if not said:
@@ -209,6 +207,8 @@ def _ask_hello(message: str) -> bool:
     answer = out.decode("ascii", "replace").strip()
     if answer == "TooLong":
         raise SecretError(TOO_LONG)
+    if answer == "Busy":
+        raise SecretError(HELLO_BUSY)
     if answer in HELLO_CANNOT:
         raise SecretError(f"nobody could be asked to approve: {HELLO_CANNOT[answer]}")
     if answer == "failed" or not answer:
