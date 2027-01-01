@@ -11,6 +11,7 @@ import pytest
 from conftest import cost_token
 
 import clouddiskexplorer_mcp.server as srv
+import virtualclock
 from clouddiskexplorer_mcp.client import CdexpApiError
 
 REAL_PARSE_UNSAFE = srv._parse_unsafe  # conftest stubs it
@@ -459,6 +460,7 @@ async def test_a_job_list_that_fails_during_the_hold_reads_now(monkeypatch):
 
 
 async def test_the_hold_counts_once_per_call(monkeypatch):
+    virtualclock.install(monkeypatch)
     monkeypatch.setattr(srv, "RANGES_WAIT_SECONDS", 0.05)
     Cdexp(monkeypatch, [_job(5, 990.0, None)])
     srv._ranges_running.add("1-5")

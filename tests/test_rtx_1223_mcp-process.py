@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -236,10 +237,12 @@ async def test_a_started_job_keeps_the_generation_of_the_cdexp_that_started_it(o
         await srv._job("1-1")
 
 
-async def test_a_job_number_is_never_asked_of_another_cdexp(own_cdexp, monkeypatch):
+async def test_a_job_number_is_never_asked_of_another_cdexp(own_cdexp, monkeypatch, tmp_path):
     await _index("one")
     number = await srv._job_in("1-1")
     _crash(own_cdexp)  # between a call's look at the ID and its request (or between two pages of rows)
+    # Both names are one image: an index that was done before the kill would serve "two" from the cache, with no job.
+    shutil.rmtree(tmp_path / "cache", ignore_errors=True)
     other = await srv._with_job(await _index("two"))
     assert other["job"]["id"] == "2-1" and number == "1"
     with pytest.raises(CdexpApiError) as raised:
