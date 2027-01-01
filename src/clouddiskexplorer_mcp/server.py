@@ -20997,7 +20997,11 @@ _help_more("zipscan", (
     "counts them. A range over 256 MiB is cut there, the job's first progress line says so, and summary.next_offset "
     "is where to scan from next: a finished job gives that call as scan_on. The next scan starts 136 KiB before the "
     "cut, so a record lying across it is whole there: records in that overlap come in both jobs, so drop the repeats "
-    "by offset (and record) when joining them."))
+    "by offset (and record) when joining them. "
+    "With zipscan-offset-base (cdexp 1c71aa54+): offset_base (file or disk) says what offset, data_offset and central_offset are counted "
+    "from. A scan of the volume's bytes (offset alone) also gives volume_offset, volume_data_offset and volume_central_offset, counted from "
+    "the volume's start: use those with the volume given, and the others with volume empty. They are null in the other scans. In a scan that "
+    "was cut, summary.next_offset is the disk's too, and next_volume_offset the volume's."))
 _help_more("prefetch", (
     "With prefetch-only-here (cdexp aa3445d+): executable_path (the program's full path, from the files it loaded; "
     "null with a note when not there), and loaded_only_here (up to 20 files this run loaded that no other prefetch "
