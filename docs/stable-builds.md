@@ -112,6 +112,7 @@ Known in it:
 - Kind `linuxaudit`: a damaged or made-up line in an audit log can show some typed text in `comm`. cdexp's session says that no record a Linux kernel writes does so. Fixed in cdexp 221568d5, after this build.
 - Windows programs installed for one account alone are not in `system`'s programs, and can be named in `launched`'s ran_not_installed, with no word about it. A later cdexp reads them (feature system-user-programs), and this server says so from the next build on.
 - Windows, each with no word from cdexp a45bdc3a: kind `persistence` reads nothing of it and answers 0 rows; `tasks` can set the registry of a Windows.old against today's task files; `ps-history` reads users' profiles only; `crypto-inventory` looks for SSH keys in Linux's places; a forwarded event in `evtx` has no time, so a time filter misses it; most kinds leave a Windows.old out. cdexp fixes the first five in its next version.
+- Also in cdexp a45bdc3a with no word of it, each fixed in ed242bb2 (its session's commits say so; not tried again here): on an EROFS volume made with both `ztailpacking` and `fragments`, the ends of some files can be wrong bytes, so their hashes and exports too; `evtx` can leave out older records in a chunk's free space (78 more were found in the logs of one Windows 10 image); `journal` passes by records after zeros inside a page.
 - Secrets need macOS: the approval prompts for Windows and Linux, and KeePass, are not in it.
 
 Rollback: 20261231b, which writes a secret disk's link to files.

@@ -22,6 +22,7 @@ from test_stall import DISK, LONG, WAITING, _route, _stalling
 from test_tools import _search_bytes
 
 import clouddiskexplorer_mcp.server as srv
+import virtualclock
 
 REAL_TM_ROOT = srv._tm_root  # conftest stubs it
 BACKUP = "/2026-10-01-120000.backup"
@@ -35,7 +36,8 @@ def _fresh(monkeypatch):
 
 
 @pytest.fixture
-def quick(monkeypatch):
+async def quick(monkeypatch):
+    virtualclock.install(monkeypatch, (srv, "_stall_clock"))
     monkeypatch.setattr(srv, "STALL_SECONDS", 0.15)
     monkeypatch.setattr(srv, "STALL_SLICE", 0.02)
     monkeypatch.setattr(srv, "STALL_POLL_SECONDS", 0.1)

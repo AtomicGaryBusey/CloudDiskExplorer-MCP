@@ -16,6 +16,7 @@ from test_stall import DISK, LONG, WAITING, _files, _found, _route, _stalling
 from test_tools import _search_bytes
 
 import clouddiskexplorer_mcp.server as srv
+import virtualclock
 from clouddiskexplorer_mcp.client import CdexpApiError
 
 
@@ -26,7 +27,8 @@ def _waiting(text: str | None = WAITING) -> CdexpApiError:
 
 
 @pytest.fixture(autouse=True)
-def quick(monkeypatch):
+async def quick(monkeypatch):
+    virtualclock.install(monkeypatch, (srv, "_stall_clock"))
     monkeypatch.setattr(srv, "STALL_SECONDS", 0.15)
     monkeypatch.setattr(srv, "STALL_SLICE", 0.02)
     monkeypatch.setattr(srv, "STALL_POLL_SECONDS", 0.1)

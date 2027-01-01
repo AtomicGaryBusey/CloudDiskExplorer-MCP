@@ -25,12 +25,14 @@ from test_r1110b import GIB
 from test_stall import DISK, LONG, WAITING, _files, _route, _search_files, _stalling
 
 import clouddiskexplorer_mcp.server as srv
+import virtualclock
 
 CUT = "the download was cut off (ReadError)"
 
 
 @pytest.fixture
-def quick(monkeypatch):
+async def quick(monkeypatch):
+    virtualclock.install(monkeypatch, (srv, "_stall_clock"))
     monkeypatch.setattr(srv, "STALL_SECONDS", 0.15)
     monkeypatch.setattr(srv, "STALL_SLICE", 0.02)
     monkeypatch.setattr(srv, "STALL_POLL_SECONDS", 0.1)
