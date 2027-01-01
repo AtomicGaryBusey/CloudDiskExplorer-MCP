@@ -116,7 +116,9 @@ def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
     elif _ask_platform == "darwin":
         approved = _ask_mac(message)
     elif _ask_platform == "linux":
-        approved = _ask_polkit({"operation": _shown(operation, 300), "secret": _shown(", ".join(refs), 400),
+        if len(", ".join(refs)) > POLKIT_REFS_MAX:
+            raise SecretError(TOO_LONG)
+        approved = _ask_polkit({"operation": _shown(operation, 300), "secret": ", ".join(refs),
                                 "purpose": _shown(purpose, 200)})
     else:
         raise SecretError("secrets are refused on this system: a person approves each use, and this server can ask one on "
@@ -152,6 +154,8 @@ def _ask_hello(message: str) -> bool:
     except OSError:
         raise SecretError("Windows Hello's prompt could not be started") from None
     answer = done.stdout.decode("ascii", "replace").strip()
+    if answer == "TooLong":
+        raise SecretError(TOO_LONG)
     if answer in HELLO_CANNOT:
         raise SecretError(f"nobody could be asked to approve: {HELLO_CANNOT[answer]}")
     if answer == "failed" or not answer:
@@ -159,6 +163,9 @@ def _ask_hello(message: str) -> bool:
     return done.returncode == 0 and answer == "Verified"
 
 
+TOO_LONG = ("not asked: the references are too long to be shown whole to the person who approves them. Ask for fewer secrets at a "
+            "time, or for one with a shorter name")
+POLKIT_REFS_MAX = 400
 POLKIT_ACTION = "io.github.atomicgarybusey.clouddiskexplorer-mcp.use-secret"
 # The text is fixed here and the agent's words are values put into it: polkit expands no $(name) inside a value.
 POLKIT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>

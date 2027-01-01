@@ -20,6 +20,8 @@ from typing import Any
 
 ANSWERS = ("Verified", "DeviceNotPresent", "NotConfiguredForUser", "DisabledByPolicy", "DeviceBusy", "RetriesExhausted", "Canceled")
 READY = "Available"
+TOO_LONG = "TooLong"  # this program's own: the text does not fit in its window
+TEXT_SIZE = (816, 560)
 AVAILABILITY = (READY, *ANSWERS[1:5])
 _CLASS = "Windows.Security.Credentials.UI.UserConsentVerifier"
 _STATICS, _INTEROP = "af4f3f91-564c-4ddc-b8b5-973447627c65", "39e050c3-4e74-441a-8dc0-b81104df949c"
@@ -99,6 +101,23 @@ class _Windows:
         self.call(self.factory(_STATICS), 6, self.c.byref(operation), types=(self.c.c_void_p,))
         return word(self.wait(operation, 10), AVAILABILITY)
 
+    def fits(self, control: Any, text: str) -> bool:
+        """Whether the control shows the whole text, by its own font: nobody approves what they cannot see all of."""
+        c, w = self.c, self.w
+        self.user32.GetDC.restype, self.user32.GetDC.argtypes = w.HDC, [w.HWND]
+        self.user32.ReleaseDC.argtypes = [w.HWND, w.HDC]
+        self.user32.DrawTextW.argtypes = [w.HDC, w.LPCWSTR, c.c_int, c.POINTER(w.RECT), w.UINT]
+        drawn = self.user32.GetDC(control)
+        if not drawn:
+            return False
+        try:
+            box = w.RECT(0, 0, TEXT_SIZE[0], 0)
+            # Measured only: CALCRECT, WORDBREAK, EXPANDTABS, NOPREFIX, EDITCONTROL
+            high = self.user32.DrawTextW(drawn, text, -1, c.byref(box), 0x400 | 0x10 | 0x40 | 0x800 | 0x2000)
+            return 0 < high <= TEXT_SIZE[1] and box.right <= TEXT_SIZE[0]
+        finally:
+            self.user32.ReleaseDC(control, drawn)
+
     def ask(self, message: str, seconds: float) -> str:
         c, w, pointer = self.c, self.w, self.c.c_void_p
         create = self.user32.CreateWindowExW
@@ -110,8 +129,12 @@ class _Windows:
         if not window:
             return "failed"
         try:
-            if not create(0, "Static", message, 0x50000080, 12, 12, 816, 560, window, None, None, None):
+            # SS_EDITCONTROL: a run without spaces is broken, not cut at the edge (RTX measured both).
+            shown = create(0, "Static", message, 0x50002080, 12, 12, *TEXT_SIZE, window, None, None, None)
+            if not shown:
                 return "failed"
+            if not self.fits(shown, message):
+                return TOO_LONG
             self.user32.SetForegroundWindow.argtypes = self.user32.DestroyWindow.argtypes = [w.HWND]
             self.user32.SetForegroundWindow(window)
             operation = pointer()

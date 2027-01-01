@@ -124,6 +124,78 @@ def test_hello_shows_nothing_and_says_what_it_can_do_here():
         assert (done.returncode, said) == (1, "failed")
 
 
+class _User32:
+    """Records the window calls; `high` and `wide` are what the text measures, `fail` names a call that gives 0."""
+
+    def __init__(self, high=240, wide=800, fail=()):
+        self.calls, self.high, self.wide, self.fail = [], high, wide, fail
+
+    def __getattr__(self, name):
+        def call(*args):
+            count = sum(c[0] == name for c in self.calls)
+            self.calls.append((name, args))
+            if name == "DrawTextW":
+                args[3]._obj.right = self.wide
+                return self.high
+            return 0 if (name, count) in self.fail else 100 + len(self.calls)
+        self.__dict__[name] = call
+        return call
+
+
+def _window(user32, result=0):
+    import ctypes
+    from ctypes import wintypes
+    made = hello._Windows.__new__(hello._Windows)
+    made.c, made.w, made.user32, made.asked = ctypes, wintypes, user32, []
+    made.factory = lambda iid: made.asked.append(iid)
+    made.guid = lambda iid: ctypes.c_int()
+    made.string = lambda text: made.asked.append(text)
+    made.call = lambda *args, **more: made.asked.append(args[2])
+    made.wait = lambda operation, seconds: result
+    return made
+
+
+@pytest.mark.parametrize("result, said", [(0, "Verified"), (6, "Canceled"), (None, "timeout"), (-1, "failed")])
+def test_hellos_window_holds_the_whole_text_and_is_always_closed(result, said):
+    user32 = _User32(high=560, wide=816)
+    made = _window(user32, result)
+    assert made.ask("the text", 5) == said
+    created = [args for name, args in user32.calls if name == "CreateWindowExW"]
+    assert created[1][2] == "the text" and created[1][3] & 0x2080 == 0x2080 and created[1][8] == 101  # inside the first
+    measured, = (args for name, args in user32.calls if name == "DrawTextW")
+    assert measured[1] == "the text" and measured[4] & 0x2410 == 0x2410
+    assert made.asked == [hello._INTEROP, "the text", 101] and ("DestroyWindow", (101,)) in user32.calls
+
+
+@pytest.mark.parametrize("more, said", [({"high": 561}, "TooLong"), ({"wide": 817}, "TooLong"), ({"high": 0}, "TooLong"),
+                                        ({"fail": [("GetDC", 0)]}, "TooLong"), ({"fail": [("CreateWindowExW", 0)]}, "failed"),
+                                        ({"fail": [("CreateWindowExW", 1)]}, "failed")])
+def test_hello_asks_nothing_where_the_text_cannot_be_shown_whole(more, said):
+    user32 = _User32(**more)
+    made = _window(user32)
+    assert made.ask("the text", 5) == said and made.asked == []
+    assert any(name == "DestroyWindow" for name, _ in user32.calls) == (("CreateWindowExW", 0) not in more.get("fail", []))
+
+
+def test_a_text_too_long_to_show_is_said_and_is_no_denial(monkeypatch):
+    _on(monkeypatch, "win32", lambda argv: (1, hello.TOO_LONG))
+    for _ in range(2):
+        with pytest.raises(vault.SecretError, match="too long to be shown whole"):
+            _ask()
+
+
+@pytest.mark.parametrize("extra, asked", [(0, True), (1, False)])
+def test_polkit_shows_references_whole_or_asks_nothing(monkeypatch, proc, extra, asked):
+    ran = _polkit(monkeypatch)
+    refs = ["op://V/" + "a" * 190 + "/p", "op://V/" + "b" * (vault.POLKIT_REFS_MAX - 2 - 199 - 9 + extra) + "/p"]
+    if asked:
+        assert vault.approve("unlock it", refs, "p") and _details(ran[-1][0])["secret"] == ", ".join(refs)
+    else:
+        with pytest.raises(vault.SecretError, match="too long to be shown whole"):
+            vault.approve("unlock it", refs, "p")
+        assert not ran
+
+
 # -- a Linux desktop ------------------------------------------------------------------------------------------------------------
 
 @pytest.fixture
