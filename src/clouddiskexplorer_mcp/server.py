@@ -16051,14 +16051,18 @@ PROGRAMS_NOT_WHOLE_NOTE = ("programs_not_whole_note: the programs installed for 
 RAN_NOT_INSTALLED_PART_NOTE = ("ran_not_installed_note: the programs installed for some accounts alone could not all be read (the summary's "
                                "programs_not_read names the accounts, and programs_accounts_left_out true says that there are more than were "
                                "read), so a program in summary.ran_not_installed can be installed for one of them")
+PROGRAMS_FOR_ALL_NOTE = ("programs_for_all_note: the list of the programs installed for all accounts is not complete: that part of the SOFTWARE hive is "
+                         "damaged, could not be read, or has more entries than are read. So a program that is not in it can be installed, and one "
+                         "named in a launched job's summary.ran_not_installed too. Say so in the report")
 RAN_BY_ACCOUNT_NOTE = ("ran_installed_by_account_note: the programs in summary.ran_installed_by_account ran and match only an Uninstall key in an "
                        "account's own NTUSER.DAT. That account, and any program that ran as it, can write such a key, so it is no proof of an "
                        "installation. Report them beside ran_not_installed, with the key")
 RAN_FLAGS = {"not_installed_unsure": "ran_not_installed", "ran_installed_by_account": "ran_installed_by_account"}  # flag: the summary's list
 RAN_FLAG_NOTES = {
     "not_installed_unsure": ("not_installed_unsure: this launched job names programs that ran with no Uninstall entry (summary.ran_not_installed), "
-                             "and the programs installed for one account alone were not all read. So each of them can be installed for the "
-                             "account that ran it: look in that account's NTUSER.DAT before a report says that it was not installed"),
+                             "and the installed programs were not all read: those of one account alone, or (the job's programs_for_all_note) "
+                             "those for all accounts. So each of them can be installed: look in the NTUSER.DAT of the account that ran it, and in "
+                             "the SOFTWARE hive, before a report says that it was not installed"),
     "ran_installed_by_account": RAN_BY_ACCOUNT_NOTE.replace("_note:", ":", 1)}
 ACCOUNTS_NAMED = 50  # of a list of accounts or their hives; the rest is counted
 
@@ -16073,6 +16077,8 @@ def _one_account_programs(data: dict[str, Any]) -> None:
     """What the findings' programs leave out of those installed for one account alone: all of them (an older cdexp, which does not say
     it), or some accounts'."""
     for f in data.get("found") or []:
+        if isinstance(f, dict) and f.get("programs_for_all_not_whole") is True:  # also on a finding with error, which has no programs
+            data["programs_for_all_note"] = PROGRAMS_FOR_ALL_NOTE
         if not isinstance(f, dict) or not isinstance(f.get("programs"), list):
             continue
         if "programs_not_read" not in f:
@@ -16087,6 +16093,8 @@ def _ran_not_installed(analysis: Any, summary: Any) -> dict[str, str]:
         return {}
     named, own = summary.get("ran_not_installed"), summary.get("ran_installed_by_account")
     out = {"ran_installed_by_account_note": RAN_BY_ACCOUNT_NOTE} if isinstance(own, list) and own else {}
+    if summary.get("programs_for_all_not_whole") is True:  # also where no Uninstall key could be read, and nothing was compared
+        out["programs_for_all_note"] = PROGRAMS_FOR_ALL_NOTE
     if isinstance(named, list) and named:
         if "programs_not_read" not in summary:
             out["ran_not_installed_note"] = RAN_NOT_INSTALLED_NOTE
@@ -21017,11 +21025,14 @@ HELP_MORE["evtx"] += " " + ONE_WINDOWS_HELP + (
     " after and before leave out every event whose time_created is null, with no count. An event that another computer forwarded (the "
     "ForwardedEvents log) can be one: before you report that nothing was logged in a period, run that log again without them (path) and "
     "read the rows where time_created does not exist.")
-_help_more("tasks", ("Where the volume has a Windows.old, a row can set one installation's registry against the other's task file. Read the file itself "
-                     "before you report xml_changed, a task with no file or an old task's command. Old .job files are not read."))
-_help_more("ps-history", ("With no path it can leave out a history that is not in a user's profile (SYSTEM's, a service account's): find "
-                          "ConsoleHost_history.txt with cdexp_find and give what is missing as path."))
-_help_more("crypto-inventory", "SSH keys are looked for in Linux's places: on macOS and Windows no SSH row is no absence, so look in each user's .ssh folder.")
+_help_more("tasks", ("Where the volume has a Windows.old, a cdexp before ed242bb2 can set one installation's registry against the other's task file: "
+                     "read the file itself before you report xml_changed, a task with no file or an old task's command. Since then each registry goes with "
+                     "its own installation's files: software_hive names it, null where no registry is beside the task file. Old .job files are not read."))
+_help_more("ps-history", ("With no path a cdexp before ed242bb2 leaves out a history that is not in a user's profile (SYSTEM's, a service account's): "
+                          "find ConsoleHost_history.txt with cdexp_find and give what is missing as path. Since then every profile is read; user is "
+                          "null for a copy elsewhere: whose it is is not known."))
+_help_more("crypto-inventory", ("A cdexp before ed242bb2 looks for SSH keys in Linux's places only: on macOS and Windows no SSH row is no absence there, so look "
+                                "in each user's .ssh folder."))
 _help_more("persistence", (  # cdexp bfaef56f, 583a1473
     "On a Linux root (feature persistence-setuid, cdexp 95f8e4cb+ declares it), rows of kind setuid file, setgid file "
     "and setuid and setgid file: unusual ones first and counted (/usr/local is not the distribution's). On ext and XFS (cdexp 371367a5, "
@@ -21359,8 +21370,9 @@ _help_more("launched", (  # cdexp c79320b4 (round r1224's XP asks)
     "it was found; from cdexp c79320b4 an entry with no InstallLocation (most on Windows XP) is matched by the folder of a "
     "file its UninstallString or DisplayIcon names, which uninstall_match calls an inference. "
     "With system-user-programs the programs installed for one account alone are read too, and uninstall_entry then has \"(for NAME alone)\". "
-    "The summary names apart those that ran and match only an account's own key, which that account can write, and the accounts whose "
-    "programs could not be read."))
+    "summary.ran_installed_by_account (cdexp ed242bb2+) names those that ran and match only an account's own key, which that account can write; "
+    "summary.programs_not_read names the accounts whose programs could not be read, and programs_for_all_not_whole true says that the list for "
+    "all accounts is not complete."))
 _help_more("browser-history", (  # cdexp 7620a9b7 (round r1225's ask)
     "With browser-url-kind (cdexp 7620a9b7+) url_kind says what a row's URL points at: web, ftp, file (on this computer), "
     "file share (another computer's, named in host), mail (an Outlook item), program (a browser's own page), host record "
@@ -29662,7 +29674,8 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
     if gaps := _audit_gaps(analysis, summary):
         return [{"flag": "audit_log_gaps", **gaps["audit_log_gaps"]}]
     if said := _ran_not_installed(analysis, summary):  # counts only, never a program's name
-        return [{"flag": flag, "count": len(summary[key])} for flag, key in RAN_FLAGS.items() if f"{key}_note" in said]
+        unsure = {"ran_not_installed_note"} if "programs_for_all_note" in said and summary.get("ran_not_installed") else set()
+        return [{"flag": flag, "count": len(summary[key])} for flag, key in RAN_FLAGS.items() if f"{key}_note" in {*said, *unsure}]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
         return [{"flag": "known_bad", "count": summary["known_bad"]}]
     return []
@@ -30212,7 +30225,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
-                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note")
+                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note", "programs_for_all_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "

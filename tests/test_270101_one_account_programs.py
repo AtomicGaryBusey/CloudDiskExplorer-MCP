@@ -82,7 +82,7 @@ def test_launched_tells_an_accounts_own_key_from_an_installation(fields, keys):
 def test_an_accounts_own_key_is_never_called_an_installation():
     assert "no proof" in srv.RAN_BY_ACCOUNT_NOTE and "can write" in srv.RAN_BY_ACCOUNT_NOTE
     help_ = srv.ANALYSIS_HELP["launched"]
-    assert "only an account's own key, which that account can write" in help_ and "system-user-programs" in help_
+    assert "summary.ran_installed_by_account" in help_ and "system-user-programs" in help_
 
 
 def test_the_notes_say_where_such_a_program_is_and_what_a_gap_does_not_show():
@@ -137,3 +137,39 @@ async def test_cdexp_flagged_gives_it(call, monkeypatch):
     _generation(monkeypatch)
     await srv._finished(_done("launched"))
     assert {"flag": "not_installed_unsure", "count": 1} in next(iter(srv._flag_checked.values()))
+
+
+@pytest.mark.parametrize("section", [None, "programs"])
+@pytest.mark.parametrize("finding, said", [
+    ({"programs": [PROGRAM], **NEW, "programs_for_all_not_whole": True}, True), ({"programs": [PROGRAM], **NEW, "programs_for_all_not_whole": False}, False),
+    ({"programs": [PROGRAM], **NEW, "programs_for_all_not_whole": "yes"}, False), ({"error": "damaged", "programs_for_all_not_whole": True}, True)])
+async def test_the_list_for_all_accounts_can_be_cut_too(call, monkeypatch, section, finding, said):
+    _found(monkeypatch, finding)
+    out = await call("cdexp_system", disk="pc", volume="0", **({"section": section} if section else {}))
+    assert out.get("programs_for_all_note") == (srv.PROGRAMS_FOR_ALL_NOTE if said else None) and "programs_not_whole_note" not in out
+
+
+@pytest.mark.parametrize("summary, notes, flags", [
+    ({"ran_not_installed": ["a.exe"], "programs_for_all_not_whole": True}, {"programs_for_all_note"}, [{"flag": "not_installed_unsure", "count": 1}]),
+    ({"programs_for_all_not_whole": True}, {"programs_for_all_note"}, []),  # no Uninstall key could be read: nothing was compared
+    ({"ran_not_installed": [], "programs_for_all_not_whole": True}, {"programs_for_all_note"}, []),
+    ({"ran_not_installed": ["a.exe"], "programs_for_all_not_whole": False}, set(), [])])
+def test_launched_says_it_of_the_list_for_all_accounts(summary, notes, flags):
+    summary = {"programs_not_read": [], "programs_accounts_left_out": False, **summary}
+    assert set(srv._ran_not_installed("launched", summary)) == notes <= set(srv.ROW_COUNTS_TOP)
+    assert srv._summary_flags("launched", summary) == flags
+
+
+async def test_a_real_cdexp_answers_as_read_here(call):
+    """cdexp's own answer on a volume with a SOFTWARE hive: the new fields with one that has the feature, the warning with one that has not."""
+    if "winsys" not in {d["name"] for d in (await call("cdexp_list_disks"))["disks"]}:
+        pytest.skip("needs cdexp's hive writer")
+    volume = (await call("cdexp_disk_info", disk="winsys"))["volumes"][0]["label"]
+    await call("cdexp_index_volume", disk="winsys", volume=volume, wait_seconds=60)
+    out = await call("cdexp_system", disk="winsys", volume=volume)
+    finding = next(f for f in out["found"] if isinstance(f.get("programs"), list))
+    has = await srv._declared("system-user-programs")
+    assert ("programs_not_read" in finding) is has and ("programs_all_accounts_note" in out) is not has
+    if has:
+        assert finding["programs_for_all_not_whole"] is False and finding["programs_hives_not_read"] == []
+        assert all({"user", "hive", "profile"} <= set(p) for p in finding["programs"])

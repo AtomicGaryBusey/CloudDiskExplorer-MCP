@@ -56,6 +56,7 @@ NEWER_NAMES.update({
     ("clock-changes", "set_clock_read"): "b9cc069f",
     ("clock-changes", "most_fast_seconds"): "b9cc069f",
 })
+NEWER_NAMES.update({("launched", name): "ed242bb2" for name in ("ran_installed_by_account", "programs_not_read", "programs_for_all_not_whole")})
 NEWER_FEATURES.update({
     ("clock-changes", "clock-after-correction"): "b9cc069f",
     ("clock-changes", "clock-estimate-bounds"): "b9cc069f",
