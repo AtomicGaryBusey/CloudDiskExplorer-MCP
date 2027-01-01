@@ -113,3 +113,27 @@ async def test_what_was_not_compared_is_cut_too(call, monkeypatch):
     out = await call("cdexp_system", disk="pc", volume="0")
     against = out["found"][0]["programs_against"]
     assert len(against["not_compared"]) == 50 and against["not_compared_total"] == 60 and "not_compared" in out["programs_against_note"]
+
+
+@pytest.mark.parametrize("kind, summary, flags", [
+    ("launched", {"ran_not_installed": ["a.exe", "b.exe"]}, {"not_installed_unsure": 2}),
+    ("launched", {"ran_not_installed": ["a.exe"], "programs_not_read": ["eve"]}, {"not_installed_unsure": 1}),
+    ("launched", {"ran_not_installed": ["a.exe"], "programs_not_read": []}, {}),  # all read: nothing is unsure
+    ("launched", {"ran_not_installed": ["a.exe"], "programs_not_read": [], "ran_installed_by_account": ["b.exe", "c.exe", "d.exe"]},
+     {"ran_installed_by_account": 3}),
+    ("launched", {"ran_not_installed": ["a.exe"], "programs_not_read": ["eve"], "ran_installed_by_account": ["b.exe", "c.exe"]},
+     {"not_installed_unsure": 1, "ran_installed_by_account": 2}),
+    ("execution", {"ran_not_installed": ["a.exe"]}, {})])
+def test_it_is_among_the_flags_read_before_a_report(kind, summary, flags):
+    found = srv._summary_flags(kind, summary)
+    assert found == [{"flag": flag, "count": count} for flag, count in flags.items()]  # no program's name
+    assert all(srv.FLAG_NOTES[flag].startswith(f"{flag}: ") for flag in srv.RAN_FLAGS)
+
+
+async def test_cdexp_flagged_gives_it(call, monkeypatch):
+    from test_r1104 import _generation, _job
+    from test_round25 import _done
+    _job(monkeypatch, [], "launched", [], summary={"ran_not_installed": ["a.exe"]})
+    _generation(monkeypatch)
+    await srv._finished(_done("launched"))
+    assert {"flag": "not_installed_unsure", "count": 1} in next(iter(srv._flag_checked.values()))

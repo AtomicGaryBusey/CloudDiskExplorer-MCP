@@ -16054,6 +16054,12 @@ RAN_NOT_INSTALLED_PART_NOTE = ("ran_not_installed_note: the programs installed f
 RAN_BY_ACCOUNT_NOTE = ("ran_installed_by_account_note: the programs in summary.ran_installed_by_account ran and match only an Uninstall key in an "
                        "account's own NTUSER.DAT. That account, and any program that ran as it, can write such a key, so it is no proof of an "
                        "installation. Report them beside ran_not_installed, with the key")
+RAN_FLAGS = {"not_installed_unsure": "ran_not_installed", "ran_installed_by_account": "ran_installed_by_account"}  # flag: the summary's list
+RAN_FLAG_NOTES = {
+    "not_installed_unsure": ("not_installed_unsure: this launched job names programs that ran with no Uninstall entry (summary.ran_not_installed), "
+                             "and the programs installed for one account alone were not all read. So each of them can be installed for the "
+                             "account that ran it: look in that account's NTUSER.DAT before a report says that it was not installed"),
+    "ran_installed_by_account": RAN_BY_ACCOUNT_NOTE.replace("_note:", ":", 1)}
 ACCOUNTS_NAMED = 50  # of a list of accounts or their hives; the rest is counted
 
 
@@ -29622,6 +29628,8 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
         return [{"flag": "deleted_again", "count": again["deleted_again_paths"]}]
     if gaps := _audit_gaps(analysis, summary):
         return [{"flag": "audit_log_gaps", **gaps["audit_log_gaps"]}]
+    if said := _ran_not_installed(analysis, summary):  # counts only, never a program's name
+        return [{"flag": flag, "count": len(summary[key])} for flag, key in RAN_FLAGS.items() if f"{key}_note" in said]
     if analysis == "hashset" and _count(summary.get("known_bad")):  # cdexp 95a06b2's summary
         return [{"flag": "known_bad", "count": summary["known_bad"]}]
     return []
@@ -33724,6 +33732,7 @@ AUDIT_GAPS_NOTE = (
     "kernel can drop records, a rule can leave events out and old logs are deleted in rotation: it is no sign by itself that someone removed "
     "them. Say in the report that the log was not whole")
 FLAG_NOTES.update(audit_log_gaps=AUDIT_GAPS_NOTE)
+FLAG_NOTES.update(RAN_FLAG_NOTES)
 
 
 def _audit_gaps(analysis: Any, summary: Any) -> dict[str, Any]:
