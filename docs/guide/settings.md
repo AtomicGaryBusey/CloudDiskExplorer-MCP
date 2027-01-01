@@ -23,5 +23,5 @@ The tools of the server cannot change the settings. But if you let an agent run 
 | `CDEXP_MCP_KEEPASS_KEY` | The full path of the key file that opens the KeePass database | Agents cannot use secrets from KeePass |
 | `CDEXP_MCP_KEEPASS_CLI` | The full path of the program `keepassxc-cli` of KeePassXC | The server looks in the usual folders of macOS and Linux. On Windows, this setting is necessary |
 | `CDEXP_MCP_STATE_DIR` | The full path of the folder for the record of analysis numbers. Use the same folder for all servers on one computer. Do not delete the record | The server uses `.clouddiskexplorer-mcp` in your home folder |
-| `CDEXP_ALLOW_SLEEP` | `1` lets the computer go to sleep automatically while the agent waits for a tool. | macOS and Windows do not go to sleep automatically while the agent waits for a tool for more than one minute |
+| `CDEXP_ALLOW_SLEEP` | `1` lets the computer go to sleep automatically while the agent waits for a tool, and during the work of `cdexp`. | macOS and Windows do not go to sleep automatically while the agent waits for a tool for more than one minute. `cdexp` versions after 0.1.1 do the same for their work |
 | `CDEXP_CONFIG`, `CDEXP_CACHE` | The folders where `cdexp` keeps its saved disks and keys, and its cache | `cdexp` uses its usual folders |

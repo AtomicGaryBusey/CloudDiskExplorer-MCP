@@ -119,6 +119,22 @@ async def test_login_records_point_at_an_audit_log(monkeypatch, features, entry,
 def test_what_is_missing_from_the_log_is_a_flag(kind, summary, flag):
     found = srv._summary_flags(kind, summary)
     assert found == ([{"flag": "audit_log_gaps", **flag}] if flag else [])
+    assert srv._audit_gaps(kind, summary).get("audit_log_gaps") == flag
+
+
+async def test_it_leads_the_job_and_its_results(call, monkeypatch):
+    from test_r1104 import _generation, _job
+    from test_round25 import _done
+    summary = {"lost_records": 3, "kinds": {"lost records": 2}, "deleted_not_read": 1}
+    _job(monkeypatch, [], KIND, [], summary=summary)
+    _generation(monkeypatch)
+    out = await srv._finished(_done(KIND))
+    shown = {"missing_numbers": 3, "gaps": 2, "deleted_logs": 1}
+    assert out["audit_log_gaps"] == shown and list(out).index("audit_log_gaps") < list(out).index("id")
+    assert out["audit_log_gaps_note"] == srv.AUDIT_GAPS_NOTE == srv.FLAG_NOTES["audit_log_gaps"]
+    assert {"audit_log_gaps", "audit_log_gaps_note"} <= set(srv.ROW_COUNTS_TOP)
+    page = await call("cdexp_job_results", job_id="1-1")
+    assert page["audit_log_gaps"] == shown and page["audit_log_gaps_note"] == srv.AUDIT_GAPS_NOTE
 
 
 def test_the_flag_says_what_a_gap_does_not_show():
@@ -161,6 +177,8 @@ async def test_a_real_log_is_read_with_its_gap_and_its_typed_text_kept_back(call
     assert (flag["kind"], flag["missing_numbers"], flag["gaps"]) == (KIND, 3, 1)
     assert page["summary"]["left_out"] == {"file": 1} and not any(r["serial"] == 14 for r in page["rows"])
     assert any(r["serial"] == 14 for r in (await rows({"all": True}))["rows"])
+    none = await call("cdexp_run_analysis", **on, kind=KIND, wait_seconds=60, options={"grep": "no such text"})
+    assert none["job"]["result"]["rows"] == 0 and none["audit_log_gaps"]["missing_numbers"] == 3  # 0 rows of a log with a gap
     asked = await rows({"kind": "command"}, columns=["time", "command"])
     assert asked["columns_added"] == ["command_from", "note"] and asked["columns_added_note"] == srv.COLUMNS_ADDED_NOTES[KIND]
     assert {r["command_from"] for r in asked["rows"]} == {"USER_CMD", "EXECVE"}
