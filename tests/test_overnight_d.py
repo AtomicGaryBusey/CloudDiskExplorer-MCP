@@ -34,7 +34,7 @@ def test_one_dialog_names_every_reference(prefix, monkeypatch):
     assert vault.approve("unlock volume 1 of disk \"a\"", REFS, "open the archive")
     assert len(shown) == 1 and all(ref in shown[0] for ref in REFS) and "these 3 1Password secrets" in shown[0]
     vault.approve("x", REFS[0], "p")
-    assert "the 1Password secret\n" in shown[1]
+    assert "the 1Password secret:\n" in shown[1]
 
 
 def _cdexp(monkeypatch, features, answer):
