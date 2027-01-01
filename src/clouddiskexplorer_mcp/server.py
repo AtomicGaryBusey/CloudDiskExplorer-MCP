@@ -28315,6 +28315,26 @@ async def _address_pointer(summary: Any) -> dict[str, Any]:
     return {"address_note": ADDRESS_NOTE}
 
 
+AUDIT_LOG = "/var/log/audit/audit.log"  # cdexp linuxaudit.FOLDER, and the name of the log that auditd writes now
+AUDIT_NOTE = ("audit_call: this volume has the Linux audit log too, which these login records are not read from: sign-ins "
+              "and refused ones as the kernel, sshd and sudo recorded them, and what each account ran, where its rules ask for it")
+
+
+async def _audit_pointer(disk: Any, volume: Any) -> dict[str, Any]:
+    """A logins job on a volume with an audit log names kind linuxaudit, where declared and not run here yet."""
+    try:
+        if not disk or not volume or any(run[:3] == (disk, volume, "linuxaudit") for run in _runs.values()) \
+                or not await _declared("linuxaudit"):
+            return {}
+        entry, _ = await client.get("disks", disk, "volumes", volume, "entry", params={"path": AUDIT_LOG})
+    except Exception:  # noqa: BLE001 - a pointer never fails a call
+        return {}
+    if not isinstance(entry, dict) or entry.get("kind") != "file" or entry.get("deleted"):
+        return {}
+    return {"audit_note": AUDIT_NOTE, "audit_call": {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": disk, "volume": volume, "kind": "linuxaudit"}}}
+
+
 def _cut_mail_message(message: str) -> dict[str, Any]:
     """message cut at the last note's end ("; ") before MAIL_MESSAGE_KEEP, with message_cut and its note."""
     at = message.rfind("; ", 0, MAIL_MESSAGE_KEEP)
@@ -28587,6 +28607,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
         out.update(_no_kernel_counts(page.get("summary")))
     if analysis == "logins":
         out.update(await _address_pointer(page.get("summary")))
+        out.update(await _audit_pointer(job.get("disk"), job.get("volume")))
     if analysis == "mail" and _bodies_left_out(rows):
         out["bodies_note"] = MAIL_BODIES_NOTE
     if analysis == "mail":

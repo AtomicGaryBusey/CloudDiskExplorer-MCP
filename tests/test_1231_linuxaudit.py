@@ -88,6 +88,28 @@ def test_the_help_says_what_a_row_does_not_prove():
         assert words in text, words
 
 
+@pytest.mark.parametrize(("features", "entry", "ran", "given"), [
+    ([KIND], {"kind": "file", "deleted": False}, None, True), ([KIND], {"kind": "file", "deleted": False}, "1", True),
+    ([], {"kind": "file", "deleted": False}, None, False), ([KIND], {"kind": "file", "deleted": True}, None, False),
+    ([KIND], {"kind": "dir", "deleted": False}, None, False), ([KIND], None, None, False),
+    ([KIND], {"kind": "file", "deleted": False}, "0", False)])  # run here already, on this volume
+async def test_login_records_point_at_an_audit_log(monkeypatch, features, entry, ran, given):
+    asked = []
+
+    async def get(*segments, params=None):
+        asked.append((segments, params))
+        if entry is None:
+            raise srv.CdexpApiError(404, "not_found", "no such entry")
+        return entry, {}
+    _features(monkeypatch, features)
+    monkeypatch.setattr(srv.client, "get", get)
+    monkeypatch.setattr(srv, "_runs", {"1-1": ("d", ran, KIND, {})} if ran else {})
+    out = await srv._audit_pointer("d", "0")
+    assert out == ({"audit_note": srv.AUDIT_NOTE, "audit_call": {"tool": "cdexp_run_analysis", "arguments": {
+        "disk": "d", "volume": "0", "kind": KIND}}} if given else {})
+    assert all(a == (("disks", "d", "volumes", "0", "entry"), {"path": "/var/log/audit/audit.log"}) for a in asked)
+
+
 @pytest.mark.parametrize("kind", ["lnk", "jumplists"])
 def test_the_help_says_whose_command_a_shortcut_shows(kind):
     assert "lnk-as-windows (cdexp 2f374992+)" in srv.ANALYSIS_HELP[kind] and "that Windows itself uses" in srv.ANALYSIS_HELP[kind]
@@ -103,6 +125,9 @@ async def test_a_real_log_is_read_with_its_gap_and_its_typed_text_kept_back(call
     await call("cdexp_index_volume", **on, wait_seconds=60)
     triage = await call("cdexp_triage", **on)
     assert any(isinstance(line, str) and line.startswith("linuxaudit (") for line in triage["suggested_analyses"])
+
+    logins = await call("cdexp_run_analysis", **on, kind="logins", wait_seconds=60)
+    assert logins["job"]["audit_note"] == srv.AUDIT_NOTE and logins["job"]["audit_call"]["arguments"] == {**on, "kind": KIND}
 
     async def rows(options, **more):
         job = await call("cdexp_run_analysis", **on, kind=KIND, wait_seconds=60, options=options)
