@@ -9983,6 +9983,8 @@ async def cdexp_read_file(
         out.update(never, never_read_note=NEVER_READ_NOTE)
     if wrong := _data_errors(told):
         out.update(wrong, data_errors_note=DATA_ERRORS_NOTE)
+    if sealed := _encrypted(told):
+        out.update(sealed, encrypted_note=ENCRYPTED_NOTE)
     if passed := _damage_passed(told):
         out.update(passed, **_damage_notes([passed]))
     file_end = None
@@ -10120,6 +10122,20 @@ def _data_errors(told: dict[str, str]) -> dict[str, Any]:
         return {}
     match = DATA_ERRORS_COUNT.match(unquote(value)) if isinstance(value, str) else None
     return {"data_errors": {"bytes": int(match[1]) if match else None}}
+
+
+# cdexp 60b42151 (encrypted-said, asked for here): a file that its file system encrypts (EFS, fscrypt) is read as it is stored. Until then its
+# hash, and no match in it, came with no word of that. The header is about the stream asked for.
+ENCRYPTED_FEATURE = "encrypted-said"
+ENCRYPTED_NOTE = ("encrypted (efs: Windows' file encryption; fscrypt: that of Linux and Android; null: not known which): the file system encrypts "
+                  "this file, and what was read is the stored, encrypted bytes. So its hash is not the hash of what its user saw, and matches no "
+                  "known file or copy; no match in it, or no known type, says nothing of its contents. Say that the contents could not be read")
+
+
+def _encrypted(told: dict[str, str]) -> dict[str, Any]:
+    """{"encrypted": "efs" or "fscrypt"} from a download's headers; {} where cdexp sent none; null for another word."""
+    value = {str(k).casefold(): v for k, v in told.items()}.get("x-cdexp-encrypted")
+    return {} if value is None else {"encrypted": value if value in ("efs", "fscrypt") else None}
 
 
 # cdexp 9c84d85d (damage-passed): a Btrfs file read through tree blocks damaged in every copy, or an NTFS file whose MFT record
@@ -11857,6 +11873,8 @@ def _batch(items: list[dict[str, Any]], paths: list[Any], left_key: str, given: 
             result["never_read_note"] = NEVER_READ_NOTE
         if any("data_errors" in item for item in items):
             result["data_errors_note"] = DATA_ERRORS_NOTE
+        if any("encrypted" in item for item in items):
+            result["encrypted_note"] = ENCRYPTED_NOTE
         result.update(_damage_notes(items))
         if any("data_is" in item for item in items):
             result["data_is_note"] = HASHED_NOTHING_NOTE
@@ -11968,7 +11986,7 @@ async def cdexp_read_files(
                 item["truncated_by"] = "max_bytes_each"
             if kinds:
                 item.update(_download_kind(told, short=True, link_cut=link_cut))
-            item.update({**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told)})
+            item.update({**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_encrypted(told), **_damage_passed(told)})
             item.update(_partial_read(cut, 0, data, PARTIAL_READ_SHORT))  # backlog item 45
             item.update(_cut_fields(cut, note=False))
             # Cut to its share rather than left out: the start is what a batch is for.
@@ -12153,7 +12171,7 @@ async def cdexp_file_types(
                                         "mismatch": cdexp_says["type_mismatch"] is not None}
             entry.update(linked)
             entry.update(_cut_fields(cut, note=False))
-            entry.update({**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told)})  # a deleted file's type can be a later file's, as its bytes can
+            entry.update({**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_encrypted(told), **_damage_passed(told)})  # a deleted file's type can be a later file's, as its bytes can
         except CdexpApiError as exc:
             entry = {**given, "error": await _item_error(exc, disk, volume, item.path, links)}
         except ToolError as exc:
@@ -12786,6 +12804,8 @@ async def cdexp_search_file(
         result.update(never, never_read_note=NEVER_READ_NOTE)
     if wrong := _data_errors(told):
         result.update(wrong, data_errors_note=DATA_ERRORS_NOTE)
+    if sealed := _encrypted(told):
+        result.update(sealed, encrypted_note=ENCRYPTED_NOTE)
     await _damage_later(told, scanned, disk, volume, body)
     if passed := _damage_passed(told):
         result.update(passed, **_damage_notes([passed]))
@@ -14172,6 +14192,8 @@ async def cdexp_search_files(
             notes.append(NEVER_READ_NOTE)
         if any("data_errors" in f for f in marked):
             notes.append(DATA_ERRORS_NOTE)
+        if any("encrypted" in f for f in marked):
+            notes.append(ENCRYPTED_NOTE)
         notes.extend(_damage_notes(marked).values())
         out = {"_untrusted": UNTRUSTED, **unread, "encodings": encodings, "selected": len(rows),
                "incomplete": incomplete, "offset": offset, "files_scanned": scanned_files,
@@ -14285,7 +14307,7 @@ async def cdexp_search_files(
                 # A first file cut at max_seconds (flow_by) is kept, and the loop's own time check stops the run before
                 # the next file; after the last one the selection is done (stopped None), the file's stopped says it.
                 await _damage_later(told, read, disk, volume, body)
-                marks = {**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told)}
+                marks = {**_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_encrypted(told), **_damage_passed(told)}
                 if not (matches or why) and (doubts := _unsure_marks(marks)):  # no match in what was read is not none in the file
                     unsure_files += 1
                     for mark in doubts:
@@ -14611,6 +14633,7 @@ async def cdexp_hash_files(
     seconds = await _declared(SECOND_FAT_FEATURE)
     nevers = await _declared(NEVER_READ_FEATURE)
     wrongs = await _declared(DATA_ERRORS_FEATURE)
+    sealeds = await _declared(ENCRYPTED_FEATURE)
     passes = (dict.fromkeys(DAMAGE_NOTES if await _declared(BTRFS_CONTENTS_FEATURE) else ["damage_passed"], True)
               if await _declared(DAMAGE_PASSED_FEATURE) else {})
     # The longest marks a file can have; until 2026-12-24 they were not in the placeholder, only the notes were.
@@ -14618,6 +14641,7 @@ async def cdexp_hash_files(
              **(_second_fat({"x-cdexp-second-fat": f"{'9' * 15} {'9' * 15}"}) if seconds else {}),
              **(_never_read({"x-cdexp-never-read": f"up to {'9' * 15} of "}) if nevers else {}),
              **(_data_errors({"x-cdexp-data-errors": f"{'9' * 15} of "}) if wrongs else {}),
+             **(_encrypted({"x-cdexp-encrypted": "fscrypt"}) if sealeds else {}),
              **passes}
     for path in paths:
         # Stop before reading a file whose result would not fit, so nothing is hashed and then dropped.
@@ -14629,6 +14653,7 @@ async def cdexp_hash_files(
                             **({"second_fat_note": SECOND_FAT_NOTE} if seconds else {}),
                             **({"never_read_note": NEVER_READ_NOTE} if nevers else {}),
                             **({"data_errors_note": DATA_ERRORS_NOTE} if wrongs else {}),
+                            **({"encrypted_note": ENCRYPTED_NOTE} if sealeds else {}),
                             "kind_note": NO_FILE_NOTE,
                             "data_is_note": HASHED_NOTHING_NOTE,  # its data may be nothing but zeros (acf_4edf5a97)
                             **_damage_notes([passes])}) \
@@ -14680,7 +14705,7 @@ async def cdexp_hash_files(
             await _damage_later(told, size, disk, volume, body)
             item: dict[str, Any] = {"path": path, "bytes": size, "md5": digests[0].hexdigest(),
                                     "sha1": digests[1].hexdigest(), "sha256": digests[2].hexdigest(),
-                                    **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_damage_passed(told),
+                                    **_link_fields(entry, "hash"), **_recovery(told), **_second_fat(told), **_never_read(told), **_data_errors(told), **_encrypted(told), **_damage_passed(told),
                                     **({"data_is": "only_zeros" if size else "empty"} if zeros else {}),
                                     **({"kind": "other"} if entry.get("kind") == "other" and not size else {})}
             if crc32:
@@ -30266,7 +30291,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
                   "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note", "programs_for_all_note",
                   "left_out_no_time", "left_out_no_time_note", "other_devices", "other_devices_note", "other_places", "other_places_note",
-                  "header_times_other", "header_times_other_note", "elsewhere", "elsewhere_note", "installations_count",
+                  "header_times_other", "header_times_other_note", "elsewhere_count", "elsewhere_count_note", "installations_count",
                   "installations_count_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
@@ -33849,11 +33874,11 @@ SAID_COUNTS = {
 # cdexp 6c9ce059 (feature elsewhere): the kinds that count the files of their own that are not at the usual place. lnk has had its own
 # count and offer since 98b38d4 (_lnk_elsewhere).
 ELSEWHERE_KINDS = ("evtx", "prefetch", "srum", "search-index", "jumplists", "shellbags", "explorer", "sticky-notes", "google-drive", "clock-changes")
-ELSEWHERE_NOTE = ("elsewhere counts files of this kind that are on the volume and not at the usual place (an older installation in Windows.old, "
+NOT_USUAL_PLACE_NOTE = ("elsewhere_count: so many files of this kind are on the volume and not at the usual place (an older installation in Windows.old, "
                   "another Windows folder, or a copy). This job did not read them, and its notes say where they are. Before you report that "
                   "something is absent, run the kind again with path for each (clock-changes takes no path: run evtx on those logs), and keep what "
                   "they tell apart from this installation's")
-SAID_COUNTS.update({(kind, "elsewhere"): ELSEWHERE_NOTE for kind in ELSEWHERE_KINDS})
+SAID_COUNTS.update({(kind, "elsewhere"): NOT_USUAL_PLACE_NOTE for kind in ELSEWHERE_KINDS})
 # The same cdexp names the installations whose records a job's rows are of, where there are more than one. Their folders are evidence: counted here.
 INSTALLATION_NOTES = {
     "execution": "installations_count: the rows are of so many Windows installations, or copies of one (summary.installations has their folders), and "
@@ -33862,7 +33887,7 @@ INSTALLATION_NOTES = {
                 "(summary.installations has their folders), so a run count or a first time can be of an older one. Run execution before you report "
                 "one: it has a row for each, and the artifact says which installation",
 }
-FLAG_NOTES.update({name: note for (_, name), note in SAID_COUNTS.items()})
+FLAG_NOTES.update({"elsewhere_count" if name == "elsewhere" else name: note for (_, name), note in SAID_COUNTS.items()})
 FLAG_NOTES["installations_count"] = ("installations_count: this job's rows are of more than one Windows installation, or copies of one, and launched adds "
                                      "their runs together. Say of which installation a run is: the artifact of an execution row tells")
 
@@ -33871,7 +33896,8 @@ def _said_counts(analysis: Any, summary: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for (kind, name), note in SAID_COUNTS.items():
         if kind == analysis and isinstance(summary, dict) and (count := _count(summary.get(name))):
-            out |= {name: count, f"{name}_note": note}
+            shown = "elsewhere_count" if name == "elsewhere" else name  # elsewhere_note is ELSEWHERE_NOTE's, of the files that rows name
+            out |= {shown: count, f"{shown}_note": note}
     folders = summary.get("installations") if isinstance(summary, dict) else None
     if (note := INSTALLATION_NOTES.get(str(analysis))) and isinstance(folders, list) and len(folders) > 1:
         out |= {"installations_count": len(folders), "installations_count_note": note}

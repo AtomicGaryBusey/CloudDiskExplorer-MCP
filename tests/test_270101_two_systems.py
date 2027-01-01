@@ -19,10 +19,17 @@ async def test_files_at_another_place_lead_the_job_and_its_pages(call, monkeypat
     _job(monkeypatch, [], kind, [], summary={"elsewhere": 3})
     _generation(monkeypatch)
     out = await srv._finished(_done(kind))
-    assert (out["elsewhere"], out["elsewhere_note"]) == (3, srv.ELSEWHERE_NOTE) and list(out).index("elsewhere") < list(out).index("id")
+    assert (out["elsewhere_count"], out["elsewhere_count_note"]) == (3, srv.NOT_USUAL_PLACE_NOTE) and list(out).index("elsewhere_count") < list(out).index("id")
     page = await call("cdexp_job_results", job_id="1-1")
-    assert page["elsewhere"] == 3 and {"flag": "elsewhere", "count": 3} in srv._summary_flags(kind, {"elsewhere": 3})
-    assert set(srv.ROW_COUNTS_TOP) >= {"elsewhere", "elsewhere_note", "installations_count", "installations_count_note"}
+    assert page["elsewhere_count"] == 3 and {"flag": "elsewhere_count", "count": 3} in srv._summary_flags(kind, {"elsewhere": 3})
+    assert set(srv.ROW_COUNTS_TOP) >= {"elsewhere_count", "elsewhere_count_note", "installations_count", "installations_count_note"}
+
+
+def test_it_takes_no_other_notes_name():
+    """Its first form had the name of the note on rows that name such a file, and replaced it (the whole suite found it)."""
+    said = srv._said_counts("explorer", {"elsewhere": 3})
+    assert set(said) == {"elsewhere_count", "elsewhere_count_note"} and srv.ELSEWHERE_NOTE not in said.values()
+    assert said["elsewhere_count_note"] == srv.FLAG_NOTES["elsewhere_count"]
 
 
 def test_a_shortcut_job_keeps_its_own_count():
