@@ -16112,6 +16112,43 @@ def _unlisted_programs(data: dict[str, Any]) -> None:
         data |= {"programs_unlisted": count, "programs_unlisted_note": PROGRAMS_UNLISTED_NOTE}
 
 
+# cdexp 062b9348 (feature store-packages): the packages of the Microsoft Store that each account has registered. Before, a cdexp's list of programs
+# had none of them, and only one of its own notes said so.
+WINDOWS_STORE_BUILD = 9200  # Windows 8, the first with such packages
+STORE_NOT_LISTED_NOTE = ("store_not_listed_note: this cdexp does not list apps of the Microsoft Store, which have no Uninstall key (cdexp 062b9348+ "
+                         "does). So an app that is not in programs can still be installed: look for its folder in /Program Files/WindowsApps, and in "
+                         "each account's AppData/Local/Packages")
+STORE_NOT_WHOLE_NOTE = ("store_not_whole_note: store_packages is not complete. store_packages_not_read names accounts whose UsrClass.dat could not be "
+                        "read, or not in full, and store_packages_accounts_left_out true says that there are more accounts than were read. So an "
+                        "app that is not here can still be installed for one of them")
+STORE_RAN_NOTE = ("store_ran_note: an app of the Microsoft Store has no Uninstall key, so one that is installed is in summary.ran_not_installed too. "
+                  "Before you call a program not installed, see its row: paths under WindowsApps, and store_package where the row has it (cdexp "
+                  "955398bf+), which says for which accounts it is registered")
+STORE_KEPT = 10  # of store_packages, before any other list is cut for the page
+
+
+def _store_packages(data: dict[str, Any], budget: int) -> None:
+    """Say what store_packages leaves out, and where the page is too small, cut it before the lists that name fewer parts of Windows."""
+    for f in data.get("found") or []:
+        if not isinstance(f, dict):
+            continue
+        if isinstance(f.get("store_packages"), list):
+            if f.get("store_packages_not_read") or f.get("store_packages_accounts_left_out") is True:
+                _named_cut(f, "store_packages_not_read")
+                data["store_not_whole_note"] = STORE_NOT_WHOLE_NOTE
+        elif isinstance(f.get("programs"), list) and re.fullmatch(r"[0-9]{4,6}", str(f.get("build"))) and int(f["build"]) >= WINDOWS_STORE_BUILD:
+            data["store_not_listed_note"] = STORE_NOT_LISTED_NOTE
+    for f in data.get("found") or []:
+        while isinstance(f, dict) and isinstance(kept := f.get("store_packages"), list) and len(kept) > STORE_KEPT and _size(data) > budget:
+            f.setdefault("store_packages_total", len(kept))
+            f["store_packages"] = kept[:max(STORE_KEPT, len(kept) // 2)]
+
+
+def _store_apps_ran(analysis: Any, summary: Any) -> dict[str, str]:
+    named = summary.get("ran_not_installed") if analysis == "launched" and isinstance(summary, dict) else None
+    return {"store_ran_note": STORE_RAN_NOTE} if isinstance(named, list) and named else {}
+
+
 def _one_account_programs(data: dict[str, Any]) -> None:
     """What the findings' programs leave out of those installed for one account alone: all of them (an older cdexp, which does not say
     it), or some accounts'."""
@@ -16452,7 +16489,7 @@ LINUX_UNREAD_NOTE = ("cdexp could not read this volume's Linux account files (th
 
 # cdexp 24864031 and bc22161e (linux-system, round r1212's item 4c): a Linux finding's lists, halved to fit a page as
 # the others' are.
-SYSTEM_LISTS = ("programs", "profiles", "os_installs", "kernels", "boots", "install_clues")
+SYSTEM_LISTS = ("programs", "store_packages", "profiles", "os_installs", "kernels", "boots", "install_clues")
 BOOTS_SHOWN, BOOTS_EDGE = 20, 5
 BOOTS_NOTE = ("boots: the first {first} and the last {last} of {total}, in cdexp's order; rest_calls reads the others, "
               "and they are in the kernel logs (cdexp_read_file of /var/log/kern.log, syslog or messages, or text-logs)")
@@ -16496,7 +16533,7 @@ SYSTEM_TRIMMED = tuple(k for k in SYSTEM_LISTS if k != "boots")
 
 # Hunt 3, item 2: a list cut to fit the page is read on with section and offset, as cdexp_accounts' are. programs_* are
 # programs_against's lists.
-SystemSection = Literal["programs", "profiles", "os_installs", "kernels", "boots", "install_clues", "programs_added",
+SystemSection = Literal["programs", "store_packages", "profiles", "os_installs", "kernels", "boots", "install_clues", "programs_added",
                         "programs_removed", "programs_changed", "programs_duplicates"]
 SYSTEM_REST_ROOM = 3000  # a rest_calls of every list
 
@@ -16542,6 +16579,7 @@ async def cdexp_system(
         _one_account_programs(whole)
         _unlisted_programs(whole)
         _lighter_programs(whole, PAGE_BUDGET - 2000)
+        _store_packages(whole, PAGE_BUDGET - 2000)
 
     data = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, SYSTEM_TRIMMED, since="e1d0b27",
                                    within=PROGRAM_TIMES, oversized={"linux": SYSTEM_LINUX_OVERSIZED},
@@ -16815,6 +16853,8 @@ async def _system_section(disk: str, volume: str, section: str, offset: int) -> 
         if section == "programs":
             _one_account_programs(data)
             _unlisted_programs(data)
+        if section in ("programs", "store_packages"):
+            _store_packages(data, sys.maxsize)
         _one_section(data, section, offset)
 
     out = await _windows_findings(disk, volume, "system", SYSTEM_TIMES, (section,), since="e1d0b27", within=PROGRAM_TIMES,
@@ -21426,6 +21466,9 @@ _help_more("launched", (  # cdexp 221bf915 (r1220 HC r1 item 5)
     "From cdexp 221bf915 each row's folders counts the folders its program's name was seen in; a row joining "
     "programs of one name from more than one folder is named in a note and summary.joined_folders (counts summed; "
     "per_path splits them)."))
+_help_more("launched", (
+    "From cdexp 955398bf (feature launched-store-package) store_package names the Microsoft Store package that a program's folder is of, and the "
+    "accounts it is registered for; such a program has no Uninstall key and is in summary.ran_not_installed too."))
 _help_more("launched", (  # cdexp c79320b4 (round r1224's XP asks)
     "uninstall_entry is the program's Uninstall entry (summary.ran_not_installed names programs that ran with none), and uninstall_match how "
     "it was found; from cdexp c79320b4 an entry with no InstallLocation (most on Windows XP) is matched by the folder of a "
@@ -28896,7 +28939,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_left_out_no_time(analysis, page.get("summary")), **_said_counts(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_left_out_no_time(analysis, page.get("summary")), **_said_counts(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_store_apps_ran(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -30289,7 +30332,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "ext_rows_mostly", "ext_rows_mostly_at_least", "ext_rows_mostly_note",
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
-                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note", "programs_for_all_note",
+                  "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "store_ran_note", "ran_installed_by_account_note", "programs_for_all_note",
                   "left_out_no_time", "left_out_no_time_note", "other_devices", "other_devices_note", "other_places", "other_places_note",
                   "header_times_other", "header_times_other_note", "elsewhere_count", "elsewhere_count_note", "installations_count",
                   "installations_count_note")
@@ -33442,6 +33485,7 @@ async def cdexp_job_results(
     extra.update(_left_out_no_time(page.get("analysis"), summary))
     extra.update(_said_counts(page.get("analysis"), summary))
     extra.update(_ran_not_installed(page.get("analysis"), summary))
+    extra.update(_store_apps_ran(page.get("analysis"), summary))
     extra.update(_journal_lost(page.get("analysis"), page.get("summary")))
     if not offset and not scan:
         extra.update(await _save_all(page.get("analysis"), total))

@@ -640,6 +640,8 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `elsewhere_count` on ten Windows kinds (files of the kind in `Windows.old`, another Windows folder or a copy, not read), and `installations_count` on `execution` and `launched` | `6c9ce059` (feature `elsewhere`, after 0.1.2) |
 | `programs_unlisted` in `cdexp_system`, and `system_component`, `parent_key` and `release_type` of a program | `6c9ce059` (feature `program-system-component`, after 0.1.2) |
 | `encrypted` (`efs` or `fscrypt`) on a file that is read, hashed, typed or searched as it is stored, encrypted | `60b42151` (feature `encrypted-said`, after 0.1.2; an older one gives such bytes and hashes with no word of it) |
+| `store_packages` in `cdexp_system`, a list of its own with `section`: the Microsoft Store apps of each account | `062b9348` (feature `store-packages`, after 0.1.2; with an older one a note says that they are not listed) |
+| `store_package` of a `launched` row | `955398bf` (feature `launched-store-package`, after 0.1.2) |
 
 ## Changes that break older callers
 
