@@ -457,6 +457,44 @@ async def test_without_logs_is_passed_noted_and_refused_by_an_older_cdexp(call, 
     assert not asked
 
 
+OLDER = ("the hive's last write did not finish (sequence numbers 11 and 10). None of its logs' entries 10 to 15 is applied: some are "
+         "missing, and entries 10 to 10, which follow the hive's number, would set the time of 1 key(s) back and of none forward, so "
+         "they are taken as older than the hive. This is told from the keys' times")
+
+
+@pytest.mark.parametrize("asked, plain_notes, value, note, compared", [
+    (False, [OLDER], "other", "REG_OLDER_NOTE", True), (False, [OLDER], "x", None, True),  # this key is the same in both
+    (False, ["None of its logs' entries 1 to 2 is applied"], "other", None, False),
+    (True, [OLDER], "other", "REG_OLDER_ASKED_NOTE", False), (True, ["entries follow on"], "other", None, False),
+    (True, None, "other", None, False)])  # the plain reading failed: nothing is said, and the call stands
+async def test_log_entries_older_than_the_hive_are_told(call, monkeypatch, asked, plain_notes, value, note, compared):
+    """cdexp fddea847: the plain reading leaves them out and says so; the one asked for does not say that they are older."""
+    def answer(params):
+        on = "out_of_sequence" in params
+        if not on and plain_notes is None:
+            raise srv.CdexpApiError(500, "failed", "no")
+        return {"key": "K", "written": None, "subkeys": [], "values": [{"name": "N", "type": "REG_SZ", "data": value if on else "x"}],
+                "replay": {"dirty": True, "format": "new", "applied": int(on), "out_of_sequence": False, "notes": [] if on else plain_notes}}
+    real = srv.client.get
+
+    async def get(*segments, params=None):
+        return (answer(params), {}) if segments[-1] == "registry" else await real(*segments, params=params)
+    monkeypatch.setattr(srv.client, "get", get)
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    out = await call("cdexp_registry", disk="ntfs", volume="0", hive="/NTUSER.DAT", key="K", **({"out_of_sequence": True} if asked else {}))
+    assert out.get("out_of_sequence_note" if asked else "not_applied_note") == (note and getattr(srv, note))
+    assert ("out_of_sequence_differs" in out) == compared and ("not_applied_note" in out) == (bool(note) and not asked)
+
+
+@pytest.mark.parametrize("dirty, applied", [(False, 2), (True, 0)])
+async def test_the_plain_reading_is_looked_at_only_where_entries_can_be_older(call, monkeypatch, dirty, applied):
+    asked: list = []
+    _registry(monkeypatch, [], asked, {"dirty": dirty, "format": "new", "applied": applied, "out_of_sequence": False, "notes": [OLDER]})
+    _features(monkeypatch, ["registry", srv.REG_UNORDERED_FEATURE])
+    out = await call("cdexp_registry", disk="ntfs", volume="0", hive="/NTUSER.DAT", key="K", out_of_sequence=True)
+    assert len(asked) == 1 and "out_of_sequence_note" not in out
+
+
 async def test_out_of_sequence_is_passed_noted_and_refused_by_an_older_cdexp(call, monkeypatch):
     asked: list = []
     replay = {"dirty": True, "format": "new", "applied": 3, "out_of_sequence": True, "notes": ["a gap"]}

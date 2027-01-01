@@ -1086,17 +1086,17 @@ IS_DIRECTORY_NOTE = ("it is a folder: cdexp_ls lists what it holds (cdexp_find w
 # default that asks a person in the GUI. This server sends no confirmation (whether agents may give one is the owner's
 # to decide), so the refusal stands, with these fixed words; ls and find rows of such files carry known_bad (the sets).
 KNOWN_BAD = "known_bad"
-KNOWN_BAD_NOTE = ("a finished hashset job matched this file to a known-bad hash set, and cdexp asks a person to confirm "
+KNOWN_BAD_NOTE = ("cdexp's hashset matched this file to a known-bad hash set, and cdexp asks a person to confirm "
                   "before such a file's bytes are read: this server does not confirm it, so its contents are not read "
                   "here. The match is the finding: report it with the set named. cdexp_stat still gives its "
-                  "metadata, and the hashset job's rows its hashes; a person can read the file in cdexp")
+                  "metadata, and a hashset job's rows its hashes; a person can read the file in cdexp")
 # cdexp known-bad-kept (named by its session on 2026-12-31, before its commit): a refusal can also mean that the kept marks could
 # not be read. It then names no set, and the words above would report a match that nobody found.
 MARKS_UNREAD_NOTE = ("cdexp could not read its marks of files that matched a known-bad hash set, so whether this one did is not "
                      "known: do not report it as known-bad, nor as not. It is the same for every file of this disk. cdexp asks a "
                      "person to confirm before such bytes are read, and this server does not confirm it. Try once more, as the "
                      "marks may have been in use; if it stays, tell the person what cdexp advises. cdexp_stat still gives metadata")
-KNOWN_BAD_ROWS_NOTE = ("known_bad_rows counts the entries on this page that a finished hashset job matched to a "
+KNOWN_BAD_ROWS_NOTE = ("known_bad_rows counts the entries on this page that cdexp's hashset matched to a "
                        "known-bad set (known_bad names the sets): report each. cdexp refuses to read such a file's "
                        "bytes until a person confirms, which this server does not do; cdexp_stat gives its metadata")
 
@@ -1393,13 +1393,14 @@ async def _skipped_info(disk: str) -> dict[str, Any] | None:
 # finished hashset job on the volume matched. cdexp's manifest and this server's logs say it at each copy (notes), so a job gives a few.
 KNOWN_BAD_LISTED = 100
 KNOWN_BAD_COPIES_ROOM = 2000
-KNOWN_BAD_COPIES_NOTE = ("known_bad_copies: files of this export with the contents of a file that a finished hashset job matched to a known-bad "
+KNOWN_BAD_COPIES_NOTE = ("known_bad_copies: files of this export with the contents of a file that cdexp's hashset matched to a known-bad "
                          "hash set, the first ones with the sets. The copies are in the export folder now: say so to the person first, and that they "
                          "must not open or run them. notes in cdexp-manifest.csv and in the provenance logs says it at each such copy")
 # cdexp 86b03c72 (export-known-bad-compared, asked for here): how much of the volume was looked up, so that no match is not read as "good".
 _NO_MATCH = "; an export with no known_bad_copies is then no sign that the copies are harmless"
 KNOWN_BAD_COMPARED = {
-    "no": "no file of this volume was looked up in a known-bad hash set since cdexp started" + _NO_MATCH,
+    "no": ("no file of this volume is on record as looked up in a known-bad hash set (a new index clears that record, and so can a restart "
+           "of cdexp)") + _NO_MATCH,
     "part": "only a part of this volume's files was looked up in a known-bad hash set (a path or a size limit, or files not read)" + _NO_MATCH,
     "live": "every live file of this volume was looked up in a known-bad hash set, but no deleted file and no alternate data stream",
     "all": "every file of this volume was looked up in a known-bad hash set, the deleted ones too, but no alternate data stream"}
@@ -17304,6 +17305,16 @@ REG_ALONE_NOTE = ("without_logs: as asked, this is the hive file alone, and what
 # agents could not tell whether to read again with out_of_sequence. cdexp's note (registry._replay_new) is matched by
 # its fixed words, never echoed.
 REG_NOT_APPLIED_MARKS = ("which do not follow the hive's", "so none was applied")
+# cdexp fddea847: entries that do follow the hive's number, then a gap, and that would only set its keys' times back. It applied
+# them before, which put older contents back.
+REG_OLDER_MARKS = ("None of its logs' entries", "so they are taken as older than the hive")
+REG_OLDER_NOTE = ("not_applied_note: replay's notes say the hive's last write did not finish and that none of its logs' entries was "
+                  "applied, as by the keys' times they are older than the hive. These keys and values are the hive file's own. "
+                  "Whether newer changes are missing is not known. out_of_sequence: true applies the entries: older values, by "
+                  "those times, which can be set by hand. Say in a report which reading a finding comes from")
+REG_OLDER_ASKED_NOTE = ("out_of_sequence: as asked, the entries of the hive's logs were applied that the plain reading leaves out as "
+                        "older than the hive (by the keys' times, which can be set by hand): what differs from the plain reading is "
+                        "unverified, and probably older. Say in a report which reading a finding comes from")
 REG_NOT_APPLIED_NOTE = (
     "not_applied_note: replay's notes say the hive's transaction logs hold entries that do not follow its sequence "
     "number, so none was applied. These keys and values are the hive file's own: anything Windows logged and had not "
@@ -17372,10 +17383,22 @@ async def _out_of_sequence_compared(disk: str, volume: str, params: dict[str, An
             "out_of_sequence_compared_note": REG_COMPARED_NOTE}
 
 
-def _logs_not_applied(replay: dict[str, Any]) -> bool:
+def _logs_not_applied(replay: dict[str, Any], marks: tuple[str, ...] = REG_NOT_APPLIED_MARKS) -> bool:
     """Whether cdexp's replay notes say log entries out of sequence were not applied (the plain reading)."""
     notes = replay.get("notes") if isinstance(replay.get("notes"), list) else []
-    return any(isinstance(n, str) and all(m in n for m in REG_NOT_APPLIED_MARKS) for n in notes)
+    return any(isinstance(n, str) and all(m in n for m in marks) for n in notes)
+
+
+async def _left_out_as_older(disk: str, volume: str, params: dict[str, Any]) -> bool:
+    """Whether the plain reading of a key read with out_of_sequence leaves the logs out as older than the hive: this one's answer
+    does not say it."""
+    try:
+        plain, _ = await client.get("disks", disk, "volumes", volume, "registry",
+                                    params={k: v for k, v in params.items() if k != "out_of_sequence"})
+    except Exception:  # noqa: BLE001 - never the reason the reading fails
+        return False
+    replay = plain.get("replay") if isinstance(plain, dict) else None
+    return isinstance(replay, dict) and _logs_not_applied(replay, REG_OLDER_MARKS)
 
 
 REG_SEGMENTS_FEATURE, REG_SEGMENTS_MAX = "registry-segments", 512  # cdexp's MAX_SEGMENTS
@@ -17527,7 +17550,7 @@ async def cdexp_registry(
         raise ToolError("out_of_sequence applies more of the hive's logs and without_logs none: pass one of them")
     how = {"out_of_sequence": True} if out_of_sequence else {"without_logs": True} if without_logs else {}
     if without_logs:
-        await _require(REG_ALONE_FEATURE, "after stable-20261231b")  # an older cdexp ignores it and applies the logs
+        await _require(REG_ALONE_FEATURE, "d7a36bb2")  # an older cdexp ignores it and applies the logs
         params["without_logs"] = "1"
     if out_of_sequence:
         # cdexp 5c385bd declares it: refused up front without (an older cdexp ignores it), the reply checked too.
@@ -17629,12 +17652,15 @@ async def cdexp_registry(
     elif replay.get("out_of_sequence") is True:
         newer = not out_of_sequence or any(isinstance(n, str) and REG_NEWER_MARK in n for n in replay.get("notes") or [])
         out["out_of_sequence_note"] = REG_NEWER_NOTE if newer else REG_UNORDERED_NOTE
-    elif not out_of_sequence and _logs_not_applied(replay):
-        out["not_applied_note"] = REG_NOT_APPLIED_NOTE
+    elif out_of_sequence:
+        if replay.get("dirty") is True and replay.get("applied") and await _left_out_as_older(disk, volume, params):
+            out["out_of_sequence_note"] = REG_OLDER_ASKED_NOTE
+    elif (older := _logs_not_applied(replay, REG_OLDER_MARKS)) or _logs_not_applied(replay):
+        out["not_applied_note"] = REG_OLDER_NOTE if older else REG_NOT_APPLIED_NOTE
         out.update(await _out_of_sequence_compared(disk, volume, params, data))  # round r1203, item 4
         if out.get("out_of_sequence_differs") is False:  # round r1222, item 11: the comparison found nothing
             out.pop("not_applied_note", None)
-        elif "out_of_sequence_differs" in out:  # round r1204, item 4: the comparison answers the long note's question
+        elif "out_of_sequence_differs" in out and not older:  # round r1204, item 4: the comparison answers the long note's question
             out["not_applied_note"] = REG_NOT_APPLIED_SHORT
     parts = [n.casefold() for n in (segments if segments is not None else re.split(r"[\\/]", key)) if n]
     if any(n == "explorer" and parts[i + 1:i + 2] and parts[i + 1] in EXPLORER_LISTS for i, n in enumerate(parts)):

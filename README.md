@@ -613,6 +613,10 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `mail` gives every text part of a message (an older one gives only the first of an mbox, `.dbx`, `.eml` or Maildir message, and does not say so) | `603e0333` |
 | `mail` reads Eudora's mailboxes | `94825e7d` (feature `mail-eudora`) |
 | `cdexp_registry` includes a running Windows 11's newest changes, where the hive's logs are shown to be newer than the hive | `01d3f49e` (feature `registry-newer-logs`) |
+| `without_logs` of `cdexp_registry`: the hive file alone | `d7a36bb2` (feature `registry-without-logs`; refused without it) |
+| `cdexp_registry` leaves out log entries that are older than the hive, and says so (an older one applies them, which can put older contents back) | `fddea847` |
+| Connections to cdexp are kept and used again | `a1bc5abb` (feature `keep-alive`; an older one gets a new connection for each request) |
+| Matches with a known-bad set stay after cdexp stops, and are made by `cdexp hashset` too | `5661af9f` (feature `known-bad-kept`), `dbe82f7d` |
 | `cdexp_carve` refuses before it makes a folder where the carve could not run, gives `copied_first_bytes`, and asks for `confirm_cost` where over 4 GiB of a disk that is not local is copied first | `b3608435` (feature `carve-plan`) |
 | Files of EROFS images made with dedupe; a note where the whole index of a compressed file is zeros, whose bytes and hash are not the file's | `070655e3`, `ed132f08` (no feature; an older one refuses the first, and gives the second with no note) |
 
