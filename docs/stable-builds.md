@@ -102,9 +102,9 @@ New since 20270101:
 | Windows 11 x64 | 1 | 13,161 passed, 0 failed, 128 skipped (an Azure machine, build 26200.10251, standard user) | 28:57 |
 | Windows 11 ARM64 (RTX) | 2 | 13,190 passed, 0 failed, 99 skipped (ended 09:14, after the build was named); at most 1,617 local ports in TIME_WAIT | 27:21 |
 | Linux ARM64 (ZGX) | 2 | 13,190 passed, 0 failed, 99 skipped | 21:20 |
-| Linux x64 (a cloud machine, from ZGX) | | not run yet | |
+| Linux x64 (a cloud machine, from ZGX) | | 13,189 passed, 0 failed, 100 skipped (after the build was named) | 24:12 |
 
-cdexp's own whole runs of 8e817651, as its session reported them: macOS 11,081 passed, 0 failed; Windows 11 x64 11,095 passed, 0 failed, 174 skipped; Linux ARM64 11,117 passed, 0 failed. Windows 11 ARM64 11,100 passed, 0 failed, 161 skipped.
+cdexp's own whole runs of 8e817651, as its session reported them: macOS 11,081 passed, 0 failed; Windows 11 x64 11,095 passed, 0 failed, 174 skipped; Linux ARM64 11,117 passed, 0 failed. Windows 11 ARM64 11,100 passed, 0 failed, 161 skipped. Linux x64 11,114 passed, 0 failed.
 
 Known in it:
 
