@@ -26461,6 +26461,25 @@ def _execution_artifacts(rows: list[Any]) -> list[dict[str, Any]] | None:
     return [{"source": source, "user": user, "artifact": artifact} for (source, user), artifact in hives.items()]
 
 
+# Measured on a real Windows 10 list (2027-01-01): 96,648 of its rows' 341,121 bytes were these, null in all 422 rows, on 13 pages. cdexp's
+# Windows reader (winpersist.py) has no value for them; one that is not null in the rows read is given all the same.
+PERSISTENCE_MACOS_COLUMNS = ("run_at_load", "keep_alive", "btm_user", "btm_state", "btm_type", "btm_flags", "developer", "team_id", "btm_name",
+                             "executable", "last_used", "requirement")
+PERSISTENCE_COLUMNS_NOTE = ("columns_default were given, since no columns were asked for: of this Windows volume's rows, the columns that only macOS "
+                            "fills are left out (run_at_load, keep_alive, the btm_ ones, developer, team_id, executable, last_used and requirement). "
+                            "They are null in the rows read here, and columns gives them")
+
+
+def _persistence_columns(page: dict[str, Any], rows: list[Any]) -> list[str]:
+    """The columns of a persistence page whose volume has Windows alone, without macOS's empty ones; [] for any other page."""
+    summary = page.get("summary")
+    if page.get("analysis") != "persistence" or not isinstance(summary, dict) or summary.get("system") != "windows":
+        return []
+    keys = [c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)]
+    left = {k for k in PERSISTENCE_MACOS_COLUMNS if k in keys and all(isinstance(r, dict) and r.get(k) is None for r in rows)}
+    return [k for k in keys if k not in left] if left else []
+
+
 COLUMNS_DEFAULT_NOTE = ("columns_default were given, since no columns were asked for: the job's columns (from "
                         "cdexp_job_status) list the others (a jump list's or shortcut's app_id, target times and "
                         "machine_id; a launched row's paths, prefetch_files, shimcache and amcache; a recycle-bin "
@@ -33302,6 +33321,9 @@ async def cdexp_job_results(
             extra["columns_default"] = columns
             extra["columns_note"] = COLUMNS_DEFAULT_NOTE
             execution_default = page["analysis"] == "execution" and "artifact" in known
+    elif not columns and (columns := _persistence_columns(page, rows)):
+        extra["columns_default"] = columns
+        extra["columns_note"] = PERSISTENCE_COLUMNS_NOTE
     if columns and page.get("analysis") in COLUMNS_WITH:  # round r1104, item 3
         added = list(dict.fromkeys(c for given, brings in COLUMNS_WITH[page["analysis"]].items() if given in columns
                                    for c in brings if c in known and c not in columns))
