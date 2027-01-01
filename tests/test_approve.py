@@ -180,7 +180,7 @@ def test_hello_asks_nothing_where_the_text_cannot_be_shown_whole(more, said):
 def test_a_text_too_long_to_show_is_said_and_is_no_denial(monkeypatch):
     _on(monkeypatch, "win32", lambda argv: (1, hello.TOO_LONG))
     for _ in range(2):
-        with pytest.raises(vault.SecretError, match="too long to be shown whole"):
+        with pytest.raises(vault.SecretError, match="too long to be shown whole.*shorter purpose"):
             _ask()
 
 
@@ -203,7 +203,7 @@ def proc(monkeypatch):
     """/proc/self/stat of a program whose name holds ") 1 2": its 22nd field, the start time, is 777."""
     real = Path.read_text
     stat = "41 (a) 1 2) S " + " ".join(str(n) for n in range(4, 22)) + " 777 23 24"
-    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: stat if str(self) == "/proc/self/stat" else real(self, *a, **k))
+    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: stat if self.as_posix() == "/proc/self/stat" else real(self, *a, **k))
     monkeypatch.setattr(os, "getuid", lambda: 1000, raising=False)
 
 

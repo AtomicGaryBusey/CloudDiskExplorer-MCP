@@ -163,8 +163,8 @@ def _ask_hello(message: str) -> bool:
     return done.returncode == 0 and answer == "Verified"
 
 
-TOO_LONG = ("not asked: the references are too long to be shown whole to the person who approves them. Ask for fewer secrets at a "
-            "time, or for one with a shorter name")
+TOO_LONG = ("not asked: the request is too long to be shown whole to the person who approves it. Ask for fewer secrets at a time, "
+            "or for one with a shorter name, or give a shorter purpose")
 POLKIT_REFS_MAX = 400
 POLKIT_ACTION = "io.github.atomicgarybusey.clouddiskexplorer-mcp.use-secret"
 # The text is fixed here and the agent's words are values put into it: polkit expands no $(name) inside a value.
