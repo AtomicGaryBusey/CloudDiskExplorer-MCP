@@ -1093,9 +1093,9 @@ KNOWN_BAD_NOTE = ("a finished hashset job matched this file to a known-bad hash 
 # cdexp known-bad-kept (named by its session on 2026-12-31, before its commit): a refusal can also mean that the kept marks could
 # not be read. It then names no set, and the words above would report a match that nobody found.
 MARKS_UNREAD_NOTE = ("cdexp could not read its marks of files that matched a known-bad hash set, so whether this one did is not "
-                     "known: do not report it as known-bad, nor as not. cdexp asks a person to confirm before its bytes are "
-                     "read, and this server does not confirm it. cdexp_stat still gives its metadata; a person can read the "
-                     "file in cdexp")
+                     "known: do not report it as known-bad, nor as not. It is the same for every file of this disk. cdexp asks a "
+                     "person to confirm before such bytes are read, and this server does not confirm it. Try once more, as the "
+                     "marks may have been in use; if it stays, tell the person what cdexp advises. cdexp_stat still gives metadata")
 KNOWN_BAD_ROWS_NOTE = ("known_bad_rows counts the entries on this page that a finished hashset job matched to a "
                        "known-bad set (known_bad names the sets): report each. cdexp refuses to read such a file's "
                        "bytes until a person confirms, which this server does not do; cdexp_stat gives its metadata")
