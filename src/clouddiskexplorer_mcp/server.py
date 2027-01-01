@@ -1062,7 +1062,7 @@ def _describe(exc: CdexpApiError) -> str:
     elif exc.code == EXTENTS_NOT_BUILT:  # cdexp 50f94aa, find-shared
         text += "; " + EXTENTS_NOT_BUILT_NOTE
     elif exc.code == KNOWN_BAD:  # overnight item b (cdexp known-bad-confirm)
-        text += "; " + KNOWN_BAD_NOTE
+        text += "; " + (MARKS_UNREAD_NOTE if exc.extra.get("marks_unread") is True else KNOWN_BAD_NOTE)
     elif IMAGE_DAMAGED.search(exc.message):  # cdexp 36cd81c1, cbc21e1e, 04896bc6, 3c108659
         text += "; " + IMAGE_DAMAGED_NOTE
     elif exc.code == "is_directory":  # round r1203, item 10: cdexp's "use export" named no way to see what it holds
@@ -1090,6 +1090,12 @@ KNOWN_BAD_NOTE = ("a finished hashset job matched this file to a known-bad hash 
                   "before such a file's bytes are read: this server does not confirm it, so its contents are not read "
                   "here. The match is the finding: report it with the set named. cdexp_stat still gives its "
                   "metadata, and the hashset job's rows its hashes; a person can read the file in cdexp")
+# cdexp known-bad-kept (named by its session on 2026-12-31, before its commit): a refusal can also mean that the kept marks could
+# not be read. It then names no set, and the words above would report a match that nobody found.
+MARKS_UNREAD_NOTE = ("cdexp could not read its marks of files that matched a known-bad hash set, so whether this one did is not "
+                     "known: do not report it as known-bad, nor as not. cdexp asks a person to confirm before its bytes are "
+                     "read, and this server does not confirm it. cdexp_stat still gives its metadata; a person can read the "
+                     "file in cdexp")
 KNOWN_BAD_ROWS_NOTE = ("known_bad_rows counts the entries on this page that a finished hashset job matched to a "
                        "known-bad set (known_bad names the sets): report each. cdexp refuses to read such a file's "
                        "bytes until a person confirms, which this server does not do; cdexp_stat gives its metadata")
