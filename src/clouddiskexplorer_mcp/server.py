@@ -17840,7 +17840,8 @@ UNLOCK_PASSWORDS_MAX = 16  # cdexp's limit
 SecretRefs = Annotated[list[Annotated[str, Field(max_length=300)]] | None, Field(
     min_length=1, max_length=UNLOCK_PASSWORDS_MAX, description=(
         "Instead of secret_ref, for an archive (password) or an encrypted APFS volume (passphrase): up to 16 "
-        "references, tried in order (cdexp 30413110+, unlock-passwords). One dialog asks for them all"))]
+        "references, tried in order (cdexp 30413110+, unlock-passwords). One dialog asks for them all. On Windows give at most 6 at a time: a "
+        "request that its prompt would not show whole is refused"))]
 Purpose = Annotated[str, Field(min_length=3, max_length=600, description=(
     "Why, in a sentence: shown to the person who approves it"))]
 

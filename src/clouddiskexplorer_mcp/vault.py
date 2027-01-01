@@ -118,10 +118,10 @@ def approve(operation: str, ref: str | list[str], purpose: str) -> bool:
     except keepass.KeePassError as exc:
         raise SecretError(str(exc)) from None
     keeper = "KeePass" if refs[0].startswith(keepass.START) else "1Password"  # one prefix, so one keeper
-    named = (f"the {keeper} secret" if len(refs) == 1 else f"these {len(refs)} {keeper} secrets, tried in order")
-    message = (f"An AI agent asks to {_shown(operation, 300)}, using {named}\n\n" + "\n".join(refs) + "\n\n"
+    named = (f"the {keeper} secret" if len(refs) == 1 else f"these {len(refs)} {keeper} secrets, in order")
+    message = (f"An AI agent asks to {_shown(operation, 300)}, using {named}:\n" + "\n".join(refs) + "\n\n"
                f"Its stated purpose (its own words, not verified):\n{_quoted(purpose)}\n\n"
-               "Approve only if you expected this. The agent never sees the secret.")
+               "Approve only if you expected this.")
     if _ask_platform == "win32":
         approved = _ask_hello(message)
     elif _ask_platform == "darwin":
@@ -153,13 +153,18 @@ HELLO_CANNOT = {"DeviceNotPresent": "this computer has no Windows Hello", "NotCo
                 "Windows Hello off here", "DeviceBusy": "Windows Hello is busy: try again shortly"}
 
 
+# Past the two minutes: its 10 s for what Windows Hello can do here, its CANCEL_SECONDS, and a slow start. A kill leaves Windows'
+# prompt on the screen (RTX).
+HELLO_MORE = 30
+
+
 def _ask_hello(message: str) -> bool:
     """Windows Hello's prompt, in a process of its own; the agent's words go to it on stdin. Only its "Verified", with exit
     code 0, approves. Where nobody could be asked, that is said (SecretError) and is no denial."""
     try:
         done = subprocess.run([sys.executable, "-I", "-m", "clouddiskexplorer_mcp.hello"], capture_output=True,
                               input=json.dumps({"message": message, "seconds": APPROVAL_SECONDS}).encode(),
-                              timeout=APPROVAL_SECONDS + 15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                              timeout=APPROVAL_SECONDS + HELLO_MORE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except subprocess.TimeoutExpired:
         return False
     except OSError:

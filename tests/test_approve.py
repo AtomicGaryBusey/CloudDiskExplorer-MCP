@@ -224,7 +224,7 @@ def test_hello_is_not_asked_what_it_would_show_only_by_scrolling(more, asked):
     assert bool(made.asked) == bool(user32.calls) == asked
 
 
-@pytest.mark.parametrize("count, letters, fits", [(1, 250, True), (2, 150, True), (4, 90, True), (16, 10, False), (1, 600, False)])
+@pytest.mark.parametrize("count, letters, fits", [(1, 300, True), (2, 200, True), (6, 60, True), (16, 10, False), (1, 600, False)])
 def test_an_ordinary_request_fits_windows_hellos_prompt(monkeypatch, count, letters, fits):
     shown = []
     _on(monkeypatch, "win32", lambda argv: (0, "Verified"))
@@ -232,6 +232,14 @@ def test_an_ordinary_request_fits_windows_hellos_prompt(monkeypatch, count, lett
     assert vault.approve("unlock volume 1 of disk laptop-image", ["op://Vault/cdexp-laptop/recovery-key"] * count,
                          ("to read the files " * 40)[:letters])
     assert (hello.lines(shown[0]) <= hello.LINES) == fits
+
+
+def test_windows_hellos_process_is_not_ended_while_its_prompt_can_be_up(monkeypatch):
+    _on(monkeypatch, "win32", lambda argv: (0, "Verified"))
+    given = []
+    monkeypatch.setattr(vault.subprocess, "run", lambda argv, **more: given.append(more["timeout"])
+                        or subprocess.CompletedProcess(argv, 0, b"Verified", b""))
+    assert vault._ask_hello("m") and given[0] >= vault.APPROVAL_SECONDS + 10 + hello.CANCEL_SECONDS + 10
 
 
 def test_a_text_too_long_to_show_is_said_and_is_no_denial(monkeypatch):
