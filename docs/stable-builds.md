@@ -100,7 +100,7 @@ New since 20270101:
 | --- | --- | --- | --- |
 | macOS | 1 | 13,199 passed, 0 failed, 90 skipped (four parts at once) | 7:21, the longest part |
 | Windows 11 x64 | 1 | 13,161 passed, 0 failed, 128 skipped (an Azure machine, build 26200.10251, standard user) | 28:57 |
-| Windows 11 ARM64 (RTX) | 2 | running when the build was named |  |
+| Windows 11 ARM64 (RTX) | 2 | 13,190 passed, 0 failed, 99 skipped (ended 09:14, after the build was named); at most 1,617 local ports in TIME_WAIT | 27:21 |
 | Linux ARM64 (ZGX) | 2 | 13,190 passed, 0 failed, 99 skipped | 21:20 |
 | Linux x64 (a cloud machine, from ZGX) | | not run yet | |
 
@@ -114,7 +114,7 @@ Known in it:
 
 Rollback: 20270101.
 
-Deployed: this Mac, 2027-01-01 08:56 (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). Linux ARM64 (ZGX), 2027-01-01 08:57 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, cdexp doctor 23 ok, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64: not yet.
+Deployed: this Mac, 2027-01-01 08:56 (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). Linux ARM64 (ZGX), 2027-01-01 08:57 PST: tags verified, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01: tags verified, cdexp doctor 23 ok, a test export right, 16 of 16 files of the compressed NTFS fixture as before. Windows 11 ARM64, 2027-01-01 09:15 PST: both tags verified, cdexp doctor 21 ok, 2 missing, 0 warnings, 3 not for this platform; an index, one hash and check-volume as before.
 
 ### mcp-stable-20270101: f843002 (named 2027-01-01, 04:58 PST, tag object 7993a087ceeb528742abd6afe992f5f608264626)
 

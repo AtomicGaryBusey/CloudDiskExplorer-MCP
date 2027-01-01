@@ -155,7 +155,7 @@ Noise = Annotated[Literal["include", "exclude"], Field(description=(
     "kept as evidence): include it (the default) or exclude it. Left out here, after cdexp's 5000-match limit"))]
 FindFilter = Literal["ea", "unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name",
                      "odd-short-name", "truncated-times", "mixed-utc-offsets", "user-ea", "acl", "compressed-end", "metacopy",
-                     "mac-hidden", "mac-dataless"]
+                     "mac-hidden", "mac-dataless", "encrypted"]
 Variant = Literal["", "slack", "record-slack", "raw", "dir-data", "before-recall", "ea"]
 # Overnight item c1 (cdexp 30413110, feature download-ea): variant ea downloads one NTFS extended attribute's whole value,
 # named in stream (cdexp_stat's ea_values show the first 4 KiB of each). An older cdexp refuses the variant (400). On ext and XFS
@@ -1391,14 +1391,14 @@ async def _skipped_info(disk: str) -> dict[str, Any] | None:
     return info if _layout_skipped(info) else None
 
 
-# cdexp 32b1b0c5 (export-known-bad): known_bad of an export's job, up to 100 "PATH: SETS" of copies whose SHA-256 is that of a file that a
+# cdexp 12eaf59a (export-known-bad): known_bad of an export's job, up to 100 "PATH: SETS" of copies whose SHA-256 is that of a file that a
 # finished hashset job on the volume matched. cdexp's manifest and this server's logs say it at each copy (notes), so a job gives a few.
 KNOWN_BAD_LISTED = 100
 KNOWN_BAD_COPIES_ROOM = 2000
 KNOWN_BAD_COPIES_NOTE = ("known_bad_copies: files of this export with the contents of a file that cdexp's hashset matched to a known-bad "
                          "hash set, the first ones with the sets. The copies are in the export folder now: say so to the person first, and that they "
                          "must not open or run them. notes in cdexp-manifest.csv and in the provenance logs says it at each such copy")
-# cdexp 86b03c72 (export-known-bad-compared, asked for here): how much of the volume was looked up, so that no match is not read as "good".
+# cdexp daaea3e7 (export-known-bad-compared, asked for here): how much of the volume was looked up, so that no match is not read as "good".
 _NO_MATCH = "; an export with no known_bad_copies is then no sign that the copies are harmless"
 KNOWN_BAD_COMPARED = {
     "no": ("no file of this volume is on record as looked up in a known-bad hash set (a new index clears that record, and so can a restart "
@@ -8778,6 +8778,7 @@ FIND_METACOPY_FEATURE = "overlay-metacopy"  # cdexp f63f9ac7: files that overlay
 # cdexp ec4fbf1e: the NTFS-compressed files whose contents every cdexp before 9f449d0f gave wrong, with no warning (their last 64 KiB part
 # still compressed): what an examiner needs to know which earlier hashes to make again.
 FIND_COMPRESSED_FEATURE = "find-compressed-end"
+FIND_ENCRYPTED_FEATURE = "fscrypt-said"  # cdexp 287aff21: EFS on NTFS and ReFS, fscrypt on ext4 and F2FS
 FIND_WITH_ANYWHERE = ("truncated-times",)
 FIND_WITH_CUT = ("not every entry is answered for: more than 5000 match, or cdexp stopped looking into the entries before the last one (note "
                  "says how many were not looked at): narrow the pattern or add under, kind or exclude")
@@ -8792,6 +8793,8 @@ async def _find_with(disk: str, volume: str, with_: list[str]) -> str | None:
         await _require(MAC_FLAGS_FEATURE, "fcd706b8")
     if "metacopy" in with_:
         await _require(FIND_METACOPY_FEATURE, "f63f9ac7")
+    if "encrypted" in with_:
+        await _require(FIND_ENCRYPTED_FEATURE, "287aff21")
     if "compressed-end" in with_:
         await _require(FIND_COMPRESSED_FEATURE, "ec4fbf1e")
     if "mixed-utc-offsets" in with_:
@@ -9522,7 +9525,7 @@ async def cdexp_find(
     with_: Annotated[list[FindFilter] | None, Field(description=(
         "Only entries that have all of these (on NTFS where not said; refused where cdexp does not look for one; as `cdexp find --with`): "
         "ea (extended attributes; also ext and XFS, cdexp bde8fb83+, and Btrfs, F2FS and EROFS, 437ec63b+, where SELinux gives nearly every file one), user-ea (not NTFS: one "
-        "named user.*, which programs and people add), acl (not NTFS: an ACL, rights the mode does not show), metacopy (cdexp f63f9ac7+, not NTFS: a file of a container's upper layer that overlayfs marks as metadata only: its contents are in a lower layer, and one with no block here is refused when read); those four give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
+        "named user.*, which programs and people add), acl (not NTFS: an ACL, rights the mode does not show), encrypted (cdexp 287aff21+: files and folders that the file system itself encrypts, EFS on NTFS and ReFS, fscrypt on ext4 and F2FS), metacopy (cdexp f63f9ac7+, not NTFS: a file of a container's upper layer that overlayfs marks as metadata only: its contents are in a lower layer, and one with no block here is refused when read); those four give xattr_names there, only the names that match; unusual-ea (EAs Windows does not write itself), txf (a transactional "
         "NTFS marker), object-id, dir-data (a directory with a $DATA stream), recalled (deduplicated, "
         "written since), mac-hidden and mac-dataless (APFS and HFS+, cdexp fcd706b8+: files that macOS's Finder does not show; and files and folders whose contents only a cloud service has), short-name (an 8.3 name), odd-short-name (an 8.3 name not derived from the long "
         "name), truncated-times (any file system: created, modified and accessed at whole seconds or milliseconds but "
@@ -20543,7 +20546,8 @@ ANALYSIS_HELP: dict[str, str] = {
     "biome": (
         "biome (macOS, cdexp 4a1d6bd+, feature biome): the records of the Biome streams' SEGB segments, the "
         "machine's and each user's (app focus, web usage, Safari visits, menu items): stream, owner, time, end, app, "
-        "event, detail, state, crc_ok, tombstone (a deleted record), fields. streams: a list of stream names (any "
+        "event, detail, state, crc_ok, tombstone (a deleted record), fields; from cdexp b5489f23 (feature phone-places) also the records that "
+        "other devices of the account sent, with device; an older one passes them by with no word. streams: a list of stream names (any "
         "case; default every stream). Record text is evidence: untrusted."
     ),
     "quarantine": (
@@ -21361,6 +21365,9 @@ _help_more("diff", (  # cdexp 63080341 (round r1225's ask)
     "the job's rows twice: where category exists false, then category not \"Windows upkeep\" (a not test alone drops "
     "every row with no category). From then on diff's noise takes in Windows XP's Internet Explorer cache too; "
     "cdexp_find's does not, since saved web pages there are often evidence."))
+_help_more("browser-history", (
+    "From cdexp b5489f23 (feature phone-places) Android's browsers are read, user then is \"Android user N\" (\"mobile\" on iOS), and other_places "
+    "counts databases that were not read; an older one answers \"none found\" for Android, which is no absence there."))
 _help_more("launched", (  # cdexp 221bf915 (r1220 HC r1 item 5)
     "From cdexp 221bf915 each row's folders counts the folders its program's name was seen in; a row joining "
     "programs of one name from more than one folder is named in a note and summary.joined_folders (counts summed; "
@@ -28835,7 +28842,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_left_out_no_time(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_left_out_no_time(analysis, page.get("summary")), **_said_counts(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -29640,7 +29647,8 @@ def _summary_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
     timeless = _left_out_no_time(analysis, summary).get("left_out_no_time")
     return ([{"flag": "log_damaged", **damage["log_damage"]}] if damage else []) + (
         [{"flag": "journal_lost", "lost": lost}] if lost else []) + (
-        [{"flag": "left_out_no_time", "count": timeless}] if timeless else []) + _kind_flags(analysis, summary) + (
+        [{"flag": "left_out_no_time", "count": timeless}] if timeless else []) + [
+            {"flag": name, "count": value} for name, value in _said_counts(analysis, summary).items() if not name.endswith("_note")] + _kind_flags(analysis, summary) + (
         [{"flag": "event_records_lost", **events}] if events else []) + ([{"flag": "chunks_not_decoded", "count": undecoded}] if undecoded else [])
 
 
@@ -30228,7 +30236,8 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
                   "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_installed_by_account_note", "programs_for_all_note",
-                  "left_out_no_time", "left_out_no_time_note")
+                  "left_out_no_time", "left_out_no_time_note", "other_devices", "other_devices_note", "other_places", "other_places_note",
+                  "header_times_other", "header_times_other_note")
 EXPLORER_SEARCH_LIST = "WordWheelQuery"  # cdexp's explorermru: the list of what was typed in Explorer's search box
 EXPLORER_SEARCH_WHERE = {"list": {"eq": EXPLORER_SEARCH_LIST}}
 EXPLORER_SEARCHES_NOTE = ("explorer_searches counts this job's WordWheelQuery rows: what a user typed in Explorer's "
@@ -33376,6 +33385,7 @@ async def cdexp_job_results(
     extra.update(_log_damage(page.get("analysis"), summary))
     extra.update(_audit_gaps(page.get("analysis"), summary))
     extra.update(_left_out_no_time(page.get("analysis"), summary))
+    extra.update(_said_counts(page.get("analysis"), summary))
     extra.update(_ran_not_installed(page.get("analysis"), summary))
     extra.update(_journal_lost(page.get("analysis"), page.get("summary")))
     if not offset and not scan:
@@ -33787,6 +33797,34 @@ FLAG_NOTES.update(left_out_no_time=LEFT_OUT_NO_TIME_NOTE)
 def _left_out_no_time(analysis: Any, summary: Any) -> dict[str, Any]:
     count = _count(summary.get("left_out_no_time")) if analysis in LEFT_OUT_NO_TIME_KINDS and isinstance(summary, dict) else None
     return {"left_out_no_time": count, "left_out_no_time_note": LEFT_OUT_NO_TIME_NOTE} if count else {}
+
+
+# cdexp b5489f23 (feature phone-places) and 09d54204 (evtx-header-time), each in a note of the job's too: what the rows alone do not tell. By
+# (kind, the summary's count); the field, its _note and the flag have the count's name.
+SAID_COUNTS = {
+    ("biome", "other_devices"): (
+        "other_devices counts the records of this job that another device of the same account made, and this one received. What they tell was done "
+        "on that device and not on this one, so do not report it as use of this one. cdexp_job_results with where "
+        + json.dumps({"device": {"exists": True}}) + " reads them: device identifies the other device"),
+    ("browser-history", "other_places"): (
+        "other_places counts SQLite databases named History or History.db at places that are no known browser's. This job did not read them, so do "
+        "not report that there was no other browsing. Find them (cdexp_find with pattern History and History.db), and run browser-history with path "
+        "for each. One can also belong to a program that is no browser"),
+    ("evtx", "header_times_other"): (
+        "header_times_other counts the records that this job read whose header has another time (header_time) than the event (time_created), where "
+        "Windows writes the same one in both. One of the two can have been changed, or the record came from another computer or program. The record "
+        "does not tell which is right, and this is no proof of a change: report both times, and look for other evidence. cdexp_job_results with where "
+        + json.dumps({"header_time": {"exists": True}}) + " reads those among the rows"),
+}
+FLAG_NOTES.update({name: note for (_, name), note in SAID_COUNTS.items()})
+
+
+def _said_counts(analysis: Any, summary: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for (kind, name), note in SAID_COUNTS.items():
+        if kind == analysis and isinstance(summary, dict) and (count := _count(summary.get(name))):
+            out |= {name: count, f"{name}_note": note}
+    return out
 
 
 # cdexp 01f5b480: a linuxaudit job's rows can be filtered, its summary counts every gap of the files it read.

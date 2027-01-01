@@ -633,6 +633,9 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | Windows answers that were wrong or silent: `persistence` says that it reads nothing of Windows, `tasks` keeps a Windows.old apart, `ps-history` reads every profile, `crypto-inventory` finds SSH keys on Windows and macOS, a forwarded event in `evtx` has its time | `ed242bb2` (no feature; with an older one this server's next build warns in a `persistence` job of 0 rows, and in the help of the others) |
 | EROFS images made with both `ztailpacking` and `fragments`: the ends of their files are read right | `f79d186e` (no feature; an older one can give wrong bytes there with no note: index such a volume again after the update) |
 | `left_out_no_time` on an `evtx`, `browser-history`, `text-logs` or `journal` job and in `cdexp_flagged`: the rows that a time filter left out because their time is not known | `fba9bcb9` (feature `left-out-no-time`, after 0.1.2; an older one leaves them out with no count) |
+| `cdexp_find` `with_` `encrypted`: files and folders that the file system itself encrypts (EFS, fscrypt); and the note "encrypted (fscrypt)" on an entry of ext4 or F2FS | `287aff21` (feature `fscrypt-said`, after 0.1.2; the filter is refused without it, and an older one says nothing of fscrypt on ext4) |
+| The browsers of Android in `browser-history`, the `TCC.db` of iOS in `tcc`, the records of other devices in `biome`, with the counts `other_places` and `other_devices` | `b5489f23` (feature `phone-places`, after 0.1.2; an older one answers "none found" for Android's browsers) |
+| `header_times_other` of an `evtx` job, and `header_time` of its rows | `09d54204` (feature `evtx-header-time`, after 0.1.2) |
 
 ## Changes that break older callers
 
