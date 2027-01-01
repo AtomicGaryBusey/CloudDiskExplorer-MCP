@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -29,8 +30,10 @@ def _carving_on(monkeypatch):
     monkeypatch.setenv(srv.CARVE_ENV, "1")
 
 
-def _cdexp(monkeypatch, features=FEATURES, size=1 << 20, volumes=None, post_error=None, answer=None):
+def _cdexp(monkeypatch, features=FEATURES, size=1 << 20, volumes=None, post_error=None, answer=None, plan=None,
+           source="/images/pc.E01", asked=None):
     posted: list = []
+    asked = [] if asked is None else asked
 
     async def feats():
         return list(features)
@@ -39,10 +42,15 @@ def _cdexp(monkeypatch, features=FEATURES, size=1 << 20, volumes=None, post_erro
         if segments == ("info",):
             return {"version": "test", "features": list(features)}, {}
         if segments == ("disks",):
-            return [{"name": "pc", "description": "/images/pc.E01"}], {}
+            return [{"name": "pc", "description": source}], {}
         if segments == ("disks", "pc"):
             return {"name": "pc", "size": size, "volumes": volumes if volumes is not None else
                     [{"label": "1", "size": size, "fs_type": "ntfs"}]}, {}
+        if segments == ("disks", "pc", "carve-plan"):
+            asked.append(params)
+            if isinstance(plan, Exception):
+                raise plan
+            return plan, {}
         if segments[0] == "jobs":
             return {"id": 9, "kind": "analysis", "analysis": "carve", "status": "running"}, {}
         raise AssertionError(segments)
@@ -211,3 +219,72 @@ async def test_a_request_that_cannot_be_recorded_is_not_sent(call, monkeypatch, 
     with pytest.raises(ToolFailed, match="the carve request was not sent"):
         await call("cdexp_carve", disk="pc", volume="1", purpose="log full", folder="full")
     assert not posted
+
+
+# -- 2026-12-31: cdexp's carve-plan, asked before any folder is made ------------------------------------------------------
+
+GIB = 1 << 30
+PLAN = {"photorec": "7.2", "problem": None, "size": 9 * GIB, "copied": 9 * GIB, "needed": 10 * GIB, "free": 50 * GIB, "types": ["jpg"]}
+PLANNED = [*FEATURES, srv.CARVE_PLAN_FEATURE]
+REMOTE = "https://acct.blob.core.windows.net/c/pc.vhd"
+ASK = {"disk": "pc", "volume": "1", "purpose": "pictures", "folder": "planned"}
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"problem": "PhotoRec is not installed"}, "PhotoRec is not installed"), ({"free": None}, "could not be read"),
+    ({"free": 10 * GIB - 1}, f"needs {10 * GIB} bytes, and {10 * GIB - 1} are free"), ({"free": str(5 * GIB)}, f"{5 * GIB} are free")])
+async def test_a_carve_that_cannot_run_is_refused_before_any_folder(call, monkeypatch, export_root, change, words):  # noqa: F811
+    posted = _cdexp(monkeypatch, features=PLANNED, plan={**PLAN, **change})
+    with pytest.raises(ToolFailed, match=words):
+        await call("cdexp_carve", **ASK)
+    assert not posted and not (export_root / "planned").exists()
+
+
+@pytest.mark.parametrize("volume, sent", [("1", {"volume": "1"}), ("", None)])
+async def test_a_local_disks_copy_is_told_and_asks_nothing(call, monkeypatch, export_root, volume, sent):  # noqa: F811
+    asked: list = []
+    posted = _cdexp(monkeypatch, features=PLANNED, plan={**PLAN, "free": 10 * GIB}, asked=asked)
+    out = await call("cdexp_carve", **{**ASK, "volume": volume})
+    assert posted and asked == [sent]
+    assert out["copied_first_bytes"] == 9 * GIB and out["copied_first_note"] == srv.CARVE_COPY_NOTE
+
+
+@pytest.mark.parametrize("plan", [{**PLAN, "copied": 0, "needed": GIB}, None, [], {}, {"copied": 5}, {"copied": True, "needed": GIB},
+                                  CdexpApiError(500, "x", "y")])
+async def test_nothing_is_told_where_nothing_is_copied_or_said(call, monkeypatch, export_root, plan):  # noqa: F811
+    posted = _cdexp(monkeypatch, features=PLANNED, plan=plan, source=REMOTE)
+    out = await call("cdexp_carve", **ASK)
+    assert posted and "copied_first_bytes" not in out and "copied_first_note" not in out
+
+
+async def test_an_older_cdexp_is_not_asked(call, monkeypatch, export_root):  # noqa: F811
+    asked: list = []
+    posted = _cdexp(monkeypatch, plan=PLAN, source=REMOTE, asked=asked)
+    await call("cdexp_carve", **ASK)
+    assert posted and not asked
+
+
+@pytest.mark.parametrize("copied, refused", [(srv.SEARCH_COST_LARGE, False), (srv.SEARCH_COST_LARGE + 1, True)])
+async def test_a_large_copy_of_a_remote_disk_is_confirmed_first(call, monkeypatch, export_root, copied, refused):  # noqa: F811
+    posted = _cdexp(monkeypatch, features=PLANNED, plan={**PLAN, "copied": copied}, source=REMOTE)
+    if not refused:
+        assert (await call("cdexp_carve", **ASK))["copied_first_bytes"] == copied
+        return
+    with pytest.raises(ToolFailed, match=f"{copied} bytes .4.0 GiB.*about 29 minutes") as first:
+        await call("cdexp_carve", **ASK)
+    assert not posted and not (export_root / "planned").exists()
+    token = re.search(r"cost-[0-9a-f]{12}", str(first.value))[0]
+    for other in ({"confirm_cost": True}, {"confirm_cost": token, "volume": ""}, {"confirm_cost": token, "types": ["pdf"]},
+                  {"confirm_cost": token, "free_only": True}):
+        with pytest.raises(ToolFailed, match="confirm_cost"):
+            await call("cdexp_carve", **{**ASK, **other})
+    assert not posted
+    assert (await call("cdexp_carve", **ASK, confirm_cost=token))["copied_first_bytes"] == copied and posted
+
+
+async def test_the_pace_measured_on_the_disk_is_used(call, monkeypatch, export_root):  # noqa: F811
+    _cdexp(monkeypatch, features=PLANNED, plan=PLAN, source=REMOTE)
+    monkeypatch.setattr(srv, "_pace", lambda disk, volume: 50e6 if (disk, volume) == ("pc", "1") else None)
+    with pytest.raises(ToolFailed, match="50.00 MB/s, the pace measured.*about 3 minutes.*") as told:
+        await call("cdexp_carve", **ASK, free_only=True)
+    assert "a copy of up to " in str(told.value)

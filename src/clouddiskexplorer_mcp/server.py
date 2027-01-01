@@ -24374,6 +24374,10 @@ CARVE_OFF = (f"carving is off on this server: the examiner turns it on with {CAR
              "writes the files that PhotoRec finds under the export root, and works on a copy in cdexp's cache)")
 CARVE_NOT_STAGED = ("this cdexp can be one that lets PhotoRec write in the export folder itself, so carving is refused: it needs cdexp "
                     "stable-20261218 or newer. Update cdexp")
+CARVE_PLAN_FEATURE = "carve-plan"
+CARVE_COPY_NOTE = ("copied_first_bytes: cdexp first makes a copy of up to this many bytes on this computer, before PhotoRec starts. Of "
+                   "a cloud disk, the data for it is downloaded: usually less than this, as areas that the image does not store, "
+                   "data cdexp has already and, with free_only, allocated space are not fetched")
 CARVE_TYPE = re.compile(r"[a-z0-9]{1,12}")  # cdexp's own check (021329f7)
 CARVE_TYPES_MAX = 64
 CARVE_CUSTODY_NOTE = ("cdexp checked that the folder is the one this server made before carving and after PhotoRec. PhotoRec worked "
@@ -24403,6 +24407,9 @@ async def cdexp_carve(
         "A NEW folder inside the export root, relative. Default: a new folder named after the disk, volume and time"
         ))] = "",
     wait_seconds: WaitSeconds = 0,
+    confirm_cost: Annotated[CostConfirm, Field(description=(
+        "A carve that first copies over 4 GiB of a disk that is not local is refused with an estimate and a "
+        "confirm_cost_token: pass that token here to start it with the same arguments (true is not enough)"))] = False,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Off unless the examiner set CDEXP_MCP_CARVE=1. Carve files by their contents with PhotoRec (cdexp stable-20261218+), from the
@@ -24440,6 +24447,7 @@ async def cdexp_carve(
         base = export.root()
         await asyncio.to_thread(export.room_for, base, 0)  # what will be carved is not known: cdexp checks it before it copies
         await asyncio.to_thread(_parents_private, base, folder)
+        copy = await _carve_plan(disk, volume, free_only, names, confirm_cost)  # before anything is made
         everything = await asyncio.to_thread(export.root_log, base)
         target, folder_fd = await asyncio.to_thread(_new_folder, base, folder, disk, volume or "disk",
                                                     export.open_folder)
@@ -24448,10 +24456,52 @@ async def cdexp_carve(
     except OSError as exc:
         raise ToolError(f"cannot create the carve folder or its log ({_os_error(exc)})") from None
     try:
-        return await _carve_started(disk, volume, volume_info, disk_info, info, sources, purpose, names, free_only,
-                                    base, everything, target, folder_fd, wait_seconds, ctx)
+        return {**await _carve_started(disk, volume, volume_info, disk_info, info, sources, purpose, names, free_only,
+                                       base, everything, target, folder_fd, wait_seconds, ctx), **copy}
     finally:
         export.close_dir(folder_fd)
+
+
+async def _carve_plan(disk: str, volume: str, free_only: bool, names: list[str], confirm: Any) -> dict[str, Any]:
+    """What cdexp says a carve takes (feature carve-plan), asked before any folder is made: refused where PhotoRec cannot be
+    used or the copy has no room, as the job would be, and where a large copy of a disk that is not local is not confirmed.
+    Gives the copy's size for the answer; {} where cdexp does not say (an older one, or a plan that fails)."""
+    if not await _declared(CARVE_PLAN_FEATURE):
+        return {}
+    try:
+        plan, _ = await client.get("disks", disk, "carve-plan", params={"volume": volume} if volume else None)
+    except (CdexpApiError, CdexpStartError):
+        return {}  # a plan only: the carve says itself what is wrong
+    if not isinstance(plan, dict):
+        return {}
+    if plan.get("problem"):
+        raise ToolError(f"not started, and no folder was made: {str(plan['problem'])[:1000]}")
+    copied, needed = _taken_off(plan.get("copied")), _taken_off(plan.get("needed"))
+    if copied is None or needed is None:
+        return {}
+    free = _taken_off(plan.get("free"))
+    if free is None or free < needed:
+        raise ToolError(f"not started, and no folder was made: cdexp first makes a copy of up to {copied} bytes in its cache on "
+                        f"this computer, and keeps 1 GiB free there: it needs {needed} bytes, and "
+                        + (f"{free} are free" if free is not None else "how many are free could not be read")
+                        + ". Carve one volume rather than the whole disk, or ask the examiner to make room")
+    told = {"copied_first_bytes": copied, "copied_first_note": CARVE_COPY_NOTE} if copied else {}
+    binding = ("carve", disk, volume, free_only, tuple(names))
+    if copied <= SEARCH_COST_LARGE or isinstance(confirm, str) and _cost_tokens.get(confirm) == binding \
+            or await _disk_place(disk) == "local":
+        return told
+    measured = _pace(disk, volume)
+    minutes = max(1, round(copied / (measured or SEARCH_NETWORK_RATE) / 60))
+    token = _cost_token(binding)
+    raise ToolError(
+        f"{_not_this_token(confirm)}not started, and no folder was made: cdexp first makes a copy of up to {copied} bytes "
+        f"({copied / (1 << 30):.1f} GiB) on this computer, and the disk is not known to be local. At "
+        + (f"{measured / 1e6:.2f} MB/s, the pace measured on this disk by an earlier search here" if measured else
+           "about 2.5 MB/s, a typical pace over a network")
+        + f", reading all of that takes about {minutes} minutes, before PhotoRec starts (less where the image does not store an area, "
+        f"or cdexp has it already). Carve one volume rather than the whole disk where that is "
+        f"enough. To start it anyway, pass confirm_cost: \"{token}\" (confirm_cost_token: {token}; true is not enough), with the "
+        "same disk, volume, types and free_only")
 
 
 _carves: dict[str, asyncio.Task] = {}  # tagged job ID -> the task that logs how that carve ended
