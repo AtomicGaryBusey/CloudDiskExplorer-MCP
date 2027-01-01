@@ -84,6 +84,38 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20270101b: 6bff932 (named 2027-01-01, 08:56 PST, tag object a9367651f7eb0e44af7411996da5e52d207a9e19)
+
+cdexp: `stable-20270101b` (8e817651, tag object cd8068f2c61222cde7e74a4aa17e7329e9d2f4af), which is cdexp's release 0.1.2 (`v0.1.2`).
+
+New since 20270101:
+
+- **Windows programs installed for one account alone** are in `cdexp_system` and `launched`, with the accounts whose lists could not be read. cdexp_flagged says where a program that ran is installed for one account alone, and where "not installed" is not sure.
+- **What an analysis leaves out on Windows is said:** a `persistence` job of 0 rows is no absence there, nor for a system in a folder; the help of `evtx`, `tasks`, `ps-history` and `crypto-inventory` says what an older cdexp misses.
+- **Right ends of files** on EROFS volumes made with both `ztailpacking` and `fragments` (cdexp f79d186e). Index such a volume again.
+- A hashset job whose two notes differ on how many files it did not hash gives the larger count.
+- Seven test files no longer fail from a short pause of the computer.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 13,199 passed, 0 failed, 90 skipped (four parts at once) | 7:21, the longest part |
+| Windows 11 x64 | 1 | 13,161 passed, 0 failed, 128 skipped (an Azure machine, build 26200.10251, standard user) | 28:57 |
+| Windows 11 ARM64 (RTX) | 2 | running when the build was named |  |
+| Linux ARM64 (ZGX) | 2 | 13,190 passed, 0 failed, 99 skipped | 21:20 |
+| Linux x64 (a cloud machine, from ZGX) | | not run yet | |
+
+cdexp's own whole runs of 8e817651, as its session reported them: macOS 11,081 passed, 0 failed; Windows 11 x64 11,095 passed, 0 failed, 174 skipped; Linux ARM64 11,117 passed, 0 failed. Windows 11 ARM64 11,100 passed, 0 failed, 161 skipped.
+
+Known in it:
+
+- cdexp's own known faults are in its record.
+- Most kinds leave a Windows.old out, with no word from cdexp.
+- Secrets need macOS: the approval prompts for Windows and Linux, and KeePass, are not in it.
+
+Rollback: 20270101.
+
+Deployed: this Mac, 2027-01-01 08:56 (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). The other machines: asked.
+
 ### mcp-stable-20270101: f843002 (named 2027-01-01, 04:58 PST, tag object 7993a087ceeb528742abd6afe992f5f608264626)
 
 cdexp: `stable-20270101` (a45bdc3a, tag object 134934a862a9cd1f6648975731b4dd1ca05d084b).
