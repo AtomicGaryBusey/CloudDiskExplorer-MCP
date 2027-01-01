@@ -864,9 +864,6 @@ def _emoji(c: str) -> bool:
     return any(lo <= ord(c) <= hi for lo, hi in _EMOJI)
 
 
-# D-1003: characters that str.isprintable() takes and that show as nothing or as a blank (Unicode's Default_Ignorable_Code_Point,
-# the blank Braille pattern, two empty signs), so that two names look the same, or a name looks empty.
-_BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U00016fe4\U0001d159\U000e0100-\U000e01ef]")
 # A variation selector 15 or 16 that says how an emoji is drawn (or a keycap, such as 1, selector, U+20E3) is part of it.
 _EMOJI_STYLE = re.compile("[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21aa\u2300-\u23ff\u25aa-\u25fe\u2600-\u27bf\u2934\u2935\u2b00-\u2bff\u3030"
                           "\u303d\u3297\u3299\U0001f000-\U0001faff][\ufe0e\ufe0f]|[0-9#*]\ufe0f\u20e3")
@@ -875,8 +872,8 @@ _EMOJI_STYLE = re.compile("[\u00a9\u00ae\u203c\u2049\u2122\u2139\u2194-\u21aa\u2
 def _printable(name: str) -> str:
     """cdexp's cli._printable: every character str.isprintable() refuses as an escape, a zero-width joiner between two
     emoji kept (part of an emoji sequence); half of a surrogate pair upper-case, as the index stores it. And one that shows
-    as nothing (_BLANK), but for an emoji's own selector."""
-    blank = {m.start() for m in _BLANK.finditer(name)}
+    as nothing (textutil.BLANK), but for an emoji's own selector."""
+    blank = {m.start() for m in textutil.BLANK.finditer(name)}
     if not blank and name.isprintable():
         return name
     blank -= {m.start() + 1 for m in _EMOJI_STYLE.finditer(name)}

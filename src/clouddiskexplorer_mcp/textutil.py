@@ -1006,3 +1006,8 @@ class Searcher:
         keep_from = max(self.start, min(min(self.next.values()) - self.history, end))
         self.buffer = self.buffer[keep_from - self.start:]
         self.start = keep_from
+
+
+# D-1003: characters that str.isprintable() takes and that show as nothing or as a blank (Unicode's Default_Ignorable_Code_Point,
+# the blank Braille pattern, two empty signs), so that two names look the same, or a name looks empty.
+BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U00016fe4\U0001d159\U000e0100-\U000e01ef]")

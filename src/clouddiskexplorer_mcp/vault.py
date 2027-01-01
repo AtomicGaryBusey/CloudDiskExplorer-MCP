@@ -29,7 +29,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-from . import keepass
+from . import keepass, textutil
 
 PREFIX_ENV = "CDEXP_MCP_SECRET_PREFIX"
 OP_ENV = "CDEXP_MCP_OP"
@@ -75,9 +75,6 @@ def check_ref(ref: str) -> str:
     return ref
 
 
-_NO_INK = "\u115f\u1160\u2800\u3164\uffa0"  # Hangul fillers and the empty Braille pattern: letters and a symbol to Unicode
-
-
 def _quoted(purpose: str, limit: int = 600) -> str:
     """The agent's purpose in quotation marks that it cannot close itself."""
     return "\u201c" + _shown(purpose.replace("\u201c", '"').replace("\u201d", '"'), limit) + "\u201d"
@@ -90,7 +87,7 @@ def _shown(text: str, limit: int = 600) -> str:
     for c in text:
         kind = unicodedata.category(c)
         marks = marks + 1 if kind in ("Mn", "Me") else 0
-        hidden = kind in ("Cc", "Cf", "Cs", "Zl", "Zp") or kind == "Zs" and c != " " or c in _NO_INK or marks > 2
+        hidden = kind in ("Cc", "Cf", "Cs", "Zl", "Zp") or kind == "Zs" and c != " " or textutil.BLANK.match(c) or marks > 2
         out.append(c.encode("unicode_escape").decode("ascii") if hidden else c)
     text = "".join(out)
     return text if len(text) <= limit else text[:limit] + "…"

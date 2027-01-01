@@ -283,6 +283,7 @@ def test_the_policys_message_is_one_piece_of_text():
 @pytest.mark.parametrize("text, shown", [
     ("a b", "a b"), ("a\u2003b", "a\\u2003b"), ("a\u00a0b", "a\\xa0b"), ("\u3164\u2800\uffa0\u115f\u1160", "\\u3164\\u2800\\uffa0\\u115f\\u1160"),
     ("e\u0301\u0302", "e\u0301\u0302"), ("e\u0301\u0302\u0303\u20dd", "e\u0301\u0302\\u0303\\u20dd"), ("\ud800", "\\ud800"),
+    ("a\u034f\ufe0f\u180b", "a\\u034f\\ufe0f\\u180b"), ("a\U000e0100", "a\\U000e0100"),
     ("n\u0303a\u0303o\u0303", "n\u0303a\u0303o\u0303"), ("日本", "日本")])
 def test_what_hides_moves_or_draws_over_text_is_escaped(text, shown):
     assert vault._shown(text) == shown and vault._quoted(text) == f"\u201c{shown}\u201d"
