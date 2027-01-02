@@ -3692,13 +3692,23 @@ def _hide_sources() -> bool:
 
 @mcp.tool(annotations=LOCAL_READ)
 @cdexp_errors
-async def cdexp_list_disks() -> dict[str, Any]:
+async def cdexp_list_disks(offset: Annotated[int, Field(ge=0, description=(
+        "The first disk to give, where the list needs more than one page: next_offset of the page before"))] = 0) -> dict[str, Any]:
     """The disks saved in cdexp, by name, with a description of each source (SAS tokens removed), and the
     images opened inside them with cdexp_open_inner (transient: true; gone when cdexp gui stops)."""
     data, _ = await client.get("disks")
-    return {"_untrusted": UNTRUSTED,
-            "disks": [{"name": d.get("name"), "description": _source(d.get("name"), d.get("description")),
-                       **({"transient": True} if d.get("transient") else {})} for d in data]}
+    disks = [{"name": d.get("name"), "description": _source(d.get("name"), d.get("description")),
+              **({"transient": True} if d.get("transient") else {})} for d in data]
+    if offset and offset >= len(disks):
+        raise ToolError(f"offset {offset} is past the end: {len(disks)} disks are saved or open")
+    used, end = 0, offset
+    while end < len(disks) and (end == offset or used + _size(disks[end]) <= PAGE_BUDGET - DISKS_ROOM):
+        used, end = used + _size(disks[end]), end + 1
+    paged = {"total": len(disks), "next_offset": end if end < len(disks) else None} if end - offset < len(disks) else {}
+    return {"_untrusted": UNTRUSTED, **paged, "disks": disks[offset:end]}
+
+
+DISKS_ROOM = 1_000  # bytes of the page for what stands beside the disks
 
 
 @mcp.tool(annotations=READ)
