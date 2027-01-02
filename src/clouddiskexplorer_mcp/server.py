@@ -21718,6 +21718,8 @@ async def _collect_targets() -> dict[str, Any]:
             return out
         target["patterns_count"] = len(target.pop("patterns"))
         out["collect_targets_cut"] = "patterns"
+    if _size(out) > COLLECT_ROOM and groups:  # no pattern is left here, so nothing that they explain
+        del out["collect_groups"], out["collect_groups_note"]
     if _size(out) > COLLECT_ROOM:
         out["collect_targets"] = [{"name": t["name"]} for t in targets]
         out["collect_targets_cut"] = "patterns, descriptions and default_for"
@@ -28866,7 +28868,7 @@ AI_CHECKS_OFF_NOTE = ("ai_checks_off counts the settings of AI agents that let o
 AI_SETTINGS_NOT_WHOLE_NOTE = ("ai_settings_not_whole: some settings files of AI agents are on this volume and were not read, or not in full, so their hooks, "
                               "servers and permissions are missing from the rows: not_read, not_whole (read in part), deleted and links (not "
                               "followed) count them, and places_not_known counts places in files that were read which look like a command, its arguments or an address and are in no "
-                              "row: read those files there (null: not known). The summary's notes name each. Do not report that no other setting is there")
+                              "row: read those files there (null: not known). The summary's notes name them, and for a file with many such places say how many more it has. Do not report that no other setting is there")
 AI_SETTINGS_GAPS = {"not_read": "files_not_read", "not_whole": "files_not_whole", "deleted": "files_deleted", "links": "links_not_followed",
                     "places_not_known": "places_not_known"}
 

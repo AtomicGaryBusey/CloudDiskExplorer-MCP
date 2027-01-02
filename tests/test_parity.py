@@ -327,6 +327,17 @@ async def test_the_longest_patterns_are_left_out_first_with_their_count(call, mo
     assert out["collect_targets_cut"] == "patterns" and "patterns_count" in out["collect_targets_note"] and srv._size(out) <= srv.PAGE_BUDGET
 
 
+@pytest.mark.parametrize("size, kept", [(40_000, False), (100, True)])
+async def test_the_places_of_a_name_go_when_no_pattern_is_left(call, monkeypatch, size, kept):
+    """The outside review of 0511603e: a long table of them was never cut."""
+    async def table(*segments, params=None):
+        return [{"name": "one", "description": "d", "patterns": ["/{a}/x"], "default_for": [], "groups": {"{a}": ["y" * size]}}], {}
+    monkeypatch.setattr(srv.client, "get", table)
+    out = await call("cdexp_analysis_help", kind="collect")
+    assert ("collect_groups" in out) == ("collect_groups_note" in out) == ("patterns" in out["collect_targets"][0]) == kept
+    assert out["collect_targets"][0]["description"] == "d" and srv._size(out["collect_targets"]) < srv.COLLECT_ROOM
+
+
 async def test_few_long_patterns_go_before_many_short_ones(call, monkeypatch):
     """The outside review of 267705be."""
     async def table(*segments, params=None):
