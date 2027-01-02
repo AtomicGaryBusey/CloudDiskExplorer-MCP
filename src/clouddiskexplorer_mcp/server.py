@@ -6258,6 +6258,24 @@ def _says_only_zeros(row: dict[str, Any]) -> bool:
     return any(isinstance(row.get(c), str) and _ONLY_ZEROS.search(row[c]) for c in ("contents", "data", "blocks_state", "note"))
 
 
+# As Linux deletes a file it sets the inode's modified and changed times to that moment. From cdexp 23d9e4d2 modified is the time from the
+# journal's last copy before the deletion, or empty, and modified_from says so; an older one gives the deletion's time as the file's own.
+EXT_MODIFIED_UNKNOWN_NOTE = ("a row here with a deleted time and no modified time: Linux sets a file's modified time to the moment of its deletion, and the "
+                             "journal has no copy from before. When the file was last changed is not known: do not report that it never was")
+EXT_MODIFIED_DELETION_NOTE = ("in a row here modified is the time of the deletion: Linux sets it so as it deletes a file, and this cdexp (before 23d9e4d2) "
+                              "gives it as it stands. Do not report it as the last change of the contents")
+
+
+def _ext_modified(analysis: Any, known: Any, shown: list[Any]) -> dict[str, Any]:
+    if analysis != "ext-deleted":
+        return {}
+    rows = [r for r in shown if isinstance(r, dict) and r.get("deleted") and "modified" in r]
+    if "modified_from" in known:
+        return {"modified_note": EXT_MODIFIED_UNKNOWN_NOTE} if any(r["modified"] is None for r in rows) else {}
+    same = any(r["modified"] and r["modified"] == r.get("changed") for r in rows)  # the deletion sets both to one moment, to the nanosecond
+    return {"modified_note": EXT_MODIFIED_DELETION_NOTE} if same else {}
+
+
 def _ext_data_shown(analysis: Any, shown: list[Any]) -> dict[str, Any]:
     """For a page of recovered files, the places of its rows whose data is not the deleted file's (overwritten, only
     zeros); {} for none."""
@@ -33555,6 +33573,8 @@ async def cdexp_job_results(
         notes.update(_time_estimated(shown) if not columns or "time_estimated" in columns else {})
         notes.update(_unread_shown(page.get("analysis"), shown))  # backlog item 65
         notes.update(_ext_data_shown(page.get("analysis"), shown))
+        if not columns or "modified" in columns:
+            notes.update(_ext_modified(page.get("analysis"), known, shown))
         if bodies_run is not None and extra.get("bodies_note"):  # cdexp 53a88fd0: the full rows' identifiers
             notes.update(_bodies_call(bodies_run[0], shown, bodies_run[1], bodies_run[2],
                                       _store_indexes(page.get("summary")) if bodies_run[3] else None))
@@ -36782,6 +36802,12 @@ _help_more("execution", (
     "sources also takes bam and recentfilecache (both read by default)."))
 _help_more("browser-history", (
     "kinds also takes host: Internet Explorer's day records of the sites visited, which are not visits."))
+_help_more("ext-deleted", (
+    "modified: Linux sets a deleted file's modified time to the moment of its deletion. From cdexp 23d9e4d2 (feature ext-deleted-modified-from) modified "
+    "is the time from the journal's last copy before that, or empty where there is none (not known, never \"not modified\"), and modified_from says "
+    "which; before, it can be the deletion's. file_key (cdexp f1150e70+, feature ext-deleted-file-key) tells apart the files that had one inode number: INODE-GENERATION, with -N where "
+    "that is not enough and file_key_note saying why; rows with one file_key are of one file. file_copies counts that file's copies in the journal, "
+    "journal_copies those of the inode number."))
 _help_more("ext-deleted", (
     "inode_in_use: the inode bitmap has the number taken now. extents_zeroed: the inode as it is now maps no block and "
     "holds no inline data (ext3 and ext4 clear the map at deletion), so any data_runs come from the journal's copy."))
