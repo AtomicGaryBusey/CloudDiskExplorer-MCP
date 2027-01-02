@@ -3705,7 +3705,8 @@ async def cdexp_list_disks() -> dict[str, Any]:
 @cdexp_errors
 async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
         description="Re-read the saved source and the volume list (after a person ran cdexp add, unlock or "
-                    "azure renew)")] = False) -> dict[str, Any]:
+                    "azure renew)")] = False, offset: Annotated[int, Field(ge=0, description=(
+        "The first volume, and the first partition table entry, to give: next_offset of the page before"))] = 0) -> dict[str, Any]:
     """Open a disk and describe it: image type, size, and its volumes (label, filesystem, size,
     encryption, whether it is locked, whether it is indexed). Use a volume's label in the other tools. A
     volume's description gives an MBR partition type in hex with its usual meaning (cdexp 38da9a0+:
@@ -3789,13 +3790,42 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
             data["check_image_call"] = {"tool": "cdexp_run_analysis",
                                         "arguments": {"disk": disk, "kind": "check-image"}}
             data["check_image_note"] = pointer
-    return {"_untrusted": UNTRUSTED, **({"journal_warning": JOURNAL_WARNING, "journal_warning_volumes": behind}
+    return _disk_page({"_untrusted": UNTRUSTED, **({"journal_warning": JOURNAL_WARNING, "journal_warning_volumes": behind}
                                         if behind else {}),
             **({"journal_unsure": JOURNAL_UNSURE_WARNING, "journal_unsure_volumes": unsure} if unsure else {}),
             **({"journal_unknown": JOURNAL_UNKNOWN_WARNING, "journal_unknown_volumes": unknown} if unknown else {}),
             **({"list_unread_warning": LIST_UNREAD_WARNING, "list_unread_volumes": lists[True]} if lists[True] else {}),
             **({"list_unread_unknown": LIST_UNREAD_UNKNOWN, "list_unread_unknown_volumes": lists[False]} if lists[False] else {}),
-            **({"replayed_volumes": views, "replayed_volumes_note": REPLAYED_LISTED} if views else {}), **data}
+            **({"replayed_volumes": views, "replayed_volumes_note": REPLAYED_LISTED} if views else {}), **data}, offset)
+
+
+DISK_PAGE_NOTE = ("volumes (volumes_total in all), and partition_table's entries (entries_total), are given in pages, as they are too many for one: call again "
+                  "with offset next_offset for the next ones. The other fields, and the warnings, are of the whole disk")
+
+
+def _disk_page(data: dict[str, Any], offset: int) -> dict[str, Any]:
+    """The volumes and the partition table's entries from offset, as many of each as fit a page. A table can name thousands (1.5 MB, 2027-01-01)."""
+    table = data.get("partition_table") if isinstance(data.get("partition_table"), dict) else {}
+    lists = {"volumes": data.get("volumes") or [], "entries": table.get("entries") or []}
+    longest = max(len(one) for one in lists.values())
+    if offset and offset >= longest:
+        raise ToolError(f"offset {offset} is past the end: this disk has {len(lists['volumes'])} volumes and {len(lists['entries'])} partition table entries")
+    if not offset and _sent_bytes(data) <= PAGE_BUDGET:
+        return data
+
+    def page(count: int) -> dict[str, Any]:
+        end = offset + count
+        out = {"_untrusted": UNTRUSTED, "volumes_total": len(lists["volumes"]), "next_offset": end if end < longest else None,
+               "pages_note": DISK_PAGE_NOTE, **data, "volumes": lists["volumes"][offset:end]}
+        if table:
+            out["partition_table"] = {**table, "entries_total": len(lists["entries"]), "entries": lists["entries"][offset:end]}
+        return out
+
+    low, high = 1, max(1, longest - offset)
+    while low < high:
+        middle = (low + high + 1) // 2
+        low, high = (middle, high) if _sent_bytes(page(middle)) <= PAGE_BUDGET else (low, middle - 1)
+    return page(low)
 
 
 # cdexp's unread route, asked of the whole disk, tells an image with a record of what its acquisition could not read from
