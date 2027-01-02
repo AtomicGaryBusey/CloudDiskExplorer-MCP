@@ -276,7 +276,9 @@ async def test_macos_and_xfs_triage_name_their_kinds_where_declared(call, monkey
 async def test_collect_help_lists_cdexps_targets(call):
     out = await call("cdexp_analysis_help", kind="collect")
     names = [t["name"] for t in out["collect_targets"]]
-    assert "windows" in names and all(isinstance(t["patterns"], list) for t in out["collect_targets"] if t["name"] != "ai-agents")
+    assert "windows" in names and {"windows", "macos", "linux"} <= {t["name"] for t in out["collect_targets"] if t.get("patterns")}
+    cut = [t for t in out["collect_targets"] if "patterns" not in t]  # only long lists go (cdexp e3f9e477: ai-agents has 1,023, ai-agents-keys 524)
+    assert all(t["patterns_count"] > 100 for t in cut) and out.get("collect_targets_cut") == ("patterns" if cut else None)
     assert all(("patterns" in t) is not ("patterns_count" in t) for t in out["collect_targets"])
     assert out["collect_targets_note"] == srv.COLLECT_TARGETS_NOTE and "max_size" in out["options"]
     assert "collect_targets" not in await call("cdexp_analysis_help", kind="journal")
