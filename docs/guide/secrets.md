@@ -37,7 +37,7 @@ You can keep the secrets in a KeePass database. Install KeePassXC, an open sourc
 
 1. In KeePassXC, make a new database. Put only secrets for this function in it.
 2. Give the database a key file and no password.
-3. Make sure that only your account can read the key file. A program that can read the database and the key file can read all the secrets.
+3. Make sure that only your account can read the key file. A program that can read the database and the key file can read all the secrets. On macOS and Linux, the server does not use a key file that other accounts can read. On Windows, the server does not examine this.
 4. Add an entry for each secret. For example, `cdexp-disk1`.
 5. Set `CDEXP_MCP_KEEPASS_DB` and `CDEXP_MCP_KEEPASS_KEY`. Refer to [Settings](settings.md).
 6. Set `CDEXP_MCP_SECRET_PREFIX` to the first part of the references. For example, `keepass://cdexp-`.
