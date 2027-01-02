@@ -79,6 +79,8 @@ NEWER_FEATURES.update({("mail", "mail-maildir"): "31a4aab6", ("mail", "mail-eml"
 NEWER_NAMES["mail", "file_ref"] = "15aa334d"
 NEWER_FEATURES.update({(kind, "phone-places"): "b5489f23" for kind in ("biome", "browser-history")})
 NEWER_NAMES["browser-history", "other_places"] = NEWER_NAMES["biome", "device"] = "b5489f23"
+NEWER_FEATURES["launched", "launched-not-compared"] = NEWER_NAMES["launched", "ran_not_compared"] = "c003751d"
+NEWER_NAMES["ai-agents", "apps_not_known"] = "d883a5c6"
 NEWER_FEATURES["launched", "launched-store-package"] = NEWER_NAMES["launched", "store_package"] = "955398bf"
 NEWER_FEATURES["evtx", "left-out-no-time"] = NEWER_NAMES["evtx", "left_out_no_time"] = "fba9bcb9"
 NEWER_FEATURES["persistence", "persistence-capabilities"] = "371367a5"

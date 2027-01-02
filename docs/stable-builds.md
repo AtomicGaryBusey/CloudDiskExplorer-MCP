@@ -110,6 +110,7 @@ cdexp's own whole runs of 4cd64861, as its session reported them: macOS 11,400 p
 
 Known in it:
 
+- `persistence` on Windows lists some drivers as started at boot that are not: a driver's own start for the computer's hardware (`StartOverride`) is not read. And `key_written` of a WMI subscription is not when it was made: do not report it (cdexp; both corrected after the name).
 - `launched` puts a program that only a jump list names in `ran_not_installed` without comparing it with the installed programs, so an installed one can be named there (cdexp; found 2027-01-01 on a real Windows 7 image). Compare each name with the programs of `cdexp_system` before a report says that it was not installed.
 - cdexp's own known faults are in its record.
 - `persistence` does not read Office add-ins, browser extensions, Winsock providers, credential providers and the Explorer's own extensions; its summary says so.
