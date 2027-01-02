@@ -104,9 +104,9 @@ New since 20270101c:
 | Windows 11 x64 | 1 | 13,558 passed, 0 failed, 133 skipped | 29:02; no sign of an approval prompt |
 | Windows 11 ARM64 (RTX) | 2 | 13,587 passed, 0 failed, 104 skipped | 27:41; peak memory 1.5 GiB; no approval prompt appeared |
 | Linux ARM64 (ZGX) | 2 | 13,589 passed, 0 failed, 102 skipped | 21:39; peak memory 8.6 GiB with file cache (12.6 GiB for 20270101c), 1.2 GiB without |
-| Linux x64 (a cloud machine, from ZGX) | | not run when the build was named | |
+| Linux x64 (a cloud machine, from ZGX) | | 13,588 passed, 0 failed, 103 skipped (2027-01-02, after the name) | 23:42 |
 
-cdexp's own whole runs of 33d03d04, as its session reported them: macOS 11,833 passed, 0 failed (all four Pythons); Linux ARM64 11,869 passed, 0 failed; Windows x64 11,847 passed, 0 failed; Windows ARM64 11,852 passed, 0 failed.
+cdexp's own whole runs of 33d03d04, as its session reported them: macOS 11,833 passed, 0 failed (all four Pythons); Linux ARM64 11,869 passed, 0 failed; Windows x64 11,847 passed, 0 failed; Windows ARM64 11,852 passed, 0 failed; Linux x64 11,866 passed, 0 failed (from ZGX, after the name).
 
 Known in it:
 
