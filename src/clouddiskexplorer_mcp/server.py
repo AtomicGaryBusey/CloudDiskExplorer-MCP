@@ -15658,6 +15658,7 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
                         "a claim to corroborate, not the system's setting")
     # cdexp 7d4e0a8: what is left of an earlier zone name in a rewritten value's cell, matched to that installation's
     # zones. The names are evidence: pointed at by index only.
+    disordered: list[str] = []
     for i, finding in enumerate(found):
         earlier = finding.get("earlier") if isinstance(finding, dict) else None
         if isinstance(earlier, list) and any(isinstance(e, dict) and e.get("candidates") for e in earlier):
@@ -15673,7 +15674,10 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
         # cdexp 8b06d87: a run logged after the next run began, stamped by a clock set back between them. By index.
         for k, run in enumerate(history if isinstance(history, list) else []):
             if isinstance(run, dict) and run.get("out_of_order") is not None:
-                cautions.append(TIMEZONE_OUT_OF_ORDER_CAUTION.format(i=i, k=k))
+                disordered.append(TIMEZONE_OUT_OF_ORDER_CAUTION.format(i=i, k=k))
+    cautions += disordered[:ZONE_DISORDER_SHOWN]
+    if len(disordered) > ZONE_DISORDER_SHOWN:
+        cautions.append(f"{len(disordered) - ZONE_DISORDER_SHOWN} more runs of history have out_of_order")
     if any(isinstance(f, dict) and isinstance(f.get("history"), list) and f["history"] for f in found):
         data["history_note"] = TIMEZONE_HISTORY_NOTE
     if any(found[i].get("auto_time_zone") is True for i in zones):
@@ -15692,7 +15696,9 @@ async def cdexp_timezone(disk: Disk, volume: Volume) -> dict[str, Any]:
         _merge_calls(data, await _offer_on(disk, volume, "clock-changes-zone"))
         # Round r1212, item 20 (W10 r3 item 3): the change was in caution only, among others: a flag first.
         data = {"zone_changed": changed, "zone_changed_note": ZONE_CHANGED_NOTE, **data}
-    return {"_untrusted": UNTRUSTED, **doubt, **data}
+    data = {"_untrusted": UNTRUSTED, **doubt, **data}
+    _trim_lists(data, ())  # a log can give a history of any length
+    return data
 
 
 ZONE_CHANGED_NOTE = ("these findings (indexes into found) show the zone changed (an earlier zone's changed, history "
@@ -15751,6 +15757,7 @@ def _zone_history_times(finding: Any) -> None:
             changed["first_after_utc"] = _ns_time(changed.get("first_after"))
 
 
+ZONE_DISORDER_SHOWN = 5  # of the cautions of one answer, one for each such run
 TIMEZONE_TEXT_LOGS_NOTE = ("a Unix zone: cdexp_run_analysis kind text-logs gives each line of /var/log's syslog, "
                            "auth.log, messages, kern.log and web server logs its time in UTC (year_from says how its "
                            "year was found), with grep, after and before; no need to convert them by hand")
@@ -16120,7 +16127,8 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_
     _refill_lists(data, list(cut.values()), budget - TRIM_REFILL_ROOM)
     limit = 4096
     while _size(data) > budget and limit >= 64:
-        data.update(_cut_text({k: v for k, v in data.items() if k not in ("caution", "trimmed", "trimmed_inside", "text_cut")}, limit))
+        data.update(_cut_text({k: v for k, v in data.items() if k not in ("caution", "trimmed", "trimmed_inside", "text_cut", "account_logs_cut")
+                               and not k.endswith("_note")}, limit))  # this server's own words stay whole
         data["text_cut"] = TRIM_NOTES["text"]
         limit //= 4
     found = data.get("found")
@@ -16336,7 +16344,8 @@ def _account_logs(data: dict[str, Any], budget: int) -> None:
     lists += [f["backup"].get(key) for f in found if isinstance(f.get("backup"), dict) for key in ("removed", "group_changes")]
     for entry in (e for one in lists if isinstance(one, list) for e in one if isinstance(e, dict)):
         if isinstance(lines := entry.get("log_lines"), list) and len(lines) > 2:
-            entry.update(log_lines=[lines[0], lines[-1]], log_lines_left_out=(_count(entry.get("log_lines_left_out")) or 0) + len(lines) - 2)
+            before = _count_of(entry, "log_lines_left_out") if "log_lines_left_out" in entry else 0  # null: not known, and then the sum is not either
+            entry.update(log_lines=[lines[0], lines[-1]], log_lines_left_out=None if before is None else before + len(lines) - 2)
             data["account_logs_cut"] = ACCOUNT_LOGS_CUT_NOTE
     for kept in (50, 10):
         for one in logs:

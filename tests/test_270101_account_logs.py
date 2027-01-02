@@ -61,6 +61,13 @@ def test_the_lines_go_first_and_each_place_of_them():
     assert "log_only_total" not in f["account_logs"] and len(f["account_logs"]["files"]) == 60  # it fits now
 
 
+@pytest.mark.parametrize(("before", "after"), [({}, 7), ({"log_lines_left_out": 3}, 10), ({"log_lines_left_out": None}, None), ({"log_lines_left_out": "many"}, None)])
+def test_an_unknown_number_of_lines_stays_unknown(before, after):
+    data = {"found": [{"system": "linux", "users": [{"name": "ann", "log_lines": list(range(9)), **before}]}]}
+    srv._account_logs(data, 0)
+    assert data["found"][0]["users"][0]["log_lines_left_out"] == after
+
+
 @pytest.mark.parametrize("found", [None, [], ["x"], [{"system": "linux"}], [{"system": "windows", "account_logs": {"log_only": [1]}}],
                                    [{"system": "linux", "users": None, "backup": None, "account_logs": {"log_only": [], "files": None}}]])
 def test_nothing_is_said_where_there_is_none(found):

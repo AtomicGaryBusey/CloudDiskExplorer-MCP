@@ -37,6 +37,12 @@ def test_the_note_stays_whole_where_text_is_cut_too():
     assert data["trimmed_inside"] == srv.TRIM_NOTES["inner"] and "text_cut" in data and kept["k0"].endswith(srv.TRIM_CUT)
 
 
+def test_this_servers_own_words_stay_whole():
+    data = {"log_only_note": "n" * 300, "account_logs_cut": "c" * 300, "other": "o" * 300, "found": [{f"k{n}": "y" * 400 for n in range(60)}]}
+    srv._trim_lists(data, (), BUDGET)
+    assert data["log_only_note"] == "n" * 300 and data["account_logs_cut"] == "c" * 300 and data["other"].endswith(srv.TRIM_CUT)
+
+
 def test_what_fits_is_left_alone():
     finding = {"system": "linux", "logs": {"log": ["x" * 50] * 100}}
     assert _trim(dict(finding)) == ({"found": [finding]}, finding)
