@@ -49,7 +49,16 @@ def test_a_disk_without_a_table_and_one_very_large_volume():
     assert srv._disk_page(big, 1)["volumes"] == [{"label": "1"}] and srv._disk_page(big, 1)["next_offset"] is None
 
 
+@pytest.mark.parametrize("table", [None, {"kind": "none"}])
+def test_no_entries_are_said_where_cdexp_gives_none(table):
+    data = {"volumes": [{"label": str(n), "description": "x" * 900} for n in range(60)], "partition_table": table}
+    page = srv._disk_page(data, 0)
+    assert page["next_offset"] and page["partition_table"] == table and "entries" not in page["pages_note"]
+
+
 def test_the_shorter_list_ends_first():
     data = {"volumes": [{"label": str(n), "description": "x" * 900} for n in range(60)], "partition_table": {"kind": "GPT", "entries": [{"n": 1}]}}
-    second = srv._disk_page(data, srv._disk_page(data, 0)["next_offset"])
+    first = srv._disk_page(data, 0)
+    assert "entries (entries_total)" in first["pages_note"]
+    second = srv._disk_page(data, first["next_offset"])
     assert second["partition_table"] == {"kind": "GPT", "entries_total": 1, "entries": []} and second["volumes"][-1]["label"] == "59"

@@ -3720,7 +3720,8 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
     """Open a disk and describe it: image type, size, and its volumes (label, filesystem, size,
     encryption, whether it is locked, whether it is indexed). Use a volume's label in the other tools. A
     volume's description gives an MBR partition type in hex with its usual meaning (cdexp 38da9a0+:
-    type=0x83 (MBR: Linux), not type=131): what the table says should be there; fs_type says what was found."""
+    type=0x83 (MBR: Linux), not type=131): what the table says should be there; fs_type says what was found.
+    A disk with very many partitions comes in pages: pages_note, volumes_total and next_offset say so."""
     data, _ = await client.get("disks", disk, params={"refresh": refresh} if refresh else None)
     changed = _disk_changed_said(data)
     data = {**changed, **{k: v for k, v in data.items() if k != "source_changed"}}
@@ -3809,7 +3810,7 @@ async def cdexp_disk_info(disk: Disk, refresh: Annotated[bool, Field(
             **({"replayed_volumes": views, "replayed_volumes_note": REPLAYED_LISTED} if views else {}), **data}, offset)
 
 
-DISK_PAGE_NOTE = ("volumes (volumes_total in all), and partition_table's entries (entries_total), are given in pages, as they are too many for one: call again "
+DISK_PAGE_NOTE = ("volumes (volumes_total in all){entries} are given in pages, as they are too many for one: call again "
                   "with offset next_offset for the next ones. The other fields, and the warnings, are of the whole disk")
 
 
@@ -3817,7 +3818,7 @@ def _disk_page(data: dict[str, Any], offset: int) -> dict[str, Any]:
     """The volumes and the partition table's entries from offset, as many of each as fit a page. A table can name thousands (1.5 MB, 2027-01-01)."""
     table = data.get("partition_table") if isinstance(data.get("partition_table"), dict) else {}
     lists = {"volumes": data.get("volumes") or [], "entries": table.get("entries") or []}
-    longest = max(len(one) for one in lists.values())
+    longest, listed = max(len(one) for one in lists.values()), isinstance(table.get("entries"), list)
     if offset and offset >= longest:
         raise ToolError(f"offset {offset} is past the end: this disk has {len(lists['volumes'])} volumes and {len(lists['entries'])} partition table entries")
     if not offset and _sent_bytes(data) <= PAGE_BUDGET:
@@ -3826,8 +3827,8 @@ def _disk_page(data: dict[str, Any], offset: int) -> dict[str, Any]:
     def page(count: int) -> dict[str, Any]:
         end = offset + count
         out = {"_untrusted": UNTRUSTED, "volumes_total": len(lists["volumes"]), "next_offset": end if end < longest else None,
-               "pages_note": DISK_PAGE_NOTE, **data, "volumes": lists["volumes"][offset:end]}
-        if table:
+               "pages_note": DISK_PAGE_NOTE.format(entries=", and partition_table's entries (entries_total)," if listed else ""), **data, "volumes": lists["volumes"][offset:end]}
+        if listed:
             out["partition_table"] = {**table, "entries_total": len(lists["entries"]), "entries": lists["entries"][offset:end]}
         return out
 

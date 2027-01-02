@@ -150,7 +150,9 @@ def test_the_program_is_looked_for_in_its_own_places_only(files, monkeypatch):
 # -- the real keepassxc-cli, where it is installed ------------------------------------------------------------------------------
 
 # On Windows the product looks in no place by itself: there the test names KeePassXC's usual one in the setting.
-PLACES = (os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "KeePassXC", "keepassxc-cli.exe"),) if sys.platform == "win32" else keepass.CLI_PLACES
+# CDEXP_TEST_KEEPASSXC: the full path of another keepassxc-cli for this test, such as an unpacked one.
+GIVEN = os.environ.get("CDEXP_TEST_KEEPASSXC")
+PLACES = (GIVEN,) if GIVEN else (os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "KeePassXC", "keepassxc-cli.exe"),) if sys.platform == "win32" else keepass.CLI_PLACES
 REAL = next((place for place in PLACES if os.access(place, os.X_OK)), None)
 MADE_UP = {"cdexp-plain": "made-up 1", "cdexp-spaces": "  two  spaces ", "cdexp-letters": "pässwörd-日本",
            "cdexp-url": "https://acct.blob.core.windows.net/c/d.vhd?sv=1&sig=MADEUP%3D", "cdexp-dash": "-k"}
@@ -172,7 +174,7 @@ def test_the_real_program_gives_each_value_exactly(tmp_path, monkeypatch):
     for name, value in ((keepass.DB_ENV, db), (keepass.KEY_ENV, key), (vault.PREFIX_ENV, "keepass://cases/cdexp-")):
         monkeypatch.setenv(name, str(value))
     monkeypatch.delenv(keepass.CLI_ENV, raising=False)
-    if sys.platform == "win32":
+    if GIVEN or sys.platform == "win32":
         monkeypatch.setenv(keepass.CLI_ENV, REAL)
     for entry, value in MADE_UP.items():
         assert vault.read(vault.check_ref(f"keepass://cases/{entry}/password")) == value.encode()
