@@ -663,6 +663,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | `launched` names apart the programs that only a jump list shows and that no installed program's name matches (`ran_not_compared`); with an older one a note says that they are in `ran_not_installed`, compared with nothing | `c003751d` (after 0.1.2, feature `launched-not-compared`) |
 | `ai-agents` names the apps whose places are not known (`apps_not_known`) | `d883a5c6` (after 0.1.2, feature `ai-agents-not-known`) |
 | `ai-agents` has the AI apps in Windows' lists of installed programs too (kind `installed`), and the result leads with the registry hives that were not read (`ai_installed_not_read`) | `7c12748d` (after 0.1.2, feature `ai-agents-installed`) |
+| `collect` (a dry run: names only) has the targets `ai-agents` (sessions, prompts, settings, rules and logs of AI apps) and `ai-agents-keys` (the files with their sign-ins and keys); neither is a default | `fa127ef7` (after 0.1.2, feature `collect-ai-agents`) |
 
 ## Changes that break older callers
 

@@ -275,7 +275,8 @@ async def test_macos_and_xfs_triage_name_their_kinds_where_declared(call, monkey
 async def test_collect_help_lists_cdexps_targets(call):
     out = await call("cdexp_analysis_help", kind="collect")
     names = [t["name"] for t in out["collect_targets"]]
-    assert "windows" in names and all(isinstance(t["patterns"], list) for t in out["collect_targets"])
+    assert "windows" in names and all(isinstance(t["patterns"], list) for t in out["collect_targets"] if t["name"] != "ai-agents")
+    assert all(("patterns" in t) is not ("patterns_count" in t) for t in out["collect_targets"])
     assert out["collect_targets_note"] == srv.COLLECT_TARGETS_NOTE and "max_size" in out["options"]
     assert "collect_targets" not in await call("cdexp_analysis_help", kind="journal")
 
@@ -299,6 +300,9 @@ async def test_collect_targets_unread_or_too_long(call, monkeypatch):
     assert [t["name"] for t in out["collect_targets"]] == [t["name"] for t in long]
     assert srv._size(out) <= srv.PAGE_BUDGET and "patterns" not in out["collect_targets"][0]
     assert out["collect_targets_cut"] in ("patterns", "patterns, descriptions and default_for")
+    long = [{**t, "description": "d" * 900} for t in long]
+    out = await call("cdexp_analysis_help", kind="collect")
+    assert out["collect_targets"] == [{"name": t["name"]} for t in long] and out["collect_targets_cut"] == "patterns, descriptions and default_for"
     short = [{"name": "a", "description": "x", "patterns": ["/p"], "default_for": [], "extra": 1}]
 
     async def few(*segments, params=None):
@@ -308,6 +312,18 @@ async def test_collect_targets_unread_or_too_long(call, monkeypatch):
     out = await call("cdexp_analysis_help", kind="collect")
     assert out["collect_targets"] == [{"name": "a", "description": "x", "patterns": ["/p"], "default_for": []}]
     assert "collect_targets_cut" not in out
+
+
+@pytest.mark.parametrize("counts, kept", [([2, 400, 3], [True, False, True]), ([300, 400, 3], [True, False, True]), ([500, 600, 3], [False, False, True])])
+async def test_the_longest_patterns_are_left_out_first_with_their_count(call, monkeypatch, counts, kept):
+    async def given(*segments, params=None):
+        return [{"name": f"t{i}", "description": "d", "patterns": ["/Users/*/p" * 4] * n, "default_for": []} for i, n in enumerate(counts)] + [
+            {"name": "none", "description": "d", "patterns": None, "default_for": []}], {}
+    monkeypatch.setattr(srv.client, "get", given)
+    out = await call("cdexp_analysis_help", kind="collect")
+    assert [len(t["patterns"]) if "patterns" in t else None for t in out["collect_targets"][:3]] == [n if k else None for n, k in zip(counts, kept)]
+    assert [t.get("patterns_count") for t in out["collect_targets"][:3]] == [None if k else n for n, k in zip(counts, kept)]
+    assert out["collect_targets_cut"] == "patterns" and "patterns_count" in out["collect_targets_note"] and srv._size(out) <= srv.PAGE_BUDGET
 
 
 async def test_collect_takes_max_size(call, monkeypatch):

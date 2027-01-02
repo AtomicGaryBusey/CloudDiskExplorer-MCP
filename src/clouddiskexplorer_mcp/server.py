@@ -21676,16 +21676,22 @@ async def _collect_targets() -> dict[str, Any]:
     targets = [{key: t.get(key) for key in ("name", "description", "patterns", "default_for")}
                for t in (data if isinstance(data, list) else []) if isinstance(t, dict) and isinstance(t.get("name"), str)]
     out: dict[str, Any] = {"collect_targets": targets, "collect_targets_note": COLLECT_TARGETS_NOTE}
-    for keep in (("name", "description", "default_for"), ("name",)):  # too long for a page: every name kept
+    # Too long for a page: the longest lists of patterns go first, each with its count in its place (cdexp fa127ef7's ai-agents has 351,
+    # and the whole table lost its patterns for it), then the rest. Every name is kept.
+    for target in sorted((t for t in targets if isinstance(t["patterns"], list)), key=lambda t: len(t["patterns"]), reverse=True):
         if _size(out) <= PAGE_BUDGET // 2:
-            break
-        out["collect_targets"] = [{k: t[k] for k in keep} for t in targets]
-        out["collect_targets_cut"] = "patterns" if len(keep) > 1 else "patterns, descriptions and default_for"
+            return out
+        target["patterns_count"] = len(target.pop("patterns"))
+        out["collect_targets_cut"] = "patterns"
+    if _size(out) > PAGE_BUDGET // 2:
+        out["collect_targets"] = [{"name": t["name"]} for t in targets]
+        out["collect_targets_cut"] = "patterns, descriptions and default_for"
     return out
 
 
 COLLECT_TARGETS_NOTE = ("collect_targets: cdexp's built-in targets (its own table): pass names in targets; without "
-                        "targets, collect takes those whose default_for names the volume's file system")
+                        "targets, collect takes those whose default_for names the volume's file system. One with "
+                        "patterns_count has that many patterns, too many to show here: a dry run lists the files they find")
 COLLECT_TARGETS_UNREAD = "cdexp did not list its collect targets (GET /api/collect-targets): pass names cdexp knows"
 
 
