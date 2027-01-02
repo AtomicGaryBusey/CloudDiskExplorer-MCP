@@ -21666,6 +21666,9 @@ async def cdexp_analysis_help(kind: AnalysisKind) -> dict[str, Any]:
     return out
 
 
+COLLECT_ROOM = 30_000  # bytes of the page for the table: the help beside it has under 2 KB
+
+
 async def _collect_targets() -> dict[str, Any]:
     """Parity (2026-11-03): GET /api/collect-targets, cdexp's built-in collect targets (its own fixed table, not
     evidence): name, description, patterns and default_for, for collect's targets. {} and a note when not answered."""
@@ -21676,14 +21679,19 @@ async def _collect_targets() -> dict[str, Any]:
     targets = [{key: t.get(key) for key in ("name", "description", "patterns", "default_for")}
                for t in (data if isinstance(data, list) else []) if isinstance(t, dict) and isinstance(t.get("name"), str)]
     out: dict[str, Any] = {"collect_targets": targets, "collect_targets_note": COLLECT_TARGETS_NOTE}
+    # cdexp 08d2e179 (feature collect-groups): what a {name} in a pattern stands for, one table, given with each target that has one.
+    groups = {name: places for t in (data if isinstance(data, list) else []) if isinstance(t, dict) and isinstance(t.get("groups"), dict)
+              for name, places in t["groups"].items()}
+    if groups:
+        out.update(collect_groups=groups, collect_groups_note=COLLECT_GROUPS_NOTE)
     # Too long for a page: the longest lists of patterns go first, each with its count in its place (cdexp fa127ef7's ai-agents has 351,
     # and the whole table lost its patterns for it), then the rest. Every name is kept.
     for target in sorted((t for t in targets if isinstance(t["patterns"], list)), key=lambda t: len(t["patterns"]), reverse=True):
-        if _size(out) <= PAGE_BUDGET // 2:
+        if _size(out) <= COLLECT_ROOM:
             return out
         target["patterns_count"] = len(target.pop("patterns"))
         out["collect_targets_cut"] = "patterns"
-    if _size(out) > PAGE_BUDGET // 2:
+    if _size(out) > COLLECT_ROOM:
         out["collect_targets"] = [{"name": t["name"]} for t in targets]
         out["collect_targets_cut"] = "patterns, descriptions and default_for"
     return out
@@ -21692,6 +21700,8 @@ async def _collect_targets() -> dict[str, Any]:
 COLLECT_TARGETS_NOTE = ("collect_targets: cdexp's built-in targets (its own table): pass names in targets; without "
                         "targets, collect takes those whose default_for names the volume's file system. One with "
                         "patterns_count has that many patterns, too many to show here: a dry run lists the files they find")
+COLLECT_GROUPS_NOTE = ("collect_groups: the places that a {name} in a pattern stands for, each of them looked in; an empty one is no folder at all "
+                       "(the pattern without that part)")
 COLLECT_TARGETS_UNREAD = "cdexp did not list its collect targets (GET /api/collect-targets): pass names cdexp knows"
 
 
