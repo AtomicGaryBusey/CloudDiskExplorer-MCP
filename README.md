@@ -562,6 +562,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | text-logs `address` (one address's events from every log and the login records, in time order) | `587a3326` (feature `text-logs-address`; refused without it) |
 | browser-history `url_accounts` (the accounts URLs name), counted on the job and in cdexp_flagged | `c53a3361` (feature `browser-url-accounts`) |
 | browser-history `url_kind` (web, file, file share, mail and others) | `7620a9b7` (feature `browser-url-kind`) |
+| browser-history `ai_service` (the AI service that an address is of; its summary counts them, and triage names it) | `0a016fca` (after 0.1.2, feature `browser-ai-service`) |
 | `sqlite`'s deleted rows of `WITHOUT ROWID` tables | `22147afd` (no feature name) |
 | `mail`'s `mime_parts`: the types of the parts a message's copy has | `66a77d68` (feature `mail-mime-parts`) |
 | `diff`'s `category` for what Windows writes itself (browser history, event logs, registry, NTFS metadata, Windows upkeep) | `63080341` (feature `diff-categories-windows`) |

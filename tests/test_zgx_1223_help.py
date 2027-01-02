@@ -80,6 +80,8 @@ NEWER_NAMES["mail", "file_ref"] = "15aa334d"
 NEWER_FEATURES.update({(kind, "phone-places"): "b5489f23" for kind in ("biome", "browser-history")})
 NEWER_NAMES["browser-history", "other_places"] = NEWER_NAMES["biome", "device"] = "b5489f23"
 NEWER_NAMES["ai-settings", "places_not_known"] = "456f7302"
+NEWER_FEATURES["browser-history", "browser-ai-service"] = NEWER_NAMES["browser-history", "ai_services"] = NEWER_NAMES["browser-history", "ai_service"] = "0a016fca"
+NEWER_NAMES["ai-agents", "ai_service"] = "0a016fca"
 NEWER_FEATURES["launched", "launched-not-compared"] = NEWER_NAMES["launched", "ran_not_compared"] = "c003751d"
 NEWER_NAMES["ai-agents", "apps_not_known"] = "d883a5c6"
 NEWER_FEATURES["ai-agents", "ai-agents-installed"] = NEWER_NAMES["ai-agents", "installed_not_read"] = "7c12748d"
