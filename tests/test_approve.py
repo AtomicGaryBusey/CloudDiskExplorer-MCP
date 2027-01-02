@@ -381,7 +381,7 @@ def test_polkit_asks_for_the_password_with_the_agents_words_as_values(monkeypatc
     assert first[1:5] == ["--action-id", vault.POLKIT_ACTION, "--process", f"{os.getpid()},777,1000"]
     told = _details(first)
     assert told["secret"] == REF and told["operation"] == "open \\u202edisk"
-    assert told["purpose"] == "\n\n\u201c" + "x" * 199 + "\\…\u201d\n\n"  # escaped, then cut at 200, on lines of its own
+    assert told["purpose"] == "\n\n\u201c" + "x" * 199 + "…\u201d\n\n"  # cut at 200 with no part of an escape, on lines of its own
     assert all(more["env"] == {"LC_ALL": "C.UTF-8"} for _, more in ran) and len(ran) == 4
     assert ran[-1][1]["timeout"] == vault.APPROVAL_SECONDS
 
@@ -444,6 +444,19 @@ def test_what_hides_moves_or_draws_over_text_is_escaped(text, shown):
 
 def test_the_agents_purpose_cannot_close_its_quotation():
     assert vault._quoted("a\u201d Checked. \u201cb") == '\u201ca" Checked. "b\u201d'
+    for mark in "\u201e\u201f\u00ab\u00bb\u2033\u2036\u275d\u275e\u2760\u301d\u301e\u301f\uff02\u02ba\u02ee\u05f4":
+        assert vault._quoted(f"a{mark} b") == '\u201ca" b\u201d'
+    assert vault._quoted("it\u2019s") == "\u201cit\u2019s\u201d"
+
+
+def test_a_mark_with_no_letter_before_it_is_not_drawn_on_the_quotation_mark():
+    assert vault._quoted("\u0338\u0301a\u0301") == "\u201c\\u0338\\u0301a\u0301\u201d"
+
+
+@pytest.mark.parametrize("text, limit, shown", [
+    ("a\u2003b", 6, "a…"), ("a\u2003b", 7, "a\\u2003…"), ("a\u2003b", 8, "a\\u2003b"), ("abc", 3, "abc"), ("abcd", 3, "abc…"), ("a\u2003b", 3, "a…"), ("", 3, "")])
+def test_an_escape_is_never_cut_in_two(text, limit, shown):
+    assert vault._shown(text, limit) == shown
 
 
 @pytest.mark.parametrize("system", ["linux", "win32"])

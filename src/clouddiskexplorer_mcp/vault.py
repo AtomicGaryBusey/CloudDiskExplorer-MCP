@@ -41,6 +41,10 @@ DENY_COOLDOWN = 30.0  # after a Deny, no dialog for this long: an agent cannot w
 _REF = re.compile(r"op://[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_. -]+){1,2}")
 _TITLE = re.compile(r"[A-Za-z0-9_.-]{1,100}")
 
+# A part of only dots (and spaces) is no name: a program that reads ".." as "the folder above" would leave the prefix. keepassxc-cli
+# 2.8.0 takes it as it stands and finds nothing (tried, 2027-01-01); what may be used is not left to that (the outside review).
+_DOTS = re.compile(r"(?:^|/)[. ]+(?:/|$)")
+
 _ask_platform = sys.platform  # which prompt asks (the tests set it)
 _denied_at: float | None = None  # review D-302: no denial yet (0.0 had refused within 30 s of the clock's zero)
 
@@ -54,6 +58,8 @@ def prefix() -> str:
     if not value:
         raise SecretError(f"secrets are off: a person turns them on by setting {PREFIX_ENV} (for example "
                           "op://VAULT/cdexp-) in this MCP server's configuration")
+    if _DOTS.search(value):
+        raise SecretError(f"{PREFIX_ENV} has a part of only dots, which names nothing")
     if value.startswith(keepass.START):
         if not keepass.PREFIX.fullmatch(value):
             raise SecretError(f"{PREFIX_ENV} must be the start of a KeePass reference, such as keepass://cdexp-")
@@ -69,6 +75,8 @@ def check_ref(ref: str) -> str:
     if not _REF.fullmatch(ref) and not keepass.REF.fullmatch(ref):
         raise SecretError("not a 1Password reference of the form op://VAULT/ITEM/FIELD, nor a KeePass one of the form "
                           "keepass://ENTRY/FIELD (letters, digits, _ . - only)")
+    if _DOTS.search(ref):
+        raise SecretError("not a reference: a part of only dots names nothing")
     start = prefix()
     # A KeePass entry may lie in groups, so its own part must have the start: keepass://cases/cdexp-a is a field of "cases".
     if not (ref.rpartition("/")[0] if ref.startswith(keepass.START) else ref).startswith(start):
@@ -77,21 +85,28 @@ def check_ref(ref: str) -> str:
 
 
 def _quoted(purpose: str, limit: int = 600) -> str:
-    """The agent's purpose in quotation marks that it cannot close itself."""
-    return "\u201c" + _shown(purpose.replace("\u201c", '"').replace("\u201d", '"'), limit) + "\u201d"
+    """The agent's purpose in quotation marks that it cannot close itself, with any other mark that looks like one made plain."""
+    return "\u201c" + _shown(_QUOTES.sub('"', purpose), limit) + "\u201d"
+
+
+_QUOTES = re.compile("[\u201c-\u201f\u00ab\u00bb\u2033\u2036\u275d\u275e\u2760\u301d-\u301f\uff02\u02ba\u02ee\u05f4]")
 
 
 def _shown(text: str, limit: int = 600) -> str:
     """Agent text for the dialog: what draws nothing, moves the text or draws over its neighbours is escaped, and it is cut short
-    (ZGX's review: spaces but the plain one, letters with no ink, a third mark on one letter, lone surrogates)."""
-    out, marks = [], 0
+    (ZGX's review: spaces but the plain one, letters with no ink, a third mark on one letter, lone surrogates; and a mark with no
+    letter before it, which would be drawn on the quotation mark). An escape is never cut in two."""
+    out, marks, room = [], 2, limit
     for c in text:
         kind = unicodedata.category(c)
         marks = marks + 1 if kind in ("Mn", "Me") else 0
         hidden = kind in ("Cc", "Cf", "Cs", "Zl", "Zp") or kind == "Zs" and c != " " or textutil.BLANK.match(c) or marks > 2
-        out.append(c.encode("unicode_escape").decode("ascii") if hidden else c)
-    text = "".join(out)
-    return text if len(text) <= limit else text[:limit] + "…"
+        piece = c.encode("unicode_escape").decode("ascii") if hidden else c
+        room -= len(piece)
+        if room < 0:
+            return "".join(out) + "…"
+        out.append(piece)
+    return "".join(out)
 
 
 _DIALOG = """on run argv

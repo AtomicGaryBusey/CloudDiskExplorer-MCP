@@ -41,6 +41,27 @@ def _run(monkeypatch, out=b"pw\n", code=0, error=None) -> list:
     return ran
 
 
+@pytest.mark.parametrize("prefix, refs", [
+    ("keepass://cases/cdexp-", ["keepass://cases/cdexp-disk1/" + end for end in (
+        "../other/password", "./password", "../../other/password", "../password", "..", ".", "sub/../password", ".. /password", ". ./password", "...")]),
+    ("op://Vault/cdexp-", ["op://Vault/cdexp-disk1/" + end for end in ("../password", "./password", "..", ".", "section/..", ".. ")])])
+def test_a_part_of_only_dots_never_leaves_the_prefix(files, monkeypatch, prefix, refs):
+    """The outside review of 13744f45."""
+    monkeypatch.setenv(vault.PREFIX_ENV, prefix)
+    for ref in refs:
+        with pytest.raises(vault.SecretError, match="only dots"):
+            vault.check_ref(ref)
+    for end in (".hidden", "a..b", "..x", "x.."):
+        assert vault.check_ref(f"{prefix}disk1/{end}") == f"{prefix}disk1/{end}"
+
+
+@pytest.mark.parametrize("prefix", ["keepass://.", "keepass://cases/cdexp-x/..", "keepass://../cases/cdexp-", "keepass://cases/./cdexp-", "op://../cdexp-", "op://Vault/.."])
+def test_a_prefix_with_a_part_of_only_dots_is_refused(files, monkeypatch, prefix):
+    monkeypatch.setenv(vault.PREFIX_ENV, prefix)
+    with pytest.raises(vault.SecretError, match="only dots"):
+        vault.prefix()
+
+
 def test_only_keepass_references_under_the_prefix(files, monkeypatch):
     assert vault.check_ref(f" {REF} ") == REF
     for ref in ("keepass://cases/other/password", "keepass://cdexp-disk1/password", "keepass://cases/cdexp-a", "op://Vault/cdexp-a/password",

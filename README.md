@@ -15,7 +15,7 @@ It reads evidence and never changes it. A few tools write or change state, each 
 |---|---|---|
 | `cdexp_export`, `cdexp_export_range`, `cdexp_export_results`, `cdexp_export_find`, `cdexp_carve` | files and provenance logs in a new folder (`cdexp_carve`: PhotoRec's carved files and cdexp's manifest; its copy of the disk or volume is in cdexp's cache while it runs) | only inside `CDEXP_MCP_EXPORT_ROOT`, a folder a person sets that is private to this account; unset, export is refused |
 | `cdexp_case_note`, `cdexp_bookmark` | a line in the open case's examination record, marked as an agent's | only where a person sets `CDEXP_MCP_CASE_WRITE=1`; off by default |
-| `cdexp_open_secret_disk`, `cdexp_unlock` | a disk opened, or a volume unlocked, with a secret from 1Password | `CDEXP_MCP_SECRET_PREFIX`, and a person's approval of each use, in the system's own prompt |
+| `cdexp_open_secret_disk`, `cdexp_unlock` | a disk opened, or a volume unlocked, with a secret from 1Password or KeePass | `CDEXP_MCP_SECRET_PREFIX`, and a person's approval of each use, in the system's own prompt |
 | `cdexp_clear_jobs` | forgets finished jobs in cdexp's GUI | refused while any job runs or has unread rows, unless asked with `even_unread` |
 | `cdexp_cancel_job` | stops a running job | the job's own results are kept as far as it got |
 | `cdexp_close_inner` | closes a disk opened inside another | only a transient disk this server lists, never a saved one |
@@ -30,7 +30,7 @@ An agent can:
 - export files, with a provenance log, but only into a folder a person configured
   (`CDEXP_MCP_EXPORT_ROOT`). Without that folder, export is refused.
 
-- open a disk from a SAS URL, or unlock an encrypted volume, with a secret held in 1Password. A person
+- open a disk from a SAS URL, or unlock an encrypted volume, with a secret held in 1Password or KeePass. A person
   approves each use in a dialog on the Mac, and the agent never sees the secret (see "Secrets" below).
 
 An agent cannot add or remove saved disks, call Azure, AWS or Google Cloud, or choose where files are
@@ -150,7 +150,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 | `cdexp_registry` | A registry key of a hive file: subkeys, values and last-write times, transaction logs replayed (cdexp ff8be84+) |
 | `cdexp_accounts` | Windows local accounts and groups from each SAM hive: SIDs, last logon, logon counts, flags, groups, password hint. Password hashes are never read (cdexp 2f45384+). A list cut to fit a page is read on with `section` and `offset` (`rest_calls`) |
 | `cdexp_network` | Windows computer name, domain, adapters (addresses, DHCP leases, DNS), remembered networks with gateway MACs (cdexp 2f45384+); a Linux root's host name, interfaces, DHCP leases, resolvers and hosts (cdexp 4256777+) |
-| `cdexp_open_secret_disk` | Open a disk whose SAS URL is in 1Password, held by cdexp in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `transient-disks`) |
+| `cdexp_open_secret_disk` | Open a disk whose SAS URL is in 1Password or KeePass, held by cdexp in memory only. Each use is approved in the system's own prompt (needs cdexp's `transient-disks`) |
 | `cdexp_unlock` | Unlock a BitLocker, LUKS, FileVault, ZFS or archive volume, or a whole encrypted image (an Apple disk image, a LUKS qcow2, an AFF4 container: by password, or by the certificate's private key with method `image_keyfile`), with a key in 1Password, held in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `unlock-unsaved`) |
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_carve` | Carve files by their contents with PhotoRec (cdexp `stable-20261218`+), from a whole disk or one volume, into a new folder under the export root: the request recorded in both provenance logs before cdexp is asked (one after the other: where the second append fails, the request stays in the first alone and is not sent), the job or outcome after it, each carved file with its hashes and how the job ended as best-effort records; each carved file is hashed again and compared with cdexp's manifest (`carve_check`); cdexp checks the folder before and after PhotoRec, which works in a private folder of cdexp's cache and never writes in it; the job fails where the copy of the disk or volume does not fit there. Off unless `CDEXP_MCP_EXPORT_ROOT` is set and `CDEXP_MCP_CARVE` is `1` |
@@ -260,7 +260,7 @@ rules, and logs it the same way (the `export` and `file` records name the job, i
 
 ## Secrets
 
-SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration ever holds them.
+SAS URLs and keys stay in 1Password (or KeePass); neither the agent nor cdexp's configuration ever holds them.
 
 1. A person stores the secret in a 1Password vault (`--vault`), in a terminal:
    ```sh
