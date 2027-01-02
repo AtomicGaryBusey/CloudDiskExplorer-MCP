@@ -106,7 +106,7 @@ New since 20270101c:
 | Linux ARM64 (ZGX) | 2 | 13,589 passed, 0 failed, 102 skipped | 21:39; peak memory 8.6 GiB with file cache (12.6 GiB for 20270101c), 1.2 GiB without |
 | Linux x64 (a cloud machine, from ZGX) | | not run when the build was named | |
 
-cdexp's own whole runs of 33d03d04, as its session reported them: macOS 11,833 passed, 0 failed (all four Pythons); Linux ARM64 11,869 passed, 0 failed; Windows x64 11,847 passed, 0 failed; Windows ARM64 passed (its counts are not here yet).
+cdexp's own whole runs of 33d03d04, as its session reported them: macOS 11,833 passed, 0 failed (all four Pythons); Linux ARM64 11,869 passed, 0 failed; Windows x64 11,847 passed, 0 failed; Windows ARM64 11,852 passed, 0 failed.
 
 Known in it:
 
@@ -121,7 +121,7 @@ Known in it:
 
 Rollback: 20270101c.
 
-Deployed: this Mac, 2027-01-01 22:38 PST (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). The other machines follow.
+Deployed: this Mac, 2027-01-01 22:38 PST (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). Windows 11 ARM64 (RTX), 2027-01-01 22:39 PST: tags verified, cdexp_server_info as here, a file hash and an index as before, cdexp doctor 21 ok, 2 missing. Linux ARM64 (ZGX), 2027-01-01 22:39 PST: tags verified, cdexp_server_info as here, cdexp doctor 25 ok, a test export of 2 files right. Windows 11 x64, 2027-01-01 22:40 PST: tags verified, cdexp_server_info as here, cdexp doctor 23 ok, 2 missing, a test export right, 16 of 16 files of the compressed NTFS fixture as before.
 
 ### mcp-stable-20270101c: d65a654 (named 2027-01-01, 15:21 PST, tag object 574e165441b2a93882e09fd789022c843ef89d2b)
 
