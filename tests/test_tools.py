@@ -3654,7 +3654,7 @@ async def test_network_trimmed_to_leave_room_for_what_is_added_after(call, monke
 
 
 def test_trim_lists_puts_a_note_in_place_of_a_finding_still_too_large():
-    data = {"found": [{"location": "system", "flags": list(range(20_000))}, {"location": "elsewhere"}]}
+    data = {"found": [{"location": "system", **{f"k{n}": "y" * 60 for n in range(1_000)}}, {"location": "elsewhere"}]}
     srv._trim_lists(data, ("users",))
     assert srv._size(data) <= PAGE_BUDGET
     assert data["found"] == [{"oversized": srv.TRIM_NOTES["oversized"]}, {"location": "elsewhere"}]

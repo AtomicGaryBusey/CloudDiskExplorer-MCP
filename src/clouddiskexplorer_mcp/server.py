@@ -16012,7 +16012,31 @@ TRIM_NOTES = {
     "text": ("some text was too long for one page: it ends with \"" + TRIM_CUT.strip() + "\" where it was cut "
              "(cdexp_registry reads a value whole)"),
     "oversized": "too large for a page even with its lists and text cut: cdexp_registry reads its keys",
+    "inner": ("trimmed_inside: a list inside a finding was very long and was cut, so that the rest of the finding stays on the page: *_total beside it "
+              "gives its full length. Its other items are in the files that the finding names"),
 }
+
+
+def _inner_lists(value: Any) -> list[tuple[dict[str, Any], str]]:
+    """Each list of more than one item at any depth, as (the object that holds it, its key)."""
+    if isinstance(value, list):
+        return [place for item in value for place in _inner_lists(item)]
+    if not isinstance(value, dict):
+        return []
+    return [(value, k) for k, v in value.items() if isinstance(v, list) and len(v) > 1] + [p for v in value.values() for p in _inner_lists(v)]
+
+
+def _trim_inside(data: dict[str, Any], budget: int, cut: dict[tuple[int, str], tuple[dict[str, Any], str, list[Any]]]) -> None:
+    """Halve the largest list at any depth of the findings until the page fits, while one has a tenth of the page or more. A list that nobody
+    had named for _trim_lists took the whole finding off the page (accounts' log lines, 2027-01-01). `cut` gets each, for the refill."""
+    while _size(data) > budget:
+        holder, key = max(_inner_lists(data.get("found")), key=lambda place: _size(place[0][place[1]]), default=(None, ""))
+        if holder is None or _size(holder[key]) < budget // 10:
+            break
+        holder.setdefault(f"{key}_total", len(holder[key]))
+        cut.setdefault((id(holder), key), (holder, key, holder[key]))
+        holder[key] = holder[key][:len(holder[key]) // 2]
+        data["trimmed_inside"] = TRIM_NOTES["inner"]
 
 
 def _cut_text(value: Any, limit: int) -> Any:
@@ -16062,10 +16086,11 @@ def _trim_lists(data: dict[str, Any], keys: tuple[str, ...], budget: int = PAGE_
         cut.setdefault((id(finding), key), (finding, key, finding[key]))
         finding[key] = finding[key][:len(finding[key]) // 2]
         data["trimmed"] = TRIM_NOTES["lists"]
+    _trim_inside(data, budget, cut)
     _refill_lists(data, list(cut.values()), budget - TRIM_REFILL_ROOM)
     limit = 4096
     while _size(data) > budget and limit >= 64:
-        data.update(_cut_text({k: v for k, v in data.items() if k not in ("caution", "trimmed", "text_cut")}, limit))
+        data.update(_cut_text({k: v for k, v in data.items() if k not in ("caution", "trimmed", "trimmed_inside", "text_cut")}, limit))
         data["text_cut"] = TRIM_NOTES["text"]
         limit //= 4
     found = data.get("found")
