@@ -80,6 +80,7 @@ NEWER_NAMES["mail", "file_ref"] = "15aa334d"
 NEWER_FEATURES.update({(kind, "phone-places"): "b5489f23" for kind in ("biome", "browser-history")})
 NEWER_NAMES["browser-history", "other_places"] = NEWER_NAMES["biome", "device"] = "b5489f23"
 NEWER_NAMES["ai-settings", "places_not_known"] = "456f7302"
+NEWER_FEATURES["ai-settings", "ai-settings-instructions"] = NEWER_NAMES["ai-settings", "hidden_text"] = "0e10a50a"
 NEWER_FEATURES["ext-deleted", "ext-deleted-modified-from"] = NEWER_NAMES["ext-deleted", "modified_from"] = "23d9e4d2"
 NEWER_FEATURES["ext-deleted", "ext-deleted-file-key"] = "f1150e70"
 NEWER_NAMES.update({("ext-deleted", n): "f1150e70" for n in ("file_key", "file_key_note", "file_copies")})

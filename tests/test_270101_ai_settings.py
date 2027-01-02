@@ -42,7 +42,7 @@ async def test_what_leads_the_job_its_pages_and_the_flags(call, monkeypatch, sum
     assert srv._summary_flags("ai-settings", summary) == [*([{"flag": "ai_checks_off", "count": None if off == "null" else off}] if off else []),
                                                          *([{"flag": "ai_settings_not_whole", **gaps}] if gaps else [])]
     assert srv._ai_settings("ai-agents", summary) == {} and srv._ai_settings("ai-settings", None) == {}
-    assert {"ai_checks_off", "ai_settings_not_whole"} <= set(srv.ROW_COUNTS_TOP) & set(srv.FLAG_NOTES)
+    assert {"ai_checks_off", "ai_hidden_text", "ai_settings_not_whole"} <= set(srv.ROW_COUNTS_TOP) & set(srv.FLAG_NOTES)
 
 
 @pytest.mark.parametrize(("features", "fs", "named"), [(["ai-settings"], "ext", True), (["ai-settings"], "fat", False), (["ai-agents"], "ext", False)])
