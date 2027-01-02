@@ -12328,13 +12328,24 @@ LATIN1_NOTE = ("the pattern has characters U+0080 to U+00FF, searched as their U
                "(each character U+0000 to U+00FF is one byte), or a regex of \\xNN escapes (\\xd0\\xcf\\x11\\xe0)")
 
 
+# 2027-01-02, the owner's request for every character set: a Cyrillic word in an older code page, or an accent stored apart, was missed
+# with no word of it.
+LETTERS_NOTE = ("the pattern has letters outside ASCII, and only the bytes of those letters as you gave them were looked for: not their capital or "
+                "small forms, not the other stored form of an accented letter (one character, or a letter and a separate accent), and not older "
+                "encodings such as those of Russian, Greek, Chinese, Japanese or Western European Windows. So nothing found does not say that the word is not there: give more "
+                "forms as a list of patterns, and the bytes of an older encoding with hex: true")
+
+
 def _latin1_note(pattern: str | list[str], encodings: list[str]) -> dict[str, str]:
     """A fixed pointer to latin-1 when a pattern has characters U+0080 to U+00FF and latin-1 was not chosen: such a
     pattern is most often meant as bytes (a signature copied as text), and UTF-8 gives each of them two bytes."""
     texts = [pattern] if isinstance(pattern, str) else pattern
+    notes = {}
     if "latin-1" not in encodings and any(0x80 <= ord(c) <= 0xFF for text in texts for c in text):
-        return {"latin1_note": LATIN1_NOTE}
-    return {}
+        notes["latin1_note"] = LATIN1_NOTE
+    if encodings != ["latin-1"] and any(not c.isascii() and (c.isalpha() or unicodedata.combining(c)) for text in texts for c in text):  # not raw bytes alone (hex: true)
+        notes["letters_note"] = LETTERS_NOTE
+    return notes
 
 
 # Round 21: a literal "\\u0011" (a backslash and five characters, as a JSON-escaped signature arrives) found nothing in
