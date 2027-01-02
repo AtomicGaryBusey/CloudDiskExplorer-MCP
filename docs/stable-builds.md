@@ -104,9 +104,9 @@ New since 20270101b:
 | Windows 11 x64 | 1 | 13,337 passed, 0 failed, 129 skipped (an Azure machine, build 26200.10251, standard user) | 28:56 |
 | Windows 11 ARM64 (RTX) | 2 | 13,366 passed, 0 failed, 100 skipped; at most 1,751 local ports in TIME_WAIT | 27:38 |
 | Linux ARM64 (ZGX) | 2 | 13,366 passed, 0 failed, 100 skipped | 21:43 |
-| Linux x64 (a cloud machine, from ZGX) | | not run when the build was named | |
+| Linux x64 (a cloud machine, from ZGX) | | 13,365 passed, 0 failed, 101 skipped (after the name) | 23:35 |
 
-cdexp's own whole runs of 4cd64861, as its session reported them: macOS 11,400 passed, 0 failed; Linux ARM64 11,436 passed, 0 failed; Windows 11 ARM64 11,419 passed, 0 failed; Windows 11 x64 11,414 passed, 0 failed, 174 skipped.
+cdexp's own whole runs of 4cd64861, as its session reported them: macOS 11,400 passed, 0 failed; Linux ARM64 11,436 passed, 0 failed; Windows 11 ARM64 11,419 passed, 0 failed; Windows 11 x64 11,414 passed, 0 failed, 174 skipped; after the name, Linux x64 11,433 passed, 0 failed.
 
 Known in it:
 
