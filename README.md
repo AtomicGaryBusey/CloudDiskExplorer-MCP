@@ -31,7 +31,7 @@ An agent can:
   (`CDEXP_MCP_EXPORT_ROOT`). Without that folder, export is refused.
 
 - open a disk from a SAS URL, or unlock an encrypted volume, with a secret held in 1Password or KeePass. A person
-  approves each use in a dialog on the Mac, and the agent never sees the secret (see "Secrets" below).
+  approves each use in the system's own prompt, and the agent never sees the secret (see "Secrets" below).
 
 An agent cannot add or remove saved disks, call Azure, AWS or Google Cloud, or choose where files are
 written outside the export folder. An image opened inside a saved disk is a temporary disk in memory, never saved to cdexp's
@@ -41,7 +41,7 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
 ## Requirements
 
 - macOS, Linux or Windows 11 (x64 or ARM64). [docs/stable-builds.md](docs/stable-builds.md) says what each named
-  build was tested on. On Windows and Linux, secrets are not available (see "For secrets only" below). On Windows, a
+  build was tested on. Secrets have needs of their own (see "For secrets only" below). On Windows, a
   cdexp older than `9e298b74` (0.1.1 is newer) could hang on its first request.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/).
 - An installed `cdexp`, from the Cloud Disk Explorer repository (it is not on PyPI). Install its release
@@ -50,7 +50,8 @@ configuration. cdexp still writes its own files: indexes in its cache, and analy
   ([docs/stable-builds.md](docs/stable-builds.md) names them); cdexp 0.1.0 is too old. A feature added here since can need cdexp's main: the "cdexp versions" table below says which feature needs which
   commit. Set `CDEXP_MCP_CDEXP` to its path (`.venv/bin/cdexp` in its checkout, `.venv\Scripts\cdexp.exe` on
   Windows), or put it on `PATH`.
-- For secrets only: macOS with someone logged in (each use is approved in an `osascript` dialog), and
+- For secrets only: someone at the computer, who approves each use in the system's own prompt: macOS, Windows 11 with Windows Hello, or a
+  Linux desktop with polkit (release 0.1.1: macOS and 1Password only). And KeePassXC with a database of its own, or
   1Password's `op-agents` (see "Secrets").
 
 ## Setup
@@ -151,7 +152,7 @@ secrets `-e CDEXP_MCP_SECRET_PREFIX=op://VAULT/cdexp-`.
 | `cdexp_accounts` | Windows local accounts and groups from each SAM hive: SIDs, last logon, logon counts, flags, groups, password hint. Password hashes are never read (cdexp 2f45384+). A list cut to fit a page is read on with `section` and `offset` (`rest_calls`) |
 | `cdexp_network` | Windows computer name, domain, adapters (addresses, DHCP leases, DNS), remembered networks with gateway MACs (cdexp 2f45384+); a Linux root's host name, interfaces, DHCP leases, resolvers and hosts (cdexp 4256777+) |
 | `cdexp_open_secret_disk` | Open a disk whose SAS URL is in 1Password or KeePass, held by cdexp in memory only. Each use is approved in the system's own prompt (needs cdexp's `transient-disks`) |
-| `cdexp_unlock` | Unlock a BitLocker, LUKS, FileVault, ZFS or archive volume, or a whole encrypted image (an Apple disk image, a LUKS qcow2, an AFF4 container: by password, or by the certificate's private key with method `image_keyfile`), with a key in 1Password, held in memory only. Each use is approved in a dialog on the Mac (needs cdexp's `unlock-unsaved`) |
+| `cdexp_unlock` | Unlock a BitLocker, LUKS, FileVault, ZFS or archive volume, or a whole encrypted image (an Apple disk image, a LUKS qcow2, an AFF4 container: by password, or by the certificate's private key with method `image_keyfile`), with a key in 1Password or KeePass, held in memory only. Each use is approved in the system's own prompt (needs cdexp's `unlock-unsaved`) |
 | `cdexp_export` | Copy files or folders into the export folder a person configured, with a provenance log (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |
 | `cdexp_carve` | Carve files by their contents with PhotoRec (cdexp `stable-20261218`+), from a whole disk or one volume, into a new folder under the export root: the request recorded in both provenance logs before cdexp is asked (one after the other: where the second append fails, the request stays in the first alone and is not sent), the job or outcome after it, each carved file with its hashes and how the job ended as best-effort records; each carved file is hashed again and compared with cdexp's manifest (`carve_check`); cdexp checks the folder before and after PhotoRec, which works in a private folder of cdexp's cache and never writes in it; the job fails where the copy of the disk or volume does not fit there. Off unless `CDEXP_MCP_EXPORT_ROOT` is set and `CDEXP_MCP_CARVE` is `1` |
 | `cdexp_export_range` | Write a raw byte range of a disk or volume (a carved file), or `runs` as `cdexp_hash_range` takes them (a recovered file in several pieces), as one file into a new export folder, with the same provenance log and the same rules (see below). Off unless `CDEXP_MCP_EXPORT_ROOT` is set |

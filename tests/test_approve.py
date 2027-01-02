@@ -444,7 +444,7 @@ def test_what_hides_moves_or_draws_over_text_is_escaped(text, shown):
 
 def test_the_agents_purpose_cannot_close_its_quotation():
     assert vault._quoted("a\u201d Checked. \u201cb") == '\u201ca" Checked. "b\u201d'
-    for mark in "\u201e\u201f\u00ab\u00bb\u2033\u2036\u275d\u275e\u2760\u301d\u301e\u301f\uff02\u02ba\u02ee\u05f4":
+    for mark in "\u201e\u201f\u00ab\u00bb\u2033\u2036\u275d\u275e\u2760\u301d\u301e\u301f\uff02\u02ba\u02ee\u05f4\u2039\u203a\u300a\u300b\u300c\u300d\u300e\u300f\ufe41\ufe42\ufe43\ufe44\uff62\uff63":
         assert vault._quoted(f"a{mark} b") == '\u201ca" b\u201d'
     assert vault._quoted("it\u2019s") == "\u201cit\u2019s\u201d"
 

@@ -21702,9 +21702,9 @@ async def _collect_targets() -> dict[str, Any]:
               for name, places in t["groups"].items()}
     if groups:
         out.update(collect_groups=groups, collect_groups_note=COLLECT_GROUPS_NOTE)
-    # Too long for a page: the longest lists of patterns go first, each with its count in its place (cdexp fa127ef7's ai-agents has 351,
+    # Too long for a page: the largest lists of patterns go first, each with its count in its place (cdexp fa127ef7's ai-agents has 351,
     # and the whole table lost its patterns for it), then the rest. Every name is kept.
-    for target in sorted((t for t in targets if isinstance(t["patterns"], list)), key=lambda t: len(t["patterns"]), reverse=True):
+    for target in sorted((t for t in targets if isinstance(t["patterns"], list)), key=lambda t: _size(t["patterns"]), reverse=True):
         if _size(out) <= COLLECT_ROOM:
             return out
         target["patterns_count"] = len(target.pop("patterns"))

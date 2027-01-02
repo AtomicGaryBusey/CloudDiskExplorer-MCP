@@ -89,7 +89,7 @@ def _quoted(purpose: str, limit: int = 600) -> str:
     return "\u201c" + _shown(_QUOTES.sub('"', purpose), limit) + "\u201d"
 
 
-_QUOTES = re.compile("[\u201c-\u201f\u00ab\u00bb\u2033\u2036\u275d\u275e\u2760\u301d-\u301f\uff02\u02ba\u02ee\u05f4]")
+_QUOTES = re.compile("[\u201c-\u201f\u00ab\u00bb\u2033\u2036\u275d\u275e\u2760\u301d-\u301f\uff02\u02ba\u02ee\u05f4\u2039\u203a\u300a-\u300f\ufe41-\ufe44\uff62\uff63]")
 
 
 def _shown(text: str, limit: int = 600) -> str:

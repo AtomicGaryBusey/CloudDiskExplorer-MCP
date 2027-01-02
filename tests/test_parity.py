@@ -327,6 +327,16 @@ async def test_the_longest_patterns_are_left_out_first_with_their_count(call, mo
     assert out["collect_targets_cut"] == "patterns" and "patterns_count" in out["collect_targets_note"] and srv._size(out) <= srv.PAGE_BUDGET
 
 
+async def test_few_long_patterns_go_before_many_short_ones(call, monkeypatch):
+    """The outside review of 267705be."""
+    async def table(*segments, params=None):
+        return [{"name": "short", "description": "d", "patterns": ["/a"] * 100, "default_for": []},
+                {"name": "long", "description": "d", "patterns": ["/Users/*/p" * 100] * 30, "default_for": []}], {}
+    monkeypatch.setattr(srv.client, "get", table)
+    short, long = (await call("cdexp_analysis_help", kind="collect"))["collect_targets"]
+    assert len(short["patterns"]) == 100 and "patterns" not in long and long["patterns_count"] == 30
+
+
 @pytest.mark.parametrize("groups, given", [
     ([{}, {"{a}": ["x", ""]}], {"{a}": ["x", ""]}), ([{"{a}": ["x"]}, {"{b}": ["y"]}], {"{a}": ["x"], "{b}": ["y"]}), ([{}, {}], None), ([None, "x"], None)])
 async def test_what_a_name_in_a_pattern_stands_for_is_given_once(call, monkeypatch, groups, given):
