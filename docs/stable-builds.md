@@ -84,6 +84,41 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20270102b: 11a0e8b4 (named 2027-01-02, 06:06 PST, tag object 4629626c3dd67d22b2d9cbd7b6d00b9ff5a33a1e)
+
+cdexp: `stable-20270102b` (1e7c91a4, tag object 991471903fdff045c87c172afaeb62dc0472a61c).
+
+New since 20270102:
+
+- **`cdexp_accounts` gives every account of a busy Linux disk.** Log lines and names that only the logs have are cut first, and the answer says so. In each pair before, back to cdexp 60f660bc, such an answer could be "too large for a page" with no account.
+- **`cdexp_disk_info`, `cdexp_timezone` and `cdexp_list_disks` fit a page.** A disk with thousands of partitions gave 1.5 MB. Long lists come in pages (`offset`, `next_offset`).
+- **`ai-settings` leads with files of instructions that hold hidden text**, apart from checks that are off. It names places that look like a command and are in no row.
+- **Browser history names the AI service of an address**, and triage points to it.
+- The README says that secrets work on Windows 11 and on a Linux desktop too.
+- **Text in older encodings:** where the server shows it as cp1252, it says that this is a guess. So does UTF-16 that has no mark and is read by its characters alone. (Its order is still not told: such text in big-endian order can come with wrong letters, as in each pair before, and now with that note.) A byte search for letters outside ASCII says which of their forms it did not look for.
+
+Known limit (cdexp 1e7c91a4, and the pairs 20270101c and 20270102 too; not the public cdexp 0.1.2): where a path has a letter outside ASCII and no live entry has exactly that path, cdexp can answer with an internal error ("'SharedIndex' object has no attribute '_folded_at'") and not with "not found" or another spelling. This server passes it on as an error: it says nothing of whether the file is there. Use the exact spelling that cdexp_ls or cdexp_find gives.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 13,724 passed, 0 failed, 92 skipped | 6 min (six parts at once) |
+| Windows 11 x64 | 1 | 13,683 passed, 0 failed, 133 skipped; `tests/test_keepass.py` with the real KeePassXC 2.8.0: 31 passed, 0 failed, 3 skipped | 29 min |
+| Windows 11 ARM64 (RTX) | 2 | running when named | |
+| Linux ARM64 (ZGX) | 2 | 13,714 passed, 0 failed, 102 skipped | 22 min |
+| Linux x64 (a cloud machine, from ZGX) | | running when named | |
+
+With the public cdexp 0.1.2 (8e817651), on macOS: 13,668 passed, 0 failed, 148 skipped.
+
+Windows Hello was tried live on Windows x64 (approved with the PIN, and a cancel), with the pair before this one.
+
+cdexp's own whole runs of 1e7c91a4, as its session and the machines reported them: macOS, every part passed (of the 998 checks of its window, the first 2 failed once, and a repeat of all 1,024 passed); Linux ARM64 12,416 passed, 0 failed; Windows x64 12,394 passed, 0 failed; Windows ARM64 12,399 passed, 0 failed.
+
+The outside engineering review verified 11a0e8b4: no answer is worse than that of 20270102. It had refused two commits before it for the order of UTF-16's bytes.
+
+Rollback: 20270102.
+
+Deployed: this Mac, 2027-01-02 06:06 PST (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing).
+
 ### mcp-stable-20270102: 267705be (named 2027-01-01, 22:38 PST, tag object 255e752db1e359587015354ef181bc5153c638e8)
 
 cdexp: `stable-20270102` (33d03d04, tag object 274f0b81d8976f1ca6b87d4a689b67a4485a88b7).
