@@ -11905,7 +11905,8 @@ def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int 
         out["strings"] = _fit(out["strings"], PAGE_BUDGET - 2000)
     if encoding == "auto" and out["encoding"] == "cp1252":  # never plain ASCII: that is UTF-8 or no text
         out.update(encoding_basis="guessed", encoding_note=ENCODING_GUESSED_NOTE)
-    elif encoding == "auto" and out["encoding"].startswith("utf-16") and "bom" not in out and not textutil.latin_shape(data):
+    elif encoding == "auto" and out["encoding"].startswith("utf-16") and "bom" not in out \
+            and sum(c < "\u0100" for c in out["data"]) < 0.6 * len(out["data"]):  # mostly Latin letters: their zero bytes say it
         out.update(encoding_basis="guessed", encoding_note=UTF16_GUESSED_NOTE)
     return out
 
@@ -11921,8 +11922,9 @@ ENCODING_GUESSED_NOTE = ("encoding is a guess: these bytes are no UTF-8 or UTF-1
 
 
 
-UTF16_GUESSED_NOTE = ("encoding is a guess: these bytes have no mark that says what they are. By their letters they are UTF-16 in this order of bytes. If "
-                      "the words make no sense, read them with encoding utf-16le, utf-16be or hex")
+UTF16_GUESSED_NOTE = ("encoding is a guess: nothing in these bytes says what they are. They read as UTF-16 in little-endian order, which Windows "
+                      "writes; the other order was not tried, and text in an older encoding (Chinese, Japanese and others) can look like it too. If the words "
+                      "make no sense, read them with encoding utf-16be, or hex: do not quote them as the text then")
 
 HASHED_NOTHING_NOTE = ("data_is: only_zeros, every byte read of this file is zero; empty, it has no bytes. Its hash is that of every "
                        "file of so many zeros, or of every empty file: a match with another file, or with a list, is no sign that "
