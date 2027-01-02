@@ -28,12 +28,12 @@ def _text_at(offset, encoding):
 def test_utf16_at_an_odd_end_says_where_its_characters_start():
     data = RUSSIAN.encode("utf-16-le")[1:]  # the file ends at 101: the slack's first byte is a character's second
     first = _read(data)
-    assert first["encoding"] == "utf-16le" and first["utf16_note"] == srv.ODD_SLACK_NOTE.format(offset=0, next=1)
+    assert first["encoding"] == "base64" and first["text_note"] == _text_at(1, "utf-16le")  # wrong letters before 2027-01-02
     second = _read(data, 1)
     assert second["data"] == RUSSIAN[1:] and "utf16_note" not in second  # offset 1 is in step: no warning there
     even = _read(RUSSIAN.encode("utf-16-le"), file_end=100)
     assert even["data"] == RUSSIAN and "utf16_note" not in even
-    assert _read(RUSSIAN.encode("utf-16-le"), 1, file_end=100)["utf16_note"] == srv.ODD_SLACK_NOTE.format(offset=1, next=2)
+    assert _read(RUSSIAN.encode("utf-16-le"), 1, file_end=100)["text_note"] == _text_at(2, "utf-16le")
 
 
 def test_utf16_that_is_no_text_at_an_odd_end_names_the_offset_that_reads_it():

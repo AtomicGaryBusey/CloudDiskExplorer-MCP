@@ -312,7 +312,7 @@ secrets in the vault. Someone must be signed in at the computer's own screen.
   Every file it writes is in the provenance log.
 - **The case record** is the examiner's. Agents read its notes and bookmarks; they write to it only where a
   person set `CDEXP_MCP_CASE_WRITE`, and every line they write starts with a mark saying an agent wrote it.
-- **Secrets** are named by reference, approved per use by a person at the Mac, and held by cdexp in memory only.
+- **Secrets** are named by reference, approved per use by a person at the computer, in the system's own prompt, and held by cdexp in memory only.
 - **Analysis options** are allowlisted per kind. This server refuses:
   - options that write files (`extract*`, `output`);
   - `collect` without `dry_run`;

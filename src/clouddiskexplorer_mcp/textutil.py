@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from typing import Any, Iterator, Literal
 
 Encoding = Literal["auto", "utf-8", "utf-16le", "utf-16be", "cp1252", "latin-1", "base64", "hex", "strings"]
@@ -122,17 +123,25 @@ def latin_shape(data: bytes) -> bool:
     return _latin_shape(data, 1) or _latin_shape(data, 0)
 
 
-_BETWEEN_WORDS = frozenset(" \n\r\u3000\u3001\u3002\uff0c".encode("utf-16-be")[i:i + 2] for i in range(0, 14, 2))
+_BETWEEN_WORDS = frozenset(c.encode("utf-16-be") for c in " \n\r\u3002\uff0c")
+_IN_EAST_ASIAN = re.compile("[\u3000-\u3003\u3005-\u30ff\u4e00-\u9fff\uac00-\ud7a3\uff01-\uff5e\n\r -~]")  # not U+3004: a Cyrillic "a" in the other order
 
 
-def _big_endian(data: bytes) -> bool:
-    """More spaces, line ends and East Asian stops in big-endian order than in the other: a space there is U+2000 in the wrong order, which
-    texts hardly have. (Russian, Greek, Arabic and Thai text in this order came as Chinese-looking letters, 2027-01-02.) And more than from
-    the next byte on: little-endian text read one byte out of step has some too."""
-    def count(start: int, swapped: bool) -> int:
-        pairs = (data[i:i + 2] for i in range(start, len(data) - 1, 2))
-        return sum((p[::-1] if swapped else p) in _BETWEEN_WORDS for p in pairs)
-    return count(0, False) > max(count(0, True), count(1, True))
+def _utf16_order(data: bytes) -> str | None:
+    """The order of the bytes of UTF-16 text that has no mark and not the shape of Latin text. In one language the high bytes of the
+    letters are few and the low ones many, whatever the text says: so no single character decides ("0" in one order is a wide space in
+    the other, 2027-01-02). Where that is not clear (short Chinese or Korean), the order with more East Asian characters. None: big-endian
+    by that, but its spaces and stops are at the odd bytes, as in little-endian text that is read one byte out of step."""
+    data = data[:len(data) // 2 * 2]
+    first, second = (sum(n * n for n in Counter(data[at::2]).values()) for at in (0, 1))
+    if max(first, second) < 1.5 * min(first, second):
+        big, little = (len(_IN_EAST_ASIAN.findall(data.decode(codec, "replace"))) for codec in ("utf-16-be", "utf-16-le"))
+        first, second = (big, little) if big != little else (first, second)
+    if first <= second:
+        return "utf-16-le"
+    here = sum(data[i:i + 2] in _BETWEEN_WORDS for i in range(0, len(data), 2))
+    between = sum(data[i:i + 2][::-1] in _BETWEEN_WORDS for i in range(1, len(data) - 1, 2))
+    return "utf-16-be" if here >= between else None
 
 
 def _one_script(body: bytes, codec: str) -> bool:
@@ -255,7 +264,8 @@ def _auto(data: bytes, inside: bool) -> dict:
         return out
     # UTF-16LE in other scripts (Cyrillic, CJK) has no zero bytes to recognise it by; try it before
     # cp1252, which would otherwise read it as mojibake.
-    out = _utf16(data, "utf-16-be" if _big_endian(data) else "utf-16-le", strict_shape=False, inside=inside)
+    order = _utf16_order(data)
+    out = _utf16(data, order, strict_shape=False, inside=inside) if order else None
     if out is not None:
         return out
     if _mostly_text(data):
