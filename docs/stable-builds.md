@@ -110,6 +110,7 @@ cdexp's own whole runs of 4cd64861, as its session reported them: macOS 11,400 p
 
 Known in it:
 
+- `launched` puts a program that only a jump list names in `ran_not_installed` without comparing it with the installed programs, so an installed one can be named there (cdexp; found 2027-01-01 on a real Windows 7 image). Compare each name with the programs of `cdexp_system` before a report says that it was not installed.
 - cdexp's own known faults are in its record.
 - `persistence` does not read Office add-ins, browser extensions, Winsock providers, credential providers and the Explorer's own extensions; its summary says so.
 - One test, test_270101_encrypted_said, needs about 4.5 GB of memory: it unpacks a 2 GiB image whole. No fault of the server; corrected on main after the name.
@@ -143,6 +144,7 @@ cdexp's own whole runs of 8e817651, as its session reported them: macOS 11,081 p
 
 Known in it:
 
+- `launched` puts a program that only a jump list names in `ran_not_installed` without comparing it with the installed programs, so an installed one can be named there (cdexp; found 2027-01-01 on a real Windows 7 image). Compare each name with the programs of `cdexp_system` before a report says that it was not installed.
 - cdexp's own known faults are in its record.
 - Most kinds leave a Windows.old out, with no word from cdexp.
 - Secrets need macOS: the approval prompts for Windows and Linux, and KeePass, are not in it.
