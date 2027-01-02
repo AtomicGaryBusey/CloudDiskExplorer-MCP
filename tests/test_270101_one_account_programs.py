@@ -58,7 +58,7 @@ NEW = {"programs_not_read": [], "programs_hives_not_read": [], "programs_account
 
 @pytest.mark.parametrize("section", [None, "programs"])
 @pytest.mark.parametrize("fields, said", [
-    ({}, False), ({"programs_not_read": ["eve"]}, True), ({"programs_hives_not_read": ["/old/NTUSER.DAT"]}, True),
+    ({}, False), ({"programs_not_read": ["eve"]}, True), ({"programs_hives_not_read": ["/old/NTUSER.DAT"]}, True), ({"programs_hives_not_read": None}, True),
     ({"programs_accounts_left_out": True}, True), ({"programs_accounts_left_out": "yes"}, False), ({"programs_not_read": None}, True)])
 async def test_a_list_that_is_not_whole_says_so(call, monkeypatch, section, fields, said):
     """cdexp's feature system-user-programs."""

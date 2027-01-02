@@ -16166,7 +16166,7 @@ def _one_account_programs(data: dict[str, Any]) -> None:
             continue
         if "programs_not_read" not in f:
             data["programs_all_accounts_note"] = PROGRAMS_ALL_ACCOUNTS_NOTE
-        elif f["programs_not_read"] is None or f["programs_not_read"] or f.get("programs_hives_not_read") or f.get("programs_accounts_left_out") is True:
+        elif f["programs_not_read"] is None or f["programs_not_read"] or f.get("programs_hives_not_read", []) != [] or f.get("programs_accounts_left_out") is True:
             _named_cut(f, "programs_not_read", "programs_hives_not_read")
             data["programs_not_whole_note"] = PROGRAMS_NOT_WHOLE_NOTE
 
@@ -21142,8 +21142,8 @@ _help_more("browser-history", (  # cdexp 22eb63a0 (round r1204's ask)
     "sync state."))
 # 2027-01-01, from cdexp's audit of what it reads on Windows: what these kinds leave out with no word, so that no row is not read as an absence.
 _help_more("persistence", (
-    "It reads nothing of a system in a folder (a collection's zip, a backup), and before cdexp 4cd64861 (feature persistence-windows) nothing of "
-    "a Windows installation: 0 rows there is no absence. With an older one use kind tasks, and cdexp_registry on the Run keys and services. With it, "
+    "It reads nothing of a macOS or Linux in a folder (a collection's zip, a backup), and before cdexp 4cd64861 (feature persistence-windows) "
+    "nothing of Windows; since then it reads each Windows on the volume, one in a folder or Windows.old too: 0 rows there is no absence. With an older one use kind tasks, and cdexp_registry on the Run keys and services. With it, "
     "Windows rows have registry_key, value, key_written, library, target, target_state and windows_value; services and drivers come last, and all "
     "adds the services that start only on request or are disabled. summary.not_read_here names what it does not read, "
     "not_whole the hives and folders that it could not read. Scheduled tasks are in kind tasks. "
@@ -26493,7 +26493,7 @@ PERSISTENCE_COLUMNS_NOTE = ("columns_default were given, since no columns were a
 def _persistence_columns(page: dict[str, Any], rows: list[Any]) -> list[str]:
     """The columns of a persistence page whose volume has Windows alone, without macOS's empty ones; [] for any other page."""
     summary = page.get("summary")
-    if page.get("analysis") != "persistence" or not isinstance(summary, dict) or summary.get("system") != "windows":
+    if page.get("analysis") != "persistence" or not isinstance(summary, dict) or summary.get("system") != "windows" or not rows:
         return []
     keys = [c.get("key") for c in page.get("columns") or [] if isinstance(c, dict)]
     left = {k for k in PERSISTENCE_MACOS_COLUMNS if k in keys and all(isinstance(r, dict) and r.get(k) is None for r in rows)}
@@ -28757,8 +28757,9 @@ def _no_rows(summary: Any, total: Any) -> dict[str, Any]:
 # 2027-01-01, told by cdexp's session: kind persistence on a Windows volume answered that none was found, and it reads nothing of Windows. A cdexp
 # that says "not read" has no_rows' own note.
 PERSISTENCE_READS_NOTE = ("persistence_reads_note: this job read no Linux or Windows system here. Kind persistence reads macOS and Linux, and Windows only "
-                          "with cdexp's feature persistence-windows (4cd64861+), and only a system at the "
-                          "volume's root, not of one in a folder (a collection's zip, a copy or a backup: read its files themselves). If this volume "
+                          "with cdexp's feature persistence-windows (4cd64861+), which reads one in a folder too. "
+                          "Of macOS and Linux it reads a system at the volume's root alone, not one in a folder (a collection's zip, a copy or a "
+                          "backup: read its files themselves). If this volume "
                           "holds a Windows installation, its 0 rows say nothing of what starts there: never report that none was found. For Windows use kind tasks "
                           "(scheduled tasks), and cdexp_registry on the Run and RunOnce keys of the SOFTWARE hive and of each account's NTUSER.DAT "
                           "and on the SYSTEM hive's services")
@@ -28776,7 +28777,7 @@ def _persistence_reads(analysis: Any, summary: Any, total: Any) -> dict[str, str
 PERSISTENCE_NOT_WHOLE_NOTE = (
     "persistence_not_whole: this job could not read all that can start a program. not_read counts the hives and Startup folders that it did not "
     "read, or not in full (summary.not_whole has their paths: an account whose NTUSER.DAT is there has Run keys that are missing here; null: not "
-    "known how many); more_hives true says that the volume has more hives than are read; systems_not_read counts the systems on this volume whose "
+    "known how many); more_hives true says that the volume has more hives than are read (null: not known); systems_not_read counts the systems on this volume whose "
     "reader failed (summary.systems_not_read names them). So do not report that nothing else starts by itself")
 
 
@@ -28787,8 +28788,8 @@ def _persistence_not_whole(analysis: Any, summary: Any) -> dict[str, Any]:
     for key, name in (("not_whole", "not_read"), ("systems_not_read", "systems_not_read")):
         if key in summary and summary[key] != []:
             gaps[name] = len(summary[key]) if isinstance(summary[key], list) else None
-    if summary.get("more_hives") is True:
-        gaps["more_hives"] = True
+    if summary.get("more_hives", False) is not False:
+        gaps["more_hives"] = True if summary["more_hives"] is True else None
     return {"persistence_not_whole": gaps, "persistence_not_whole_note": PERSISTENCE_NOT_WHOLE_NOTE} if gaps else {}
 
 

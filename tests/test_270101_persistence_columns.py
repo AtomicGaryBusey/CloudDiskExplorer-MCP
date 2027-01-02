@@ -38,6 +38,11 @@ async def test_every_other_volume_keeps_all(call, monkeypatch, summary):
     assert list(page["rows"][0]) == ALL and "columns_default" not in page and "columns_note" not in page
 
 
+async def test_a_page_with_no_row_says_nothing_of_its_columns(call, monkeypatch):
+    page = await _page(call, monkeypatch, [ROW], {"system": "windows"}, where={"kind": "driver"})
+    assert page["rows"] == [] and "columns_note" not in page and "columns_default" not in page
+
+
 async def test_columns_asked_for_are_given(call, monkeypatch):
     page = await _page(call, monkeypatch, [ROW], {"system": "windows"}, columns=["kind", "team_id"])
     assert page["rows"] == [{"kind": "service", "team_id": None}] and "columns_default" not in page

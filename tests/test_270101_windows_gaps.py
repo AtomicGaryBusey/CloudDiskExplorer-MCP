@@ -46,7 +46,10 @@ def test_evtxs_help_says_what_a_time_filter_leaves_out():
 
 def test_the_help_of_the_others_names_their_gap():
     for text in (srv.PERSISTENCE_READS_NOTE, srv.ANALYSIS_HELP["persistence"]):
-        assert "a Windows installation" in text and "in a folder" in text
+        assert "in a folder" in text
+    assert "a Windows installation" in srv.PERSISTENCE_READS_NOTE and "which reads one in a folder too" in srv.PERSISTENCE_READS_NOTE
+    assert "nothing of a macOS or Linux in a folder" in srv.ANALYSIS_HELP["persistence"]  # cdexp 4cd64861 reads each Windows of the volume
+    assert "each Windows on the volume, one in a folder or Windows.old too" in srv.ANALYSIS_HELP["persistence"]
     assert "Windows.old" in srv.ANALYSIS_HELP["tasks"] and "service account" in srv.ANALYSIS_HELP["ps-history"]
     assert "no absence" in srv.ANALYSIS_HELP["crypto-inventory"]
 
