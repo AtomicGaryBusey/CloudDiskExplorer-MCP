@@ -16260,6 +16260,38 @@ def _lighter_accounts(data: dict[str, Any], budget: int) -> None:
         data["empty_fields_note"] = EMPTY_FIELDS_NOTE.format(said=" or ".join(said))
 
 
+# cdexp 60f660bc (feature linux-account-logs): up to 50 log lines for each account, and up to 200 names that only the logs have. A busy log took
+# the whole finding off the page, accounts and all, and whoever can write a log can make one so. The lines go first here.
+LOG_ONLY_NOTE = ("log_only_note: account_logs.log_only has the accounts and groups that the logs name and that passwd and group no longer hold: one that "
+                 "was deleted or renamed, or a line that somebody wrote. Report them as names in a log, with the file and line")
+ACCOUNT_LOGS_CUT_NOTE = ("account_logs_cut: to keep the accounts on the page, log_lines has the first and the last of each account's lines "
+                         "(log_lines_left_out counts the others), and a list with a *_total beside it is cut too. The logs have them all: run text-logs, or "
+                         "cdexp_search_file on a log with the account's name")
+
+
+def _account_logs(data: dict[str, Any], budget: int) -> None:
+    """Say what log_only is; over budget, cut the log lines and then the lists of account_logs, never the accounts."""
+    found = [f for f in data.get("found") or [] if isinstance(f, dict) and f.get("system") == "linux"]
+    logs = [f["account_logs"] for f in found if isinstance(f.get("account_logs"), dict)]
+    if any(one.get("log_only") for one in logs):
+        data["log_only_note"] = LOG_ONLY_NOTE
+    if _size(data) <= budget:
+        return
+    lists = [f.get("users") for f in found] + [one.get("log_only") for one in logs]
+    lists += [f["backup"].get(key) for f in found if isinstance(f.get("backup"), dict) for key in ("removed", "group_changes")]
+    for entry in (e for one in lists if isinstance(one, list) for e in one if isinstance(e, dict)):
+        if isinstance(lines := entry.get("log_lines"), list) and len(lines) > 2:
+            entry.update(log_lines=[lines[0], lines[-1]], log_lines_left_out=(_count(entry.get("log_lines_left_out")) or 0) + len(lines) - 2)
+            data["account_logs_cut"] = ACCOUNT_LOGS_CUT_NOTE
+    for kept in (50, 10):
+        for one in logs:
+            for key in ("log_only", "files", "without_creation_line"):
+                if _size(data) > budget and isinstance(one.get(key), list) and len(one[key]) > kept:
+                    one.setdefault(f"{key}_total", len(one[key]))
+                    one[key] = one[key][:kept]
+                    data["account_logs_cut"] = ACCOUNT_LOGS_CUT_NOTE
+
+
 # cdexp f4384b0b (registry-clock-corrected): usb, accounts, network and system judge each time of a finding by the rules of
 # clock-changes' check_times. Each finding's clock_times is a list beside the recorded times, which stay as they are. Its notes
 # are long and mostly the same: each is given once, on the first entry that has it.
@@ -16481,6 +16513,7 @@ async def cdexp_accounts(
         if section is not None:
             _one_section(data, section, offset)
         _lighter_accounts(data, PAGE_BUDGET - 2000)
+        _account_logs(data, PAGE_BUDGET - 2000)
 
     out = await _windows_findings(disk, volume, "accounts", ACCOUNT_TIMES, get_args(AccountsSection),
                                   oversized={"linux": LINUX_OVERSIZED_NOTE}, before_trim=before_trim,
