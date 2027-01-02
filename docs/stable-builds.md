@@ -84,6 +84,45 @@ cdexp: the commit or stable tag it was tested against.
 Not verified: what no run covered.
 -->
 
+### mcp-stable-20270102: 267705be (named 2027-01-01, 22:38 PST, tag object 255e752db1e359587015354ef181bc5153c638e8)
+
+cdexp: `stable-20270102` (33d03d04, tag object 274f0b81d8976f1ca6b87d4a689b67a4485a88b7).
+
+New since 20270101c:
+
+- **Approval of secrets on Windows 11 (Windows Hello) and on a Linux desktop (polkit), and secrets from KeePass.** The owner has seen each prompt. A Linux administrator first installs the policy file (`polkit-policy`).
+- **`launched` no longer names an installed program as not installed** because only a jump list shows it: such programs are compared by name, and those with no match are in `ran_not_compared`.
+- **Two wrong facts of `persistence` on Windows are corrected:** drivers whose start the computer's hardware changes, and the time of a WMI subscription, which is empty now.
+- **Kind `ai-agents`:** the AI agents and AI apps that a volume has or had, and for which account. It reads Windows' lists of installed programs too, and the hives that were not read lead the result. It names the apps that it does not know.
+- **Kind `ai-settings`:** what the settings of those agents start, allow and trust. How many turn a check off, and how many files were not read, lead the result.
+- **`collect`** (a dry run: names only) has the targets `ai-agents` and `ai-agents-keys`.
+- The help of `persistence` says that a Windows in a folder is read too.
+
+| Machine | Tier | MCP suite | Time |
+| --- | --- | --- | --- |
+| macOS | 1 | 13,599 passed, 0 failed, 92 skipped | 8 min (four parts at once) |
+| Windows 11 x64 | 1 | 13,558 passed, 0 failed, 133 skipped | 29:02; no sign of an approval prompt |
+| Windows 11 ARM64 (RTX) | 2 | 13,587 passed, 0 failed, 104 skipped | 27:41; peak memory 1.5 GiB; no approval prompt appeared |
+| Linux ARM64 (ZGX) | 2 | 13,589 passed, 0 failed, 102 skipped | 21:39; peak memory 8.6 GiB with file cache (12.6 GiB for 20270101c), 1.2 GiB without |
+| Linux x64 (a cloud machine, from ZGX) | | not run when the build was named | |
+
+cdexp's own whole runs of 33d03d04, as its session reported them: macOS 11,833 passed, 0 failed (all four Pythons); Linux ARM64 11,869 passed, 0 failed; Windows x64 11,847 passed, 0 failed; Windows ARM64 passed (its counts are not here yet).
+
+Known in it:
+
+- cdexp's own known faults are in its record.
+- On Windows, the strip above the approval prompt keeps its first title after the time limit; its text is right.
+- KeePass was tried live on macOS only. On Windows, the server does not check whether other accounts can read the key file.
+- `cdexp_accounts` on a Linux disk whose logs name very many accounts gives "too large for a page" and no account (20270101c has it too). /etc/passwd can be read with cdexp_read_file. Corrected after the name.
+- `ai-settings`: its note of commands that no row gives can miss one in three rare forms (cdexp; corrected after the name).
+- The README of this build still says in three places that secrets need a Mac. They work on Windows 11 and on a Linux desktop too.
+- `ext-deleted` does not say why a deleted file's modified time is empty: it is not known, as Linux sets it to the deletion's.
+- `ai-agents` and `ai-settings` were tried on real disks that are older than such apps (no false row), and on made-up ones for a hit.
+
+Rollback: 20270101c.
+
+Deployed: this Mac, 2027-01-01 22:38 PST (cdexp_server_info: both commits, the tag, not dirty; cdexp doctor 23 ok, 2 missing). The other machines follow.
+
 ### mcp-stable-20270101c: d65a654 (named 2027-01-01, 15:21 PST, tag object 574e165441b2a93882e09fd789022c843ef89d2b)
 
 cdexp: `stable-20270101c` (4cd64861, tag object 6a285b8f9672c011bc00c1d106bc33fc2b69ee4d).
