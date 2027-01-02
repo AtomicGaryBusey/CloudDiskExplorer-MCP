@@ -180,7 +180,7 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "path"]  # round r1221, item 9 (HC r1 #31: fields ["path"] refused): taken, path is always given
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
-    "else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
+    "a guess that encoding_basis says; else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
     "strings (every run of 4+ printable ASCII or UTF-16LE characters, with its offset)"))]
 StringsMin = Annotated[int, Field(ge=2, le=256, description=(
     "encoding \"strings\": the shortest run to list (raise it, to 8 or more, to skip noise in compressed or "
@@ -11903,7 +11903,16 @@ def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int 
     out = textutil.decode(data, encoding, base_offset, strings_min_length, inside)
     if "strings" in out:
         out["strings"] = _fit(out["strings"], PAGE_BUDGET - 2000)
+    if encoding == "auto" and out["encoding"] == "cp1252":  # never plain ASCII: that is UTF-8 or no text
+        out.update(encoding_basis="guessed", encoding_note=ENCODING_GUESSED_NOTE)
     return out
+
+
+# 2027-01-02, the owner's request for every character set: text in eleven other code pages (Chinese, Korean, Russian, Greek, Arabic,
+# Hebrew, Thai) came as cp1252 with wrong letters and no doubt said.
+ENCODING_GUESSED_NOTE = ("encoding is a guess: these bytes are no UTF-8 or UTF-16, and nothing here says which older encoding they have. They are "
+                         "shown as cp1252 (Western European Windows). If the words make no sense, they can be in another one (Russian, Greek, Arabic, "
+                         "Chinese, Korean and others): do not quote them as the text then. encoding base64 or hex gives the bytes as they are")
 
 
 
