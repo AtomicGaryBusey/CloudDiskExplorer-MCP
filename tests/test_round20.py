@@ -196,9 +196,9 @@ async def test_an_argument_a_tool_does_not_take_is_refused(call):
     text = str(failed.value)
     assert "'a\\x1b[31m'" in text and "b" * 64 + "'" in text and "b" * 65 not in text and "and 2 more" in text
     assert "SECRET" not in text and "\x1b" not in text and "'e'" not in text
-    # cdexp_list_disks takes none; a tool's Context parameter is not an argument either.
+    # cdexp_server_info takes none; a tool's Context parameter is not an argument either.
     with pytest.raises(ToolFailed, match="it takes no arguments"):
-        await call("cdexp_list_disks", x=1)
+        await call("cdexp_server_info", x=1)
     with pytest.raises(ToolFailed, match="no argument 'ctx'"):
         await call("cdexp_job_status", job_id="1-1", ctx=1)
 
