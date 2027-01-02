@@ -20832,7 +20832,10 @@ ANALYSIS_HELP: dict[str, str] = {
         "copies (files as they were before the agent changed them), settings (many have hooks and MCP servers, which start programs), steering "
         "(instructions, skills, rules), schedule (prompts that run at a set time), policy, logs or keys (where a sign-in is, never what it is). "
         "user null: the path names no account (a project's folder, or a copy; the note says so). A path with * counts many files in one row; "
-        "files counts files, and one database can hold many sessions. It goes by names, sizes and times and opens no file: a row does not show "
+        "files counts files, and one database can hold many sessions. kind installed (cdexp 7c12748d+, feature ai-agents-installed) is an entry in Windows' "
+        "lists of installed programs: path is the registry hive, last_written the key's time, files and size null; an account can write such an entry into "
+        "its own hive, and most command-line agents have none. summary.installed_not_read names the hives not read. The rest goes by names, sizes and "
+        "times, and opens no file but the one that gives a version: a row does not show "
         "that the app was used, last_written can be an update's, and nothing here says what was asked. summary.without_a_program names the apps "
         "whose data is there and whose program was not found: removed, or at a place cdexp does not know. 0 rows is no proof of absence: some apps' "
         "places are not known (summary.apps_not_known names them, cdexp d883a5c6+). To see what was done, read the sessions: cdexp_read_file, or kind sqlite for a database. What those files hold "
@@ -28823,6 +28826,19 @@ AI_SETTINGS_NOT_WHOLE_NOTE = ("ai_settings_not_whole: some settings files of AI 
 AI_SETTINGS_GAPS = {"not_read": "files_not_read", "not_whole": "files_not_whole", "deleted": "files_deleted", "links": "links_not_followed"}
 
 
+# cdexp's feature ai-agents-installed: rows from Windows' lists of installed programs. A hive that was not read leaves apps out.
+AI_INSTALLED_NOT_READ_NOTE = ("ai_installed_not_read counts the registry hives with Windows' lists of installed programs that this job did not read, or not in "
+                              "full (null: not known how many; summary.installed_not_read names them). An AI app that is installed can be missing from the "
+                              "rows, so do not report that no other is there")
+
+
+def _ai_installed(analysis: Any, summary: Any) -> dict[str, Any]:
+    if analysis != "ai-agents" or not isinstance(summary, dict) or summary.get("installed_not_read", []) == []:
+        return {}
+    hives = summary["installed_not_read"]
+    return {"ai_installed_not_read": len(hives) if isinstance(hives, list) else None, "ai_installed_not_read_note": AI_INSTALLED_NOT_READ_NOTE}
+
+
 def _ai_settings(analysis: Any, summary: Any) -> dict[str, Any]:
     if analysis != "ai-settings" or not isinstance(summary, dict):
         return {}
@@ -29073,7 +29089,7 @@ async def _finished(job: Any, shown: bool = True) -> Any:
     # Before the job's own fields (round 32, item 2), so that the count is read with the status.
     forte = analysis == "mail" and await _forte_read(job.get("disk"), job.get("volume"))  # round r1212, item 9
     clock = _clock_windows(analysis, page.get("summary"))
-    out = {**_ai_settings(analysis, page.get("summary")), **_persistence_not_whole(analysis, page.get("summary")), **_left_out_no_time(analysis, page.get("summary")), **await _left_out_not_counted(str(job.get("id")), analysis), **_said_counts(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_store_apps_ran(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
+    out = {**_ai_installed(analysis, page.get("summary")), **_ai_settings(analysis, page.get("summary")), **_persistence_not_whole(analysis, page.get("summary")), **_left_out_no_time(analysis, page.get("summary")), **await _left_out_not_counted(str(job.get("id")), analysis), **_said_counts(analysis, page.get("summary")), **_ran_not_installed(analysis, page.get("summary")), **_store_apps_ran(analysis, page.get("summary")), **_audit_gaps(analysis, page.get("summary")), **_journal_lost(analysis, page.get("summary")), **_log_damage(analysis, page.get("summary")), **_read_failures(job, page.get("summary")), **_errors_unexpected(page.get("summary")), **_image_verified(analysis, page.get("summary")),
            **_mail_rows_lost(analysis, page.get("summary")), **clock,
            **await _clock_calls(job, analysis, clock.get("affected_windows")),
            **await _diff_rerun(str(job.get("id")), analysis, page.get("summary")),
@@ -29914,6 +29930,8 @@ def _kind_flags(analysis: Any, summary: Any) -> list[dict[str, Any]]:
         return [{"flag": "deleted_again", "count": again["deleted_again_paths"]}]
     if gaps := _audit_gaps(analysis, summary):
         return [{"flag": "audit_log_gaps", **gaps["audit_log_gaps"]}]
+    if part := _ai_installed(analysis, summary):  # a count only, never a path
+        return [{"flag": "ai_installed_not_read", "count": part["ai_installed_not_read"]}]
     if part := _ai_settings(analysis, summary):  # counts only, never a command, an address or a path
         return [*([{"flag": "ai_checks_off", "count": part["ai_checks_off"]}] if "ai_checks_off" in part else []),
                 *([{"flag": "ai_settings_not_whole", **part["ai_settings_not_whole"]}] if "ai_settings_not_whole" in part else [])]
@@ -30472,7 +30490,7 @@ ROW_COUNTS_TOP = ("address_events", "address_events_job", "address_events_left_o
                   "url_accounts_named", "url_accounts_note", "deleted_again_paths", "deleted_again_note",
                   "wipe_renames", "wipe_renames_note", "log_damage", "log_damage_note", "journal_lost", "journal_lost_note",
                   "audit_log_gaps", "audit_log_gaps_note", "ran_not_installed_note", "ran_not_compared_note", "store_ran_note", "ran_installed_by_account_note", "programs_for_all_note",
-                  "ai_checks_off", "ai_checks_off_note", "ai_settings_not_whole", "ai_settings_not_whole_note",
+                  "ai_installed_not_read", "ai_installed_not_read_note", "ai_checks_off", "ai_checks_off_note", "ai_settings_not_whole", "ai_settings_not_whole_note",
                   "persistence_not_whole", "persistence_not_whole_note", "left_out_no_time", "left_out_no_time_note", "left_out_not_counted_note", "other_devices", "other_devices_note", "other_places", "other_places_note",
                   "header_times_other", "header_times_other_note", "elsewhere_count", "elsewhere_count_note", "installations_count",
                   "installations_count_note")
@@ -33625,6 +33643,7 @@ async def cdexp_job_results(
     extra.update(_wipe_renames(page.get("analysis"), summary))  # cdexp 6de6f90c
     extra.update(_log_damage(page.get("analysis"), summary))
     extra.update(_audit_gaps(page.get("analysis"), summary))
+    extra.update(_ai_installed(page.get("analysis"), summary))
     extra.update(_ai_settings(page.get("analysis"), summary))
     extra.update(_persistence_not_whole(page.get("analysis"), summary))
     extra.update(_left_out_no_time(page.get("analysis"), summary))
@@ -34037,7 +34056,7 @@ LEFT_OUT_NO_TIME_NOTE = (
     "or since and until) left them out of the rows. Each can be from the time asked for, so do not report that nothing else happened then. Run "
     "the same analysis without the time filter to read them")
 FLAG_NOTES.update(left_out_no_time=LEFT_OUT_NO_TIME_NOTE, persistence_not_whole=PERSISTENCE_NOT_WHOLE_NOTE,
-                  ai_checks_off=AI_CHECKS_OFF_NOTE, ai_settings_not_whole=AI_SETTINGS_NOT_WHOLE_NOTE)
+                  ai_installed_not_read=AI_INSTALLED_NOT_READ_NOTE, ai_checks_off=AI_CHECKS_OFF_NOTE, ai_settings_not_whole=AI_SETTINGS_NOT_WHOLE_NOTE)
 
 
 def _left_out_no_time(analysis: Any, summary: Any) -> dict[str, Any]:

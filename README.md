@@ -662,6 +662,7 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | kind `ai-settings` (what the settings files of AI agents start, allow and trust: hooks, MCP servers, permissions, trusted folders, addresses; how many turn a check off and how many files were not read lead the result; a triage line on every system) | `3d80c29a` (after 0.1.2, feature `ai-settings`) |
 | `launched` names apart the programs that only a jump list shows and that no installed program's name matches (`ran_not_compared`); with an older one a note says that they are in `ran_not_installed`, compared with nothing | `c003751d` (after 0.1.2, feature `launched-not-compared`) |
 | `ai-agents` names the apps whose places are not known (`apps_not_known`) | `d883a5c6` (after 0.1.2, feature `ai-agents-not-known`) |
+| `ai-agents` has the AI apps in Windows' lists of installed programs too (kind `installed`), and the result leads with the registry hives that were not read (`ai_installed_not_read`) | `7c12748d` (after 0.1.2, feature `ai-agents-installed`) |
 
 ## Changes that break older callers
 
