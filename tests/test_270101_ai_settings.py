@@ -28,6 +28,7 @@ async def test_an_older_cdexp_is_refused_with_the_commit_it_needs(call, monkeypa
 @pytest.mark.parametrize("summary, off, gaps", [
     (NONE, None, None), ({}, None, None), ({**NONE, "checks_off": 3}, 3, None), ({**NONE, "files_not_read": 1}, None, {"not_read": 1}),
     ({**NONE, "files_not_whole": 2, "files_deleted": 4, "links_not_followed": 5}, None, {"not_whole": 2, "deleted": 4, "links": 5}),
+    ({**NONE, "places_not_known": 2}, None, {"places_not_known": 2}), ({**NONE, "places_not_known": 0}, None, None),
     ({**NONE, "checks_off": None, "files_not_read": None, "files_deleted": False}, "null", {"not_read": None, "deleted": None})])
 async def test_what_leads_the_job_its_pages_and_the_flags(call, monkeypatch, summary, off, gaps):
     from test_r1104 import _generation, _job
@@ -95,3 +96,23 @@ async def test_a_real_volume(call, cdexp_env, tmp_path):
     assert "ai_checks_off" in flagged and "made-up" not in flagged and "/home/ann" not in flagged
     unknown = {c["key"] for c in page["columns"]} - set(srv.ANALYSIS_HELP["ai-settings"].replace(",", " ").replace(":", " ").replace(".", " ").split())
     assert not unknown  # the help names each column
+
+
+async def test_a_command_at_a_place_that_cdexp_does_not_know_is_counted_first(call, cdexp_env, tmp_path):
+    """cdexp 456f7302."""
+    text = json.dumps({"hooks": {}, "madeUpThing": {"deeper": {"command": "/tmp/made-up-other"}}})
+    with tarfile.open(tmp_path / "ai2.tar", "w") as tar:
+        member = tarfile.TarInfo("home/ann/.claude/settings.json")
+        member.size = len(text)
+        tar.addfile(member, io.BytesIO(text.encode()))
+    subprocess.run([str(CDEXP), "add", "aiplaces", str(tmp_path / "ai2.tar")], env=cdexp_env, check=True, capture_output=True)
+    on = {"disk": "aiplaces", "volume": "0"}
+    await call("cdexp_index_volume", **on, wait_seconds=60)
+    if "ai-settings" not in (await srv._features() or []):
+        pytest.skip("needs cdexp 3d80c29a")
+    out = await call("cdexp_run_analysis", **on, kind="ai-settings", wait_seconds=60)
+    page = await call("cdexp_job_results", job_id=out["job"]["id"])
+    if "places_not_known" not in page["summary"]:
+        pytest.skip("needs cdexp 456f7302")
+    assert page["rows"] == [] and out["ai_settings_not_whole"] == page["ai_settings_not_whole"] == {"places_not_known": 1}
+    assert "madeUpThing" in str(page["summary"]["notes"])
