@@ -353,8 +353,13 @@ def test_search_index_with_grep_does_not_cover_the_offer():
 
 def test_every_next_call_kind_is_declared_by_a_real_cdexp():
     real = _real_features(burns=True)  # this one is of every why, burns too
+    newer = {"appledouble": "appledouble", "windows-persistence": srv.PERSISTENCE_WINDOWS_FEATURE}  # than cdexp 0.1.1, and than 0.1.2
     for why in srv.NEXT_WHY:
-        if why != "index-shadow" and not (why == "appledouble" and "appledouble" not in real):  # cdexp e7405f72: newer than 0.1.1
+        if why == "index-shadow":
+            continue
+        if why in newer:  # offered only by a cdexp that says it can
+            assert srv._why_declared(why, real) is (newer[why] in real), why
+        else:
             assert srv._why_declared(why, real), why
     assert not srv._why_declared("journal-burn", [f for f in real if f != "journal-names"])
     assert not srv._why_declared("pcap", [f for f in real if f != "pcap"])
