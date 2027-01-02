@@ -180,7 +180,7 @@ EntryField = Literal["name", "kind", "size", "ref", "deleted", "btime", "mtime",
                      "path"]  # round r1221, item 9 (HC r1 #31: fields ["path"] refused): taken, path is always given
 TextEncoding = Annotated[textutil.Encoding, Field(description=(
     "How to return the bytes: auto (UTF-8, else UTF-16 by BOM or shape, else cp1252 when it is plainly text, "
-    "a guess that encoding_basis says; else base64), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
+    "a guess; else base64; encoding_basis guessed: nothing in the bytes says it), an explicit text encoding (utf-8, utf-16le, utf-16be, cp1252, latin-1), base64, hex, or "
     "strings (every run of 4+ printable ASCII or UTF-16LE characters, with its offset)"))]
 StringsMin = Annotated[int, Field(ge=2, le=256, description=(
     "encoding \"strings\": the shortest run to list (raise it, to 8 or more, to skip noise in compressed or "
@@ -11905,6 +11905,8 @@ def _encode(data: bytes, encoding: textutil.Encoding = "auto", base_offset: int 
         out["strings"] = _fit(out["strings"], PAGE_BUDGET - 2000)
     if encoding == "auto" and out["encoding"] == "cp1252":  # never plain ASCII: that is UTF-8 or no text
         out.update(encoding_basis="guessed", encoding_note=ENCODING_GUESSED_NOTE)
+    elif encoding == "auto" and out["encoding"].startswith("utf-16") and "bom" not in out and not textutil.latin_shape(data):
+        out["encoding_basis"] = "guessed"  # by its characters alone, and the order of the bytes too
     return out
 
 

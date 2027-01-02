@@ -118,6 +118,23 @@ def _latin_shape(data: bytes, zero_at: int) -> bool:
     return high_zero >= 0.6 * pairs and low_zero <= 0.1 * pairs
 
 
+def latin_shape(data: bytes) -> bool:
+    return _latin_shape(data, 1) or _latin_shape(data, 0)
+
+
+_BETWEEN_WORDS = frozenset(" \n\r\u3000\u3001\u3002\uff0c".encode("utf-16-be")[i:i + 2] for i in range(0, 14, 2))
+
+
+def _big_endian(data: bytes) -> bool:
+    """More spaces, line ends and East Asian stops in big-endian order than in the other: a space there is U+2000 in the wrong order, which
+    texts hardly have. (Russian, Greek, Arabic and Thai text in this order came as Chinese-looking letters, 2027-01-02.) And more than from
+    the next byte on: little-endian text read one byte out of step has some too."""
+    def count(start: int, swapped: bool) -> int:
+        pairs = (data[i:i + 2] for i in range(start, len(data) - 1, 2))
+        return sum((p[::-1] if swapped else p) in _BETWEEN_WORDS for p in pairs)
+    return count(0, False) > max(count(0, True), count(1, True))
+
+
 def _one_script(body: bytes, codec: str) -> bool:
     """Most characters from one region of Unicode: the high bytes of 90% of code units within a
     128-wide window (Cyrillic all 0x04, CJK 0x4E-0x9F), which random bytes seldom are."""
@@ -238,7 +255,7 @@ def _auto(data: bytes, inside: bool) -> dict:
         return out
     # UTF-16LE in other scripts (Cyrillic, CJK) has no zero bytes to recognise it by; try it before
     # cp1252, which would otherwise read it as mojibake.
-    out = _utf16(data, "utf-16-le", strict_shape=False, inside=inside)
+    out = _utf16(data, "utf-16-be" if _big_endian(data) else "utf-16-le", strict_shape=False, inside=inside)
     if out is not None:
         return out
     if _mostly_text(data):
