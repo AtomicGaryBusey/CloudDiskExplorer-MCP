@@ -5,6 +5,7 @@ An agent can open a disk that has a secret address, and it can unlock an encrypt
 This function has these limits:
 
 - A person must be at the computer. On Windows, the computer must have Windows 11 and Windows Hello. On Linux, it must have a desktop and polkit.
+- In release 0.1.1 of the server, this function operates only on macOS and only with 1Password. Windows, Linux and KeePass need a newer version.
 - It does not operate until you set it up.
 - We did tests only with the configuration that this page shows.
 

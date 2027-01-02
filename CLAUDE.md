@@ -206,7 +206,10 @@ before relying on it. When it was created, it matched an independent `ast` count
   runs, and the value goes to cdexp in a POST body with `transient: true` or `save: false`. Errors and results
   are redacted of it (`vault.redact`). The tools check cdexp's features before any dialog. The value never reaches
   the agent; `store-secret` (a CLI subcommand) stores secrets with the value on stdin. Mutation-checked in
-  `tests/test_vault.py`. Live-tested with the owner at the Mac on 2026-10-21 (real dialog, real op-agents read: Approve,
+  `tests/test_vault.py`. Since 2026-12-31 (the owner's decisions, by pop-up) Windows 11 asks with Windows Hello (`hello.py`),
+  a Linux desktop with polkit, and a KeePass database kept for these secrets alone, with a key file, can take 1Password's place
+  (`keepass.py`). Each prompt was tried live by the owner before it went to main (2027-01-01); a change to what a prompt shows
+  needs the owner's look again. Live-tested with the owner at the Mac on 2026-10-21 (real dialog, real op-agents read: Approve,
   Deny, the cooldown, and a LUKS disk opened and unlocked with nothing leaked).
 - **Nested images (allowed since cdexp 2ecf682, owner-approved):** `open-inner` opens an image *file on a
   saved disk* as a transient disk. It is in memory only, never in sources.json, so it fits the saved-names

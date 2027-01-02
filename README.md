@@ -272,6 +272,7 @@ SAS URLs and keys stay in 1Password; neither the agent nor cdexp's configuration
    the reference to give the agent, for example `op://VAULT/cdexp-disk1/password`.
 2. The agent calls `cdexp_open_secret_disk` or `cdexp_unlock` with that reference and a purpose.
 3. The server shows the system's own prompt with the operation, the reference and the agent's stated purpose.
+   (Release 0.1.1 has the macOS one alone, and no KeePass.)
    - On macOS, a dialog, where **Deny** is the default button.
    - On Windows 11, Windows Hello: the person gives their PIN, finger or face. `CDEXP_MCP_OP` must be set to a full path.
    - On a Linux desktop, polkit: the person gives their account's password. An administrator first installs the policy
@@ -658,6 +659,9 @@ The server reads `features` from cdexp's `/api/info` and says plainly when a too
 | A file of NTFS that was deleted together with its folder is listed in that folder, and not under `/$Orphan` | `21f81ead` (after 0.1.2, no feature: an index that has deleted files is made again once; a path in an earlier report can differ, the ref does not) |
 | Analysis `persistence` on Windows: Run keys, Winlogon, Startup folders, services, drivers, WMI subscriptions, accounts' COM classes, open commands and Group Policy scripts, and what of them was not read (`persistence_not_whole`) | `4cd64861` (after 0.1.2, feature `persistence-windows`) |
 | kind `ai-agents` (the AI agents and AI apps that a volume has or had, for which account, and where each keeps its sessions, prompts, settings and instructions; by names and places, no file is opened; a triage line on every system) | `102ab2b7` (after 0.1.2, feature `ai-agents`) |
+| kind `ai-settings` (what the settings files of AI agents start, allow and trust: hooks, MCP servers, permissions, trusted folders, addresses; how many turn a check off and how many files were not read lead the result; a triage line on every system) | `3d80c29a` (after 0.1.2, feature `ai-settings`) |
+| `launched` names apart the programs that only a jump list shows and that no installed program's name matches (`ran_not_compared`); with an older one a note says that they are in `ran_not_installed`, compared with nothing | `c003751d` (after 0.1.2, feature `launched-not-compared`) |
+| `ai-agents` names the apps whose places are not known (`apps_not_known`) | `d883a5c6` (after 0.1.2, feature `ai-agents-not-known`) |
 
 ## Changes that break older callers
 

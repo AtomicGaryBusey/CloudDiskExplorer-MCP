@@ -35,7 +35,7 @@ OFFERED_SINCE["browser-history", "search_urls"] = "322ec93b"
 CLOCK_KINDS = ("execution", "explorer", "jumplists", "launched", "shellbags", "tasks")
 OFFERED_SINCE |= {(kind, "clock_corrected"): "f4384b0b" for kind in CLOCK_KINDS} | {("diff", "hash_estimate"): "164023eb", ("diff", "fetch_limit"): "35d3314b", ("diff", "hash_changed"): "c8d81e8a", ("srum", "clock_corrected"): "ffa1f4b8"}
 # Whole kinds only a cdexp with this commit has.
-NEWER_KIND = {"mft-search": "d47f30c2", "containers": "5c343d33", "linuxaudit": "01f5b480", "ai-agents": "102ab2b7"}
+NEWER_KIND = {"mft-search": "d47f30c2", "containers": "5c343d33", "linuxaudit": "01f5b480", "ai-agents": "102ab2b7", "ai-settings": "3d80c29a"}
 # Names and features a kind's help gives that only a cdexp with this commit has.
 NEWER_NAMES = {
     ("fat-orphans", "unplaced_geometries"): "7bd57f33", ("fat-orphans", "data_start"): "7bd57f33",
@@ -79,6 +79,8 @@ NEWER_FEATURES.update({("mail", "mail-maildir"): "31a4aab6", ("mail", "mail-eml"
 NEWER_NAMES["mail", "file_ref"] = "15aa334d"
 NEWER_FEATURES.update({(kind, "phone-places"): "b5489f23" for kind in ("biome", "browser-history")})
 NEWER_NAMES["browser-history", "other_places"] = NEWER_NAMES["biome", "device"] = "b5489f23"
+NEWER_FEATURES["launched", "launched-not-compared"] = NEWER_NAMES["launched", "ran_not_compared"] = "c003751d"
+NEWER_NAMES["ai-agents", "apps_not_known"] = "d883a5c6"
 NEWER_FEATURES["launched", "launched-store-package"] = NEWER_NAMES["launched", "store_package"] = "955398bf"
 NEWER_FEATURES["evtx", "left-out-no-time"] = NEWER_NAMES["evtx", "left_out_no_time"] = "fba9bcb9"
 NEWER_FEATURES["persistence", "persistence-capabilities"] = "371367a5"
@@ -209,7 +211,7 @@ def _options(kind: str) -> set[str]:
 def _columns(kind: str) -> set[str]:
     _skip_if_newer(NEWER_KIND.get(kind))
     record = json.loads((CDEXP_SRC / "tests" / "columns.json").read_text(encoding="utf-8"))
-    own = {"zipscan": ["zipscan.COLUMNS"], "crypto-inventory": ["cryptoinv.COLUMNS"], "linuxaudit": ["linuxaudit.COLUMNS", "linuxaudit.RECORD_COLUMNS"], "ai-agents": ["ops.AI_AGENT_COLUMNS"],
+    own = {"zipscan": ["zipscan.COLUMNS"], "crypto-inventory": ["cryptoinv.COLUMNS"], "linuxaudit": ["linuxaudit.COLUMNS", "linuxaudit.RECORD_COLUMNS"], "ai-agents": ["ops.AI_AGENT_COLUMNS"], "ai-settings": ["ops.AI_SETTING_COLUMNS"],
            "check-volume": ["ops.FINDING_COLUMNS"], "check-times": ["ops.FINDING_COLUMNS"],
            "check-archive": ["ops.ARCHIVE_COLUMNS"]}
     if kind == "check-disk":  # no table: its rows' keys are written in the function that makes them

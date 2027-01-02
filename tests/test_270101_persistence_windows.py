@@ -13,7 +13,8 @@ WHOLE = {"system": "windows", "not_whole": [], "more_hives": False}
 @pytest.mark.parametrize("summary, gaps", [
     ({**WHOLE, "not_whole": ["/Users/ann/NTUSER.DAT", "/x"]}, {"not_read": 2}), ({**WHOLE, "more_hives": True}, {"more_hives": True}),
     ({**WHOLE, "systems_not_read": ["linux"]}, {"systems_not_read": 1}), ({**WHOLE, "not_whole": None}, {"not_read": None}),
-    ({**WHOLE, "not_whole": "/x"}, {"not_read": None}), (WHOLE, None), ({"system": "linux"}, None), ({**WHOLE, "more_hives": "yes"}, None)])
+    ({**WHOLE, "not_whole": "/x"}, {"not_read": None}), (WHOLE, None), ({"system": "linux"}, None), ({**WHOLE, "more_hives": "yes"}, {"more_hives": None}),
+    ({**WHOLE, "more_hives": None}, {"more_hives": None}), ({"system": "windows", "not_whole": []}, None)])
 async def test_what_was_not_read_leads_the_job_its_pages_and_the_flags(call, monkeypatch, summary, gaps):
     from test_r1104 import _generation, _job
     from test_round25 import _done
